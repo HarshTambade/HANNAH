@@ -1,0 +1,98 @@
+# HANNAH OS privileged-operation broker.
+#
+# The only HANNAH process that runs as root. It creates its own socket
+# (/run/hannah/broker.sock, 0660, group hannah) rather than using socket
+# activation, so it is never started by a connection before its audit log and
+# catalog are loaded. Every hardening directive below is either on, or off for
+# a reason written next to it: the broker has to be able to do the jobs in its
+# catalog (useradd, nmcli, systemctl, kill, GPIO and serial) and nothing more.
+#
+# Installed to /usr/lib/systemd/system/hannah-broker.service.
+
+[Unit]
+Description=HANNAH OS privileged-operation broker
+# NetworkManager, systemd, hostnamed and logind are reached over the system bus;
+# polkit answers pkcheck.
+After=dbus.service polkit.service systemd-tmpfiles-setup.service systemd-sysusers.service
+Wants=polkit.service
+
+[Service]
+Type=notify
+# Only the main process may send READY=1 / WATCHDOG=1.
+NotifyAccess=main
+ExecStart=/usr/bin/python3 -m hannah_os.broker
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Pinged every 15 s while the RPC thread is alive; a hang means a restart.
+WatchdogSec=30
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=20s
+User=root
+Group=root
+# Audit records are written 0600; secrets files 0600; nothing the broker writes
+# is meant for anyone else (the socket's mode is set explicitly).
+UMask=0077
+
+# --- Filesystem ---------------------------------------------------------------
+# /usr and /boot read-only. Not "full" or "strict": useradd/usermod/userdel
+# must write /etc/passwd, /etc/shadow, /etc/group and /etc/gshadow, and
+# NetworkManager profiles are written by NetworkManager itself, not by us.
+ProtectSystem=yes
+# Off: files.* run as the caller inside their home, useradd --create-home copies
+# /etc/skel into /home, userdel --remove deletes a home. read-only would break
+# all three; the per-action checks keep paths inside the caller's own home.
+ProtectHome=no
+# The broker's /tmp is its own; secrets go to /run/hannah/secrets (0700) anyway.
+PrivateTmp=yes
+# Off: gpio.set and serial.write open /dev/gpiochip* and /dev/tty*; a private
+# /dev would hide them. DevicePolicy stays "auto" for the same reason.
+PrivateDevices=no
+# hidepid would stop process.top and process.stop_any from seeing every process.
+ProtectProc=default
+ProcSubset=all
+# Never sets sysctls, loads modules, reads the kernel log or touches cgroups
+# directly (service.* goes through systemd over D-Bus).
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+# No catalog action sets the clock.
+ProtectClock=yes
+# Off: hostname.set changes the hostname (through hostnamed) and system.summary
+# reads it back from /proc/sys/kernel/hostname; a private UTS namespace would
+# show the broker a stale copy.
+ProtectHostname=no
+
+# --- Privileges ---------------------------------------------------------------
+# On: nothing the broker runs relies on a setuid binary. It is root already for
+# root actions, and for runs_as=caller it drops to the caller on purpose (sudo,
+# pkexec and friends are never in an argv).
+NoNewPrivileges=yes
+# Only what the catalog needs:
+#   SETUID SETGID   drop to the caller (setgroups/setgid/setuid) for runs_as=caller
+#   KILL            process.stop_any
+#   CHOWN FOWNER FSETID   useradd copying /etc/skel into a new home, secret files given to the caller
+#   DAC_OVERRIDE DAC_READ_SEARCH   /etc/shadow, device nodes, reading a home to plan files.organize, userdel --remove
+#   AUDIT_WRITE     shadow-utils log account changes to the kernel audit subsystem
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_KILL CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_AUDIT_WRITE
+AmbientCapabilities=
+# Never creates setuid/setgid files (useradd doesn't either).
+RestrictSUIDSGID=yes
+
+# --- Kernel interfaces --------------------------------------------------------
+# Unix sockets (its own socket, D-Bus, journald) and netlink (ip -j address).
+# No IP: the broker never talks to the network itself.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# @system-service includes @setuid, @chown and @signal, which the jobs above need.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+KeyringMode=private
+
+[Install]
+WantedBy=multi-user.target
