@@ -1,0 +1,5 @@
+*:AA\:BB\:CC\:DD\:EE\:01:HomeNet:36:5180 MHz:540 Mbit/s:82:WPA2 WPA3
+ :AA\:BB\:CC\:DD\:EE\:02:HomeNet:6:2437 MHz:130 Mbit/s:64:WPA2
+ :12\:34\:56\:78\:9A\:BC:Cafe\: Free:11:2462 MHz:54 Mbit/s:40:
+ :DE\:AD\:BE\:EF\:00\:01::1:2412 MHz:65 Mbit/s:20:WPA2
+ :DE\:AD\:BE\:EF\:00\:02:Lab6E:37:6135 MHz:1201 Mbit/s:55:WPA3

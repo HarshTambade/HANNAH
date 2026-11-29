@@ -1,0 +1,2 @@
+fwupd-refresh.service loaded failed failed Refresh fwupd metadata and update motd
+snapd.seeded.service  loaded failed failed Wait until snapd is fully seeded

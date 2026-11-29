@@ -1,0 +1,13 @@
+Id=NetworkManager.service
+Description=Network Manager
+LoadState=loaded
+ActiveState=active
+SubState=running
+UnitFileState=enabled
+MainPID=1042
+ActiveEnterTimestamp=Sun 2026-11-29 09:12:44 IST
+ExecMainStatus=0
+Result=success
+NRestarts=0
+MemoryCurrent=18874368
+FragmentPath=/usr/lib/systemd/system/NetworkManager.service

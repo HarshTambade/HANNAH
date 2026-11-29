@@ -1,0 +1,10 @@
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+bin:x:2:2:bin:/bin:/usr/sbin/nologin
+systemd-network:x:998:998:systemd Network Management:/:/usr/sbin/nologin
+messagebus:x:100:102::/nonexistent:/usr/sbin/nologin
+gdm:x:120:125:Gnome Display Manager:/var/lib/gdm3:/bin/false
+alex:x:1000:1000:Alex Rivera,,,:/home/alex:/bin/bash
+priya:x:1001:1001:Priya:/home/priya:/bin/bash
+guest:x:1002:1002:Guest,,,:/home/guest:/bin/bash
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
