@@ -8,6 +8,7 @@ Devices (beta): HANNAH can work with lights, plugs, fans, sensors and meters thr
 
 ### Added
 
+- **Website: a HANNAH OS page (`/hannah-os`)** that presents Robot OS, the HANNAH Edge hub and robot operations as one operating layer for robots and machines: the nine command checks and six operating modes (both read from the server's own definitions by a test), every robot operations part, how to try Robot OS in simulation, and what isn't proven yet. It's in the navigation, on the home page, the Robots & devices page, the About page, the FAQ and the sitemap. Between 1024 and 1279 px the navigation leaves out Integrations, which stays in the footer and the mobile menu.
 - **Robot operations (beta; software and simulator only, see [Robot operations](../README.md#robot-operations)):**
   - Safety and autonomy manager: operating modes with one transition table on the server and the robot, safety profiles that only tighten, autonomy policies, one command-validation chain for every way of moving a robot, safety audit (migration 34).
   - Teleoperation with step-by-step handoff, exclusive control, 400 ms commands, deadman and on-robot link watchdogs.

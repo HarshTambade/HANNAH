@@ -23,6 +23,7 @@ describe("routes", () => {
     expect(screenForLocation(at("/features"))).toBe("landing");
     expect(screenForLocation(at("/faq/"))).toBe("landing");
     expect(landingTabForLocation(at("/robots-and-devices"))).toBe("hardware");
+    expect(landingTabForLocation(at("/hannah-os"))).toBe("os");
     expect(landingTabForLocation(at("/downloads/index.html"))).toBe("download");
     expect(landingTabForLocation(at("/"))).toBe("home");
     expect(landingTabForLocation(at("/chat"))).toBe("home");

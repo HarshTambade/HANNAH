@@ -72,6 +72,15 @@ export const PUBLIC_PAGES: PublicPage[] = [
     props: { onStart() {}, onIntegrations() {}, onMarketplace() {}, page: "hardware" },
   },
   {
+    path: "/hannah-os",
+    file: "hannah-os/index.html",
+    name: "HANNAH OS",
+    title: "HANNAH OS: An Operating System for Robots and Machines",
+    description: "HANNAH Robot OS on the robot, the HANNAH Edge hub for devices, and fleet operations where every command passes nine safety checks. Tested in simulation today.",
+    component: "/src/components/LandingPage.tsx",
+    props: { onStart() {}, onIntegrations() {}, onMarketplace() {}, page: "os" },
+  },
+  {
     path: "/privacy",
     file: "privacy/index.html",
     name: "Memory and privacy",

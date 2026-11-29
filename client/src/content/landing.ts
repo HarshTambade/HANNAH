@@ -107,6 +107,11 @@ export const CAPABILITIES = [
     title: "Robots, checked before they move (beta)",
     description: "Ask a robot to go somewhere, inspect a route or move an arm. A Safety Gateway checks every request, you approve it, and the result is verified from the robot's own state. Tested with HANNAH's built-in simulators; not yet run on a physical robot.",
   },
+  {
+    icon: "Cpu",
+    title: "HANNAH OS for robots and machines (beta)",
+    description: "HANNAH Robot OS runs on the robot's own computer with motor drivers and signed A/B updates, HANNAH Edge runs next to your devices, and every command passes the same nine checks. Tested in software and simulation; the disk image hasn't been built or booted yet.",
+  },
 ] as const;
 
 /**
@@ -268,6 +273,82 @@ export const DEVICES = {
   ],
 } as const;
 
+/**
+ * The HANNAH OS page. The operating modes and the command checks are the
+ * server's own words (server/robotics/autonomy.js MODES, chain.js STEP_TITLE),
+ * checked by src/__tests__/LandingContent.test.ts, and so are the limits:
+ * nothing here has run on a physical robot or a booted image.
+ */
+export const HANNAH_OS = {
+  status: "beta" as Status,
+  layers: [
+    {
+      id: "robot-os",
+      title: "HANNAH Robot OS",
+      where: "On the robot's own computer",
+      text: "A Linux system for the robot, built on Debian 13, with HANNAH's services already in it: the motor controller, sensors, the onboard Safety Gateway, the ROS 2 runtime and the link to HANNAH.",
+      points: [
+        "Motor drivers for ODrive, Dynamixel and VESC, chosen by a hardware profile, always inside the robot's own speed limits",
+        "A latched software stop shared by every service; only a person can reset it",
+        "Signed A/B updates that roll back by themselves when the new version fails its health check",
+        "Disk images for x86-64 and arm64 computers and the Raspberry Pi 4 and 5, with first-boot setup",
+        "Connects out to HANNAH only, so nothing on the internet can reach the robot directly",
+      ],
+    },
+    {
+      id: "edge",
+      title: "HANNAH Edge",
+      where: "On a computer next to your devices",
+      text: "The hub for lights, plugs, sensors, meters and machines. It speaks MQTT, Modbus TCP and HTTP, and runs approved automations by itself.",
+      points: [
+        "Add a device from a list, from its manual, or with a form, with no code",
+        "Reading is kept separate from changing, and a change counts only when the device reports it",
+        "Approved automations keep running on the hub when the internet is down",
+      ],
+    },
+    {
+      id: "control",
+      title: "Robot operations in HANNAH",
+      where: "On HANNAH's server and in the app",
+      text: "Where you run a fleet from: the Robots, Robot OS and Devices screens, chat, workflows and the API. Every command from every one of them goes through the same checks.",
+      points: [
+        "One set of checks for every command, whether it comes from you, an agent, a workflow or the API",
+        "Approval before anything new moves, and an audit record of who decided what",
+      ],
+    },
+  ],
+  features: [
+    ["Black box", "Records a robot's motors, sensors, navigation, AI decisions and system events on a timeline you can search and replay. “Why did my robot stop?” gets an answer that keeps confirmed facts apart from suspected causes and cites the evidence."],
+    ["Safety and autonomy", "Six operating modes, a safety profile per robot (speed, area, keep-out zones, battery, time windows) and an autonomy policy set by the account or the team. No switch turns every check off."],
+    ["Teleoperation and rescue", "Take manual control with the keyboard or a gamepad. Commands live 400 ms and need the deadman held, so the robot holds when input stops or the link drops, and autonomy comes back only after it is checked. It works from telemetry; there's no camera stream yet."],
+    ["Simulation to real", "Test a mission in simulation, compare the simulated robot's setup with the real one, then deploy in stages: development robot, test robot, a few robots, then more. Passing in simulation never approves a physical run."],
+    ["Works with other robots", "One set of capabilities across HANNAH's own robots and VDA 5050 fleets. A mission a robot can't do is refused with the reason, and vendor errors are put into the same terms."],
+    ["Zero-trust security", "Every robot and device has its own identity, keys that rotate and can be revoked, mutual TLS where supported, and commands that expire and can't be replayed. Unregistered hardware is quarantined."],
+    ["Hardware packages", "Drivers, adapters, maintenance rules and mission skills, each with its publisher, version, compatibility, permissions and a verified signature. A package is labelled developer-published or compatibility-tested, with what it was tested on."],
+    ["Edge resources", "Real CPU, memory, GPU, temperature, storage and battery readings from the robot's computer, never estimates. Safety and navigation are never throttled, and HANNAH suggests a local model that fits."],
+    ["Device graph", "How robots, machines, sensors, rooms, maps and workflows relate, with the history of each link. A question like “which robot watches the machine with this sensor?” is answered from live state."],
+    ["Predictive maintenance", "Learns each component's normal range and flags drift, spikes and trends with the measurements behind them. A finding says whether it is a measured anomaly, a suspected cause or a confirmed fault, and never names a failure date."],
+    ["Self-diagnostics and recovery", "Finds what is failing across the server, AI providers, robots and devices. Low-risk fixes run on their own and are checked; others wait for your approval. Stops, motors and power are never recovered automatically."],
+    ["Updates and rollback", "OS, runtime, driver and configuration updates, signed and rolled out in stages, with a known-good version to roll back to. Flashing firmware is a separate step that needs the exact hardware and your explicit approval."],
+  ],
+  modes: [
+    ["Manual", "Only an operator holding a teleoperation session drives it."],
+    ["Assisted", "An operator drives, or sends single missions that are each approved."],
+    ["Supervised Autonomy", "Missions from people, agents and workflows, each movement approved."],
+    ["Mission Autonomy", "Missions and plans within the account's permissions and policy."],
+    ["Maintenance", "No missions: sensors and slow jogging by an operator only."],
+    ["Safety Stop", "Stopped through the robot's own stop mechanism. Only stopping and reading."],
+  ],
+  chain: ["Who is asking", "The account allows it", "The robot may be commanded", "A valid command for this robot", "The robot is ready", "The operating mode allows it", "Inside the safety limits and profile", "Approved as required", "Sent to the robot"],
+  limits: [
+    "Built and tested in software and with HANNAH's simulators. Nothing has run on a physical robot yet.",
+    "The Robot OS disk image is defined but hasn't been built or booted, so there is no HANNAH OS image to install yet.",
+    "Motor drivers are tested against each protocol's byte format and simulated connections, not on a real motor. The ROS 2 and DDS security setup has not been run.",
+    "The VDA 5050 adapter is tested against HANNAH's own simulated fleet, not a vendor's.",
+    "HANNAH OS is not safety-certified. A robot's physical emergency stop stays separate and always comes first.",
+  ],
+} as const;
+
 export const ROADMAP = [
   ["Real devices and more ways to reach them", "Today devices work with HANNAH's own simulated ones over MQTT, Modbus TCP and HTTP. Next: the same checks against real products, then Matter and Zigbee, then images that make an edge computer a hub from first boot."],
   ["Robots in Gazebo and on real hardware", "Today robots work with HANNAH's built-in simulators. Running the ROS 2 adapter with Nav2 in Gazebo comes first, then a supervised physical robot, then arms with MoveIt 2."],
@@ -278,6 +359,10 @@ export const ROADMAP = [
 ] as const;
 
 export const FAQS = [
+  {
+    q: "What is HANNAH OS?",
+    a: "HANNAH OS is the part of HANNAH that runs robots and machines. It has three layers: HANNAH Robot OS, a Linux system for the robot's own computer with motor drivers, a shared software stop and signed A/B updates; HANNAH Edge, a hub next to your devices; and the robot operations in the HANNAH app, where every command passes the same checks and waits for approval. It is in beta and tested in software and simulation only: the disk image hasn't been built or booted, no physical robot has been connected, and it is not safety-certified.",
+  },
   {
     q: "Can HANNAH control my lights, plugs and sensors?",
     a: "With simulated devices, yes; with real ones it is untested. You run a hub (HANNAH Edge) on a computer on your network, add a device by picking it from a list, giving HANNAH its manual or describing it with a form, and the hub checks the connection before you switch it on. HANNAH speaks MQTT, Modbus TCP and HTTP today. It has been tested only with its own simulated devices; Matter, Zigbee, Z-Wave and Bluetooth are not built. HANNAH is not a safety system.",

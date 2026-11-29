@@ -156,7 +156,7 @@ test("public pages arrive as real HTML, readable without running JavaScript", as
     expect(html.match(/<title>/g)).toHaveLength(1);
   }
   // Each website page is its own HTML page.
-  for (const [path, heading] of [["/features/", "One companion. Every kind of intelligence."], ["/ai-agents/", "A team for the hard questions."], ["/robots-and-devices/", "Ask a robot."], ["/privacy/", "You stay in charge."], ["/downloads/", "for every device."], ["/faq/", "Frequently asked."]] as const) {
+  for (const [path, heading] of [["/features/", "One companion. Every kind of intelligence."], ["/ai-agents/", "A team for the hard questions."], ["/robots-and-devices/", "Ask a robot."], ["/hannah-os/", "An operating system for robots and machines."], ["/privacy/", "You stay in charge."], ["/downloads/", "for every device."], ["/faq/", "Frequently asked."]] as const) {
     const html = await (await request.get(path)).text();
     expect(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1].replace(/<[^>]+>/g, "")).toContain(heading);
   }

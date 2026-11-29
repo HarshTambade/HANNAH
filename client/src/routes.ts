@@ -91,7 +91,7 @@ export const ROUTE_TITLES: Record<Screen, string> = {
 };
 
 /** The website's pages, each a tab of the landing screen with its own address. */
-export type LandingTab = "home" | "features" | "agents" | "hardware" | "privacy" | "download" | "faq";
+export type LandingTab = "home" | "features" | "agents" | "hardware" | "os" | "privacy" | "download" | "faq";
 
 export const LANDING_TAB_PATHS: Record<LandingTab, string> = {
   home: "/",
@@ -99,6 +99,7 @@ export const LANDING_TAB_PATHS: Record<LandingTab, string> = {
   // /agents, /devices, /robots and /download are taken by app screens and the server.
   agents: "/ai-agents",
   hardware: "/robots-and-devices",
+  os: "/hannah-os",
   privacy: "/privacy",
   download: "/downloads",
   faq: "/faq",
@@ -109,6 +110,7 @@ export const LANDING_TAB_TITLES: Record<LandingTab, string> = {
   features: "Features · HANNAH",
   agents: "AI agents · HANNAH",
   hardware: "Robots and devices · HANNAH",
+  os: "HANNAH OS · HANNAH",
   privacy: "Memory and privacy · HANNAH",
   download: "Download · HANNAH",
   faq: "FAQ and support · HANNAH",

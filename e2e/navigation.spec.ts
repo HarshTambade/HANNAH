@@ -9,6 +9,7 @@ test("the website is separate pages, one per navigation tab, and marketplace act
     ["Features", "/features", "One companion. Every kind of intelligence.", /Features/],
     ["Agents", "/ai-agents", "A team for the hard questions.", /AI agents/],
     ["Robots & devices", "/robots-and-devices", "Ask a robot. It is checked before it moves.", /Robots and devices/],
+    ["HANNAH OS", "/hannah-os", "An operating system for robots and machines.", /HANNAH OS/],
     ["Privacy", "/privacy", "You stay in charge.", /privacy/],
     ["Download", "/downloads", /for every device/, /Download/],
     ["FAQ", "/faq", "Frequently asked.", /FAQ/],
@@ -93,7 +94,7 @@ test("mobile navigation lists and opens every page", async ({ page }) => {
   await page.getByRole("button", { name: "Open navigation" }).click();
   const navigation = page.getByRole("navigation", { name: "Mobile main navigation" });
   await expect(navigation).toBeVisible();
-  for (const label of ["Home", "Features", "Agents", "Robots & devices", "Privacy", "Download", "FAQ", "Marketplace", "Integrations", "About"]) {
+  for (const label of ["Home", "Features", "Agents", "Robots & devices", "HANNAH OS", "Privacy", "Download", "FAQ", "Marketplace", "Integrations", "About"]) {
     await expect(navigation.getByRole("link", { name: label, exact: true })).toBeVisible();
   }
   await navigation.getByRole("link", { name: "Features" }).click();

@@ -74,3 +74,19 @@ describe("landing robotics content", () => {
     expect(ROBOTICS.also.join(" ")).toContain(["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"][ORDER.length] + " checks");
   });
 });
+
+describe("landing HANNAH OS content", () => {
+  it("uses the server's own operating modes and command checks, and keeps saying nothing physical has run", async () => {
+    const { HANNAH_OS, FAQS } = await import("../content/landing");
+    const { MODES, MODE_IDS } = require("../../../server/robotics/autonomy.js") as { MODES: Record<string, { label: string }>; MODE_IDS: string[] };
+    const { STEPS, STEP_TITLE } = require("../../../server/robotics/chain.js") as { STEPS: string[]; STEP_TITLE: Record<string, string> };
+    expect(HANNAH_OS.modes.map(([label]) => label)).toEqual(MODE_IDS.map((id) => MODES[id].label));
+    expect([...HANNAH_OS.chain]).toEqual(STEPS.map((step) => STEP_TITLE[step]));
+    expect(HANNAH_OS.status).toBe("beta");
+    const limits = HANNAH_OS.limits.join(" ");
+    expect(limits).toMatch(/Nothing has run on a physical robot/);
+    expect(limits).toMatch(/hasn't been built or booted/);
+    expect(limits).toMatch(/not safety-certified/);
+    expect(FAQS.find((item) => item.q === "What is HANNAH OS?")?.a).toMatch(/no physical robot has been connected/);
+  });
+});
