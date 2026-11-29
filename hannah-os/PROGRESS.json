@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-23",
+ "updated": "2026-11-30",
  "stages": {
   "0": "Phase 0 — Audit",
   "1": "Phase 1 — Architecture",
@@ -28,7 +28,21 @@
   "24": "Workforce — Connectors and teams (Parts 9, 13)",
   "25": "Workforce — Meetings, proactive intelligence, artifacts (Parts 10, 14–16)",
   "26": "Workforce — Robotics and IoT workforce (Parts 13, 19)",
-  "27": "Workforce — Cross-platform clients (Parts 11, 14, 20)"
+  "27": "Workforce — Cross-platform clients (Parts 11, 14, 20)",
+  "L0": "Linux OS — Phase 0: audit of the existing platform",
+  "L1": "Linux OS — Phase 1: Linux foundation and hardware compatibility",
+  "L2": "Linux OS — Phase 2: architecture and system service framework",
+  "L3": "Linux OS — Phase 3: installable Developer Edition",
+  "L4": "Linux OS — Phase 4: system management and device abstraction",
+  "L5": "Linux OS — Phase 5: Intelligence Service and privileged-operation broker",
+  "L6": "Linux OS — Phase 6: desktop environment and application integration",
+  "L7": "Linux OS — Phase 7: memory, voice, agents and workflows",
+  "L8": "Linux OS — Phase 8: software installation, updates and recovery",
+  "L9": "Linux OS — Phase 9: Robot OS image and ROS 2",
+  "L10": "Linux OS — Phase 10: IoT Gateway and Industrial Edge",
+  "L11": "Linux OS — Phase 11: security, isolation and privacy",
+  "L12": "Linux OS — Phase 12: simulation, hardware-in-the-loop and physical validation",
+  "L13": "Linux OS — Phase 13: installation experience, documentation and release"
  },
  "items": [
   {
@@ -1759,6 +1773,541 @@
     "client/src/components/WorkforcePage.tsx",
     "client/src/components/ComputerCenterPage.tsx"
    ]
+  },
+  {
+   "id": "L0.1",
+   "stage": "L0",
+   "feature": "Audit of the existing repository and where each part goes in the OS's six layers",
+   "status": "IMPLEMENTED",
+   "files": [
+    "hannah-os/HANNAH_OS_MASTER_ARCHITECTURE.md"
+   ],
+   "note": "Section 7 of the architecture page. Web app, server, mobile apps and SDK kept; they become interfaces to the platform."
+  },
+  {
+   "id": "L1.1",
+   "stage": "L1",
+   "feature": "Foundation decisions: Ubuntu 26.04 LTS, mkosi, Ubuntu Core 26, Yocto, Robot OS moves to 26.04",
+   "status": "IMPLEMENTED",
+   "files": [
+    "hannah-os/adr/0001-linux-foundation.md",
+    "hannah-os/adr/0002-image-builder-mkosi.md",
+    "hannah-os/adr/0003-ubuntu-core-26.md",
+    "hannah-os/adr/0004-yocto.md",
+    "hannah-os/adr/0005-robot-os-moves-to-ubuntu-26.04.md"
+   ],
+   "note": "Ubuntu 26.04 (Linux 7.0, GNOME 50), ROS 2 Lyrical Tier 1 on it, core26 without Python: checked against the projects' pages on 2026-11-29."
+  },
+  {
+   "id": "L1.2",
+   "stage": "L1",
+   "feature": "Hardware compatibility per target class, and a check run on a target machine",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/images/tests/test_editions.py"
+   ],
+   "files": [
+    "hannah-os/images/hardware.json",
+    "hannah-os/images/tools/hwcheck.py"
+   ],
+   "note": "Every target class says tested: none. hwcheck is tested against fake sysfs trees."
+  },
+  {
+   "id": "L1.3",
+   "stage": "L1",
+   "feature": "Board images for x86-64 UEFI, arm64 UEFI and Raspberry Pi 4/5",
+   "status": "BLOCKED_EXTERNAL_DEPENDENCY",
+   "tests": [
+    "hannah-os/images/tests/test_editions.py"
+   ],
+   "files": [
+    "hannah-os/images/mkosi/boards"
+   ],
+   "blockedBy": [
+    "H2"
+   ],
+   "note": "Assembled in dry runs; never built or booted."
+  },
+  {
+   "id": "L2.1",
+   "stage": "L2",
+   "feature": "Service framework: JSON-lines RPC on Unix sockets, caller identified by the kernel, systemd readiness and watchdog",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_foundation.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/rpc.py",
+    "hannah-os/platform/hannah_os/service.py",
+    "hannah-os/platform/hannah_os/api.py"
+   ],
+   "note": "Peer credentials tested with macOS LOCAL_PEERCRED; Linux SO_PEERCRED runs first in CI."
+  },
+  {
+   "id": "L2.2",
+   "stage": "L2",
+   "feature": "Allowlisted actions with six risk classes and one policy rule per class",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_foundation.py",
+    "hannah-os/platform/tests/test_catalog_registry.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/actions.py",
+    "hannah-os/platform/hannah_os/policy.py",
+    "hannah-os/platform/hannah_os/schema.py"
+   ]
+  },
+  {
+   "id": "L3.1",
+   "stage": "L3",
+   "feature": "Developer Edition image: GNOME desktop, build tools, ROS 2 Lyrical, the SDK and simulators",
+   "status": "BLOCKED_EXTERNAL_DEPENDENCY",
+   "tests": [
+    "hannah-os/images/tests/test_editions.py"
+   ],
+   "files": [
+    "hannah-os/images/mkosi/editions/developer",
+    "hannah-os/images/editions.json"
+   ],
+   "blockedBy": [
+    "H2"
+   ],
+   "note": "Assembles in tests with a stand-in app package."
+  },
+  {
+   "id": "L3.2",
+   "stage": "L3",
+   "feature": "Installer: copies the running image to a chosen disk with every unsafe target refused",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_installer.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/installer.py"
+   ],
+   "note": "Refusals and the command plan are tested; systemd-repart and bootctl never ran."
+  },
+  {
+   "id": "L4.1",
+   "stage": "L4",
+   "feature": "System state read from /proc, /sys, statvfs, nmcli, bluetoothctl, wpctl, systemctl and journalctl",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_state.py",
+    "hannah-os/platform/tests/test_integration_pipeline.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/state"
+   ],
+   "note": "Against recorded outputs of each tool; never on a real Ubuntu 26.04 system."
+  },
+  {
+   "id": "L4.2",
+   "stage": "L4",
+   "feature": "Hardware abstraction: USB, serial, I2C, SPI, GPIO, CAN, Ethernet, Wi-Fi, Bluetooth, cameras, audio, each with capabilities, permissions, dependencies and limits",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_hal.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/hal"
+   ],
+   "note": "Against a recorded sysfs and /dev tree."
+  },
+  {
+   "id": "L4.3",
+   "stage": "L4",
+   "feature": "System actions: services, processes, network and Wi-Fi, Bluetooth, audio, power, users, files, hostname, GPIO, serial",
+   "status": "IMPLEMENTED",
+   "tests": [
+    "hannah-os/platform/tests/test_catalog_actions.py",
+    "hannah-os/platform/tests/test_catalog_files.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/catalog"
+   ],
+   "note": "Command lines and parsing tested; file actions, process stop and disk usage ran for real on macOS. The rest need Linux."
+  },
+  {
+   "id": "L5.1",
+   "stage": "L5",
+   "feature": "Privileged-operation broker: schema, policy, polkit, no shell, runs as the caller or root, verifies, audits in a hash chain",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_broker.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/broker.py",
+    "hannah-os/platform/hannah_os/audit.py",
+    "hannah-os/platform/data/polkit/org.hannah.os.policy",
+    "hannah-os/platform/data/systemd/hannah-broker.service"
+   ],
+   "note": "A real broker on a real socket with a scripted executor and authorizer. Real polkit, real root and the unit: not run (L1)."
+  },
+  {
+   "id": "L5.2",
+   "stage": "L5",
+   "feature": "Intelligence Service: the ten steps from a request in plain words to a verified report",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_intelligence.py",
+    "hannah-os/platform/tests/test_planner_rules.py",
+    "hannah-os/platform/tests/test_integration_pipeline.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/intelligence"
+   ],
+   "note": "Against the real broker and catalog on a recorded Ubuntu tree."
+  },
+  {
+   "id": "L5.3",
+   "stage": "L5",
+   "feature": "A model plans only from the allowlist; invented or unsafe steps are dropped; robot motion is handed to the Robots screen",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_model_planner.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/intelligence/modelplan.py"
+   ],
+   "note": "With a fake OpenAI-compatible server; not with a real local model yet."
+  },
+  {
+   "id": "L5.4",
+   "stage": "L5",
+   "feature": "Privacy modes local, private, cloud and hybrid; system data redacted before anything leaves the computer",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_model_planner.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/intelligence/config.py",
+    "hannah-os/platform/hannah_os/intelligence/redact.py"
+   ]
+  },
+  {
+   "id": "L6.1",
+   "stage": "L6",
+   "feature": "GNOME 50 integration: Super+Space, autostart in the tray, file-manager actions, dock, branding",
+   "status": "IMPLEMENTED",
+   "tests": [
+    "hannah-os/images/tests/test_editions.py",
+    "hannah-os/platform/tests/test_cli.py"
+   ],
+   "files": [
+    "hannah-os/images/mkosi/editions/desktop",
+    "hannah-os/adr/0006-desktop-shell.md"
+   ],
+   "note": "Files checked by tests; never run in a GNOME session."
+  },
+  {
+   "id": "L6.2",
+   "stage": "L6",
+   "feature": "The HANNAH app's This computer screen: ask, plan, approve, report; overview, devices, apps, AI settings, memory",
+   "status": "VERIFIED",
+   "where": [
+    "browser"
+   ],
+   "tests": [
+    "e2e/system.spec.ts",
+    "client/src/__tests__/HannahOS.test.ts"
+   ],
+   "files": [
+    "client/src/components/SystemPage.tsx",
+    "client/src/services/HannahOS.ts"
+   ],
+   "note": "With a test double for the desktop bridge."
+  },
+  {
+   "id": "L6.3",
+   "stage": "L6",
+   "feature": "Desktop app bridge to the Intelligence Service on Linux",
+   "status": "IMPLEMENTED",
+   "tests": [
+    "client/src/__tests__/HannahOS.test.ts"
+   ],
+   "files": [
+    "client/electron-hannah-os.ts",
+    "client/electron-hannah-os-client.ts",
+    "client/electron-hannah-os-preload.cjs"
+   ],
+   "note": "The socket client is tested against a real Unix socket; the packaged Linux app never ran."
+  },
+  {
+   "id": "L7.1",
+   "stage": "L7",
+   "feature": "OS memory: scoped by user and workspace, retention, export, deletion, secrets refused",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_memory.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/memory.py"
+   ]
+  },
+  {
+   "id": "L7.2",
+   "stage": "L7",
+   "feature": "Model recommendation from measured resources, never leaving the system short",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_models.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/models.py"
+   ]
+  },
+  {
+   "id": "L7.3",
+   "stage": "L7",
+   "feature": "Chat, voice and agents reach the OS through the Intelligence Service",
+   "status": "VERIFIED",
+   "files": [
+    "client/src/services/HannahOSTools.ts"
+   ],
+   "note": "Two chat tools, offered only in the desktop app on HANNAH OS: computer_task proposes, computer_task_approve runs after HANNAH's approval card with the hash the app kept. Server workflows can't reach a computer yet: they run on the server, which may be elsewhere.",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "client/src/__tests__/HannahOSTools.test.ts"
+   ]
+  },
+  {
+   "id": "L8.1",
+   "stage": "L8",
+   "feature": "Apps: deb, snap and Flatpak listed, searched, installed, removed and updated through the broker; essential packages protected",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_apps.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/apps",
+    "hannah-os/platform/hannah_os/catalog/apps.py"
+   ],
+   "note": "Against recorded tool output."
+  },
+  {
+   "id": "L8.2",
+   "stage": "L8",
+   "feature": "Development environments, including ROS 2 Lyrical with a pinned, hash-checked apt source package",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_devenv.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/catalog/devenv.py"
+   ]
+  },
+  {
+   "id": "L8.3",
+   "stage": "L8",
+   "feature": "Signed HANNAH skills in a bubblewrap sandbox, limited to the broker actions they declared",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_skills.py",
+    "hannah-os/platform/tests/test_sandbox.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/skills"
+   ],
+   "note": "Install-time attacks and the action proxy are tested; the real sandbox test runs only on Linux."
+  },
+  {
+   "id": "L8.4",
+   "stage": "L8",
+   "feature": "Updates (A/B image or packages), rollback, boot check with boot counting, factory reset with a typed confirmation",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_updates.py",
+    "hannah-os/platform/tests/test_recovery.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/updates.py",
+    "hannah-os/platform/hannah_os/recovery.py",
+    "hannah-os/platform/hannah_os/bootcheck.py"
+   ],
+   "note": "Against recorded sysupdate and bootctl output; no update has been applied to a real image."
+  },
+  {
+   "id": "L9.1",
+   "stage": "L9",
+   "feature": "Robot edition on Ubuntu 26.04 with ROS 2 Lyrical, Robot OS services and the robot runtime",
+   "status": "BLOCKED_EXTERNAL_DEPENDENCY",
+   "tests": [
+    "hannah-os/images/tests/test_editions.py",
+    "robot-os/tests/unit/test_image_config.py"
+   ],
+   "files": [
+    "hannah-os/images/mkosi/editions/robot",
+    "robot-os/images/build.sh"
+   ],
+   "blockedBy": [
+    "H2",
+    "H3"
+   ],
+   "note": "Assembled in dry runs."
+  },
+  {
+   "id": "L10.1",
+   "stage": "L10",
+   "feature": "IoT and Industrial editions: the hub, a local MQTT broker, strict firewalls; Ubuntu Core 26 inputs",
+   "status": "BLOCKED_EXTERNAL_DEPENDENCY",
+   "tests": [
+    "hannah-os/images/tests/test_editions.py"
+   ],
+   "files": [
+    "hannah-os/images/mkosi/editions/iot",
+    "hannah-os/images/mkosi/editions/industrial",
+    "hannah-os/images/ubuntu-core/model-iot.json",
+    "hannah-os/images/snap/snapcraft.yaml"
+   ],
+   "blockedBy": [
+    "H2",
+    "L2"
+   ]
+  },
+  {
+   "id": "L10.2",
+   "stage": "L10",
+   "feature": "Yocto starting layer for one embedded board",
+   "status": "IMPLEMENTED",
+   "files": [
+    "hannah-os/images/yocto/meta-hannah",
+    "hannah-os/adr/0004-yocto.md"
+   ],
+   "note": "Not built; for a specific board with a vendor BSP."
+  },
+  {
+   "id": "L11.1",
+   "stage": "L11",
+   "feature": "Agents never get root or a shell; every privileged step is the broker's, with polkit and an audit chain",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_broker.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/broker.py",
+    "hannah-os/adr/0007-privileged-operation-broker.md"
+   ]
+  },
+  {
+   "id": "L11.2",
+   "stage": "L11",
+   "feature": "Secure Boot, signed updates and unit sandboxing in the images",
+   "status": "BLOCKED_EXTERNAL_DEPENDENCY",
+   "tests": [
+    "hannah-os/images/tests/test_editions.py"
+   ],
+   "files": [
+    "hannah-os/images/mkosi/common"
+   ],
+   "blockedBy": [
+    "L2",
+    "H2"
+   ]
+  },
+  {
+   "id": "L12.1",
+   "stage": "L12",
+   "feature": "Images boot-checked in QEMU in CI",
+   "status": "BLOCKED_EXTERNAL_DEPENDENCY",
+   "files": [
+    ".github/workflows/hannah-os-images.yml",
+    "hannah-os/images/scripts/qemu-smoke.sh"
+   ],
+   "blockedBy": [
+    "H2"
+   ],
+   "note": "The workflow exists; it runs once main is pushed."
+  },
+  {
+   "id": "L12.2",
+   "stage": "L12",
+   "feature": "Hardware-in-the-loop and physical validation",
+   "status": "BLOCKED_EXTERNAL_DEPENDENCY",
+   "blockedBy": [
+    "H1",
+    "H2"
+   ]
+  },
+  {
+   "id": "L13.1",
+   "stage": "L13",
+   "feature": "First-boot setup: language, time zone, first user, hostname, network, enrolment, AI privacy",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "hannah-os/platform/tests/test_firstboot.py"
+   ],
+   "files": [
+    "hannah-os/platform/hannah_os/firstboot.py",
+    "hannah-os/platform/data/systemd/hannah-firstboot.service"
+   ]
+  },
+  {
+   "id": "L13.2",
+   "stage": "L13",
+   "feature": "A released, installable HANNAH OS image",
+   "status": "BLOCKED_EXTERNAL_DEPENDENCY",
+   "blockedBy": [
+    "H2",
+    "L2"
+   ]
   }
  ],
  "blockers": [
@@ -1803,6 +2352,18 @@
    "what": "No meeting-platform API credentials: live meeting join and transcription are unavailable",
    "needs": "Google Meet, Zoom and Microsoft Teams meeting-platform credentials with recording/transcript APIs",
    "unblocks": "Live meeting join/record; automatic transcription for meeting summaries"
+  },
+  {
+   "id": "L1",
+   "what": "No Ubuntu 26.04 machine to run the system services as root under systemd, polkit and a real desktop session",
+   "needs": "A Linux computer or VM the owner provides, or the CI job once main is pushed",
+   "unblocks": "Every Linux-only path run for real: peer credentials, dropping to the caller, polkit's password prompt, systemctl/nmcli/bluetoothctl/wpctl/apt/snap/flatpak/bootctl, the bubblewrap sandbox"
+  },
+  {
+   "id": "L2",
+   "what": "No signing keys: Secure Boot keys, the update-signing key, a snap brand account for Ubuntu Core model assertions",
+   "needs": "The owner creates and keeps the keys outside the repository",
+   "unblocks": "Secure Boot enrolment, signed production updates, an Ubuntu Core 26 image"
   }
  ],
  "next": [

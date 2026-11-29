@@ -2,16 +2,16 @@
 
 Generated from `PROGRESS.json` by `hannah-os/tools/progress.py`. Edit the JSON, not this page.
 
-Updated 2026-11-23. **No physical device, robot, board or image is behind anything on this page.** "sim" means HANNAH's own simulated devices and simulators. HANNAH is not safety-certified and is not a safety system.
+Updated 2026-11-30. **No physical device, robot, board or image is behind anything on this page.** "sim" means HANNAH's own simulated devices and simulators. HANNAH is not safety-certified and is not a safety system.
 
 | Status | Count | Meaning |
 |---|---|---|
 | NOT_STARTED | 4 | Nothing exists |
 | IN_PROGRESS | 0 | Being built; not usable yet |
-| IMPLEMENTED | 20 | Code exists; it has not been run or has no test that proves it |
+| IMPLEMENTED | 26 | Code exists; it has not been run or has no test that proves it |
 | TESTING | 0 | Tests exist and are not all passing |
-| VERIFIED | 90 | Implemented and its tests pass, at the level named |
-| BLOCKED_EXTERNAL_DEPENDENCY | 11 | Can't go further without something only the owner can provide |
+| VERIFIED | 110 | Implemented and its tests pass, at the level named |
+| BLOCKED_EXTERNAL_DEPENDENCY | 19 | Can't go further without something only the owner can provide |
 
 ## Phase 0 — Audit
 
@@ -286,6 +286,110 @@ This maintains the principle that the hub never executes untrusted code, while p
 | 27.1 | Web clients: full workforce UI — AI Workforce, Computers, Routes, Skills, Vault, Teams, Artifacts; every visible control calls the real server API (Part 20, 11, 14) | IMPLEMENTED | — | — |  |
 | 27.2 | Capacitor/desktop surfaces: the same workforce screens run in the mobile and desktop apps (Part 11) | IMPLEMENTED | — | — |  |
 
+## Linux OS — Phase 0: audit of the existing platform
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L0.1 | Audit of the existing repository and where each part goes in the OS's six layers | IMPLEMENTED | — | — | Section 7 of the architecture page. Web app, server, mobile apps and SDK kept; they become interfaces to the platform. |
+
+## Linux OS — Phase 1: Linux foundation and hardware compatibility
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L1.1 | Foundation decisions: Ubuntu 26.04 LTS, mkosi, Ubuntu Core 26, Yocto, Robot OS moves to 26.04 | IMPLEMENTED | — | — | Ubuntu 26.04 (Linux 7.0, GNOME 50), ROS 2 Lyrical Tier 1 on it, core26 without Python: checked against the projects' pages on 2026-11-29. |
+| L1.2 | Hardware compatibility per target class, and a check run on a target machine | VERIFIED | unit | `test_editions.py` | Every target class says tested: none. hwcheck is tested against fake sysfs trees. |
+| L1.3 | Board images for x86-64 UEFI, arm64 UEFI and Raspberry Pi 4/5 | BLOCKED_EXTERNAL_DEPENDENCY | — | `test_editions.py` | Assembled in dry runs; never built or booted. Blocked by H2. |
+
+## Linux OS — Phase 2: architecture and system service framework
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L2.1 | Service framework: JSON-lines RPC on Unix sockets, caller identified by the kernel, systemd readiness and watchdog | VERIFIED | unit | `test_foundation.py` | Peer credentials tested with macOS LOCAL_PEERCRED; Linux SO_PEERCRED runs first in CI. |
+| L2.2 | Allowlisted actions with six risk classes and one policy rule per class | VERIFIED | unit | `test_foundation.py`, `test_catalog_registry.py` |  |
+
+## Linux OS — Phase 3: installable Developer Edition
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L3.1 | Developer Edition image: GNOME desktop, build tools, ROS 2 Lyrical, the SDK and simulators | BLOCKED_EXTERNAL_DEPENDENCY | — | `test_editions.py` | Assembles in tests with a stand-in app package. Blocked by H2. |
+| L3.2 | Installer: copies the running image to a chosen disk with every unsafe target refused | VERIFIED | unit | `test_installer.py` | Refusals and the command plan are tested; systemd-repart and bootctl never ran. |
+
+## Linux OS — Phase 4: system management and device abstraction
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L4.1 | System state read from /proc, /sys, statvfs, nmcli, bluetoothctl, wpctl, systemctl and journalctl | VERIFIED | unit | `test_state.py`, `test_integration_pipeline.py` | Against recorded outputs of each tool; never on a real Ubuntu 26.04 system. |
+| L4.2 | Hardware abstraction: USB, serial, I2C, SPI, GPIO, CAN, Ethernet, Wi-Fi, Bluetooth, cameras, audio, each with capabilities, permissions, dependencies and limits | VERIFIED | unit | `test_hal.py` | Against a recorded sysfs and /dev tree. |
+| L4.3 | System actions: services, processes, network and Wi-Fi, Bluetooth, audio, power, users, files, hostname, GPIO, serial | IMPLEMENTED | — | `test_catalog_actions.py`, `test_catalog_files.py` | Command lines and parsing tested; file actions, process stop and disk usage ran for real on macOS. The rest need Linux. |
+
+## Linux OS — Phase 5: Intelligence Service and privileged-operation broker
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L5.1 | Privileged-operation broker: schema, policy, polkit, no shell, runs as the caller or root, verifies, audits in a hash chain | VERIFIED | unit | `test_broker.py` | A real broker on a real socket with a scripted executor and authorizer. Real polkit, real root and the unit: not run (L1). |
+| L5.2 | Intelligence Service: the ten steps from a request in plain words to a verified report | VERIFIED | unit | `test_intelligence.py`, `test_planner_rules.py`, `test_integration_pipeline.py` | Against the real broker and catalog on a recorded Ubuntu tree. |
+| L5.3 | A model plans only from the allowlist; invented or unsafe steps are dropped; robot motion is handed to the Robots screen | VERIFIED | unit | `test_model_planner.py` | With a fake OpenAI-compatible server; not with a real local model yet. |
+| L5.4 | Privacy modes local, private, cloud and hybrid; system data redacted before anything leaves the computer | VERIFIED | unit | `test_model_planner.py` |  |
+
+## Linux OS — Phase 6: desktop environment and application integration
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L6.1 | GNOME 50 integration: Super+Space, autostart in the tray, file-manager actions, dock, branding | IMPLEMENTED | — | `test_editions.py`, `test_cli.py` | Files checked by tests; never run in a GNOME session. |
+| L6.2 | The HANNAH app's This computer screen: ask, plan, approve, report; overview, devices, apps, AI settings, memory | VERIFIED | browser | `system.spec.ts`, `HannahOS.test.ts` | With a test double for the desktop bridge. |
+| L6.3 | Desktop app bridge to the Intelligence Service on Linux | IMPLEMENTED | — | `HannahOS.test.ts` | The socket client is tested against a real Unix socket; the packaged Linux app never ran. |
+
+## Linux OS — Phase 7: memory, voice, agents and workflows
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L7.1 | OS memory: scoped by user and workspace, retention, export, deletion, secrets refused | VERIFIED | unit | `test_memory.py` |  |
+| L7.2 | Model recommendation from measured resources, never leaving the system short | VERIFIED | unit | `test_models.py` |  |
+| L7.3 | Chat, voice and agents reach the OS through the Intelligence Service | VERIFIED | unit | `HannahOSTools.test.ts` | Two chat tools, offered only in the desktop app on HANNAH OS: computer_task proposes, computer_task_approve runs after HANNAH's approval card with the hash the app kept. Server workflows can't reach a computer yet: they run on the server, which may be elsewhere. |
+
+## Linux OS — Phase 8: software installation, updates and recovery
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L8.1 | Apps: deb, snap and Flatpak listed, searched, installed, removed and updated through the broker; essential packages protected | VERIFIED | unit | `test_apps.py` | Against recorded tool output. |
+| L8.2 | Development environments, including ROS 2 Lyrical with a pinned, hash-checked apt source package | VERIFIED | unit | `test_devenv.py` |  |
+| L8.3 | Signed HANNAH skills in a bubblewrap sandbox, limited to the broker actions they declared | VERIFIED | unit | `test_skills.py`, `test_sandbox.py` | Install-time attacks and the action proxy are tested; the real sandbox test runs only on Linux. |
+| L8.4 | Updates (A/B image or packages), rollback, boot check with boot counting, factory reset with a typed confirmation | VERIFIED | unit | `test_updates.py`, `test_recovery.py` | Against recorded sysupdate and bootctl output; no update has been applied to a real image. |
+
+## Linux OS — Phase 9: Robot OS image and ROS 2
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L9.1 | Robot edition on Ubuntu 26.04 with ROS 2 Lyrical, Robot OS services and the robot runtime | BLOCKED_EXTERNAL_DEPENDENCY | — | `test_editions.py`, `test_image_config.py` | Assembled in dry runs. Blocked by H2, H3. |
+
+## Linux OS — Phase 10: IoT Gateway and Industrial Edge
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L10.1 | IoT and Industrial editions: the hub, a local MQTT broker, strict firewalls; Ubuntu Core 26 inputs | BLOCKED_EXTERNAL_DEPENDENCY | — | `test_editions.py` | Blocked by H2, L2. |
+| L10.2 | Yocto starting layer for one embedded board | IMPLEMENTED | — | — | Not built; for a specific board with a vendor BSP. |
+
+## Linux OS — Phase 11: security, isolation and privacy
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L11.1 | Agents never get root or a shell; every privileged step is the broker's, with polkit and an audit chain | VERIFIED | unit | `test_broker.py` |  |
+| L11.2 | Secure Boot, signed updates and unit sandboxing in the images | BLOCKED_EXTERNAL_DEPENDENCY | — | `test_editions.py` | Blocked by L2, H2. |
+
+## Linux OS — Phase 12: simulation, hardware-in-the-loop and physical validation
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L12.1 | Images boot-checked in QEMU in CI | BLOCKED_EXTERNAL_DEPENDENCY | — | — | The workflow exists; it runs once main is pushed. Blocked by H2. |
+| L12.2 | Hardware-in-the-loop and physical validation | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by H1, H2. |
+
+## Linux OS — Phase 13: installation experience, documentation and release
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| L13.1 | First-boot setup: language, time zone, first user, hostname, network, enrolment, AI privacy | VERIFIED | unit | `test_firstboot.py` |  |
+| L13.2 | A released, installable HANNAH OS image | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by H2, L2. |
+
 ## External blockers
 
 See `HANNAH_OS_BLOCKERS.md` for what each needs from the owner.
@@ -299,6 +403,8 @@ See `HANNAH_OS_BLOCKERS.md` for what each needs from the owner.
 | H5 | No live language model run in the development environment | Model-assisted manual reading; showing an agent using device tools with a real model |
 | H6 | No independent security review | Any statement that the security design was reviewed |
 | M1 | No meeting-platform API credentials: live meeting join and transcription are unavailable | Live meeting join/record; automatic transcription for meeting summaries |
+| L1 | No Ubuntu 26.04 machine to run the system services as root under systemd, polkit and a real desktop session | Every Linux-only path run for real: peer credentials, dropping to the caller, polkit's password prompt, systemctl/nmcli/bluetoothctl/wpctl/apt/snap/flatpak/bootctl, the bubblewrap sandbox |
+| L2 | No signing keys: Secure Boot keys, the update-signing key, a snap brand account for Ubuntu Core model assertions | Secure Boot enrolment, signed production updates, an Ubuntu Core 26 image |
 
 ## Next unblocked tasks
 
