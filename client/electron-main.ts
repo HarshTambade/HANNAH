@@ -164,7 +164,7 @@ function showWindow() {
 function openScreen(path: string) {
   const window = showWindow();
   if (!window) return;
-  // `path` is one of the fixed strings in the menu and DEEP_LINK_SCREENS, never user input.
+  // `path` is a fixed screen from the menu or DEEP_LINK_SCREENS, with at most an encoded ?q= for the ask box; JSON.stringify keeps it a string.
   void window.webContents.executeJavaScript(
     `window.history.pushState(null, "", ${JSON.stringify(path)}); window.dispatchEvent(new PopStateEvent("popstate"));`,
   );
@@ -182,9 +182,22 @@ function openDeepLink(url: string): string | null {
   const screen = (parsed.hostname || parsed.pathname.replace(/^\/+/, "")).replace(/\/+$/, "").toLowerCase();
   const path = DEEP_LINK_SCREENS[screen];
   if (!path) return null;
-  openScreen(path);
-  return path;
+  // hannah://ask?q=… (the file manager's "Ask HANNAH about these files") fills the ask box; it never sends.
+  const question = screen === "ask" ? (parsed.searchParams.get("q") ?? "").slice(0, 2000) : "";
+  const target = question ? `${path}&q=${encodeURIComponent(question)}` : path;
+  openScreen(target);
+  return target;
 }
+
+// HANNAH OS starts the app at login with --hidden: it waits in the tray instead of opening its window.
+// Only the first window, and only when the tray exists, so the app can never end up unreachable.
+const startHidden = process.argv.includes("--hidden");
+let startHiddenHandled = false;
+app.on("browser-window-created", (_event, window) => {
+  if (!startHidden || startHiddenHandled) return;
+  startHiddenHandled = true;
+  window.once("show", () => { if (tray && !deepLinkFromArgs(process.argv)) window.hide(); });
+});
 
 /** A `hannah://` link among the arguments, or `--ask` (the same as hannah://ask). */
 const deepLinkFromArgs = (argv: string[]) => argv.find((arg) => arg.startsWith("hannah://")) ?? (argv.includes("--ask") ? "hannah://ask" : undefined);

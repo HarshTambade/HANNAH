@@ -262,8 +262,10 @@ def test_every_installable_unit_is_enabled_in_the_image():
     for unit in UNITS.iterdir():
         if values(parse_ini(unit), "Install", "WantedBy") or values(parse_ini(unit), "Install", "RequiredBy"):
             assert RENAMED.get(unit.name, unit.name) in enabled, f"{unit.name} has [Install] but the image doesn't enable it"
+    # hannah-robot.service is the robot runtime's, added by the assembler (hannah-os/images/tools/assemble.py).
+    component_units = {"hannah-robot.service"}
     for unit in enabled:
-        assert unit in installed or unit in DISTRO_UNITS, unit
+        assert unit in installed or unit in DISTRO_UNITS or unit in component_units, unit
     assert "hannah-firstboot.service" not in enabled, "the platform's unit; Robot OS's is hannah-robot-firstboot.service"
 
 
@@ -277,11 +279,9 @@ def test_unit_executables_ship_in_the_image():
 
 
 def test_ros2_runtime_uses_lyrical_and_is_skipped_without_ros():
-    assert "/opt/ros/jazzy/setup.bash" in values(parse_ini(UNITS / "hannah-ros2-runtime.service"), "Unit", "ConditionPathExists")
-    dropin = parse_ini(EXTRA / "usr/lib/systemd/system/hannah-ros2-runtime.service.d/50-lyrical.conf")
-    conditions = values(dropin, "Unit", "ConditionPathExists")
-    assert conditions[0] == "", "the empty assignment clears the unit's jazzy condition"
+    conditions = values(parse_ini(UNITS / "hannah-ros2-runtime.service"), "Unit", "ConditionPathExists")
     assert "/opt/ros/lyrical/setup.bash" in conditions and not any("jazzy" in c for c in conditions)
+    assert not (EXTRA / "usr/lib/systemd/system/hannah-ros2-runtime.service.d").exists(), "the unit itself names Lyrical; no drop-in needed"
 
 
 # --- device access ---------------------------------------------------------

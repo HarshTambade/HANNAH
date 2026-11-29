@@ -2,7 +2,7 @@
 Type=Application
 Name=HANNAH System
 Comment=This computer's HANNAH OS status, updates and permissions
-Exec=xdg-open hannah://dashboard
+Exec=xdg-open hannah://system
 Icon=hannah
 Terminal=false
 Categories=System;Settings;

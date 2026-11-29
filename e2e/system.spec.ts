@@ -162,6 +162,16 @@ test("hannah://ask opens the screen with the ask box focused", async ({ page }) 
   await expect(page).toHaveURL(/\/system$/);
 });
 
+test("a request from the file manager fills the ask box and waits to be sent", async ({ page }) => {
+  await installFakeHannahOS(page);
+  await page.goto(`/system?ask=1&q=${encodeURIComponent("Organize the files in /home/ana/Downloads")}`);
+  const box = page.getByLabel("Ask HANNAH to do something on this computer");
+  await expect(box).toHaveValue("Organize the files in /home/ana/Downloads");
+  await expect(box).toBeFocused();
+  await expect(page.getByTestId("plan-step")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/system$/);
+});
+
 test("the screen works at phone width and has no serious accessibility violations", async ({ page }) => {
   await installFakeHannahOS(page);
   await page.setViewportSize({ width: 390, height: 844 });

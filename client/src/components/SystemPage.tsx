@@ -321,7 +321,7 @@ function LoadError({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function AskPanel({ focusSignal, onOpenRobots }: { focusSignal: number; onOpenRobots?: () => void }) {
+function AskPanel({ focusSignal, prefill = "", onOpenRobots }: { focusSignal: number; prefill?: string; onOpenRobots?: () => void }) {
   const [text, setText] = useState("");
   const [phase, setPhase] = useState<AskPhase>("idle");
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -329,6 +329,8 @@ function AskPanel({ focusSignal, onOpenRobots }: { focusSignal: number; onOpenRo
   const box = useRef<HTMLTextAreaElement>(null);
   const boxId = useId();
 
+  // A request handed over by a link fills the box; the person still reads it and presses Ask.
+  useEffect(() => { if (prefill) setText(prefill); }, [prefill, focusSignal]);
   useEffect(() => { if (focusSignal > 0) box.current?.focus(); }, [focusSignal]);
 
   const ask = async (request: string) => {
@@ -644,15 +646,17 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
-/** The deep link hannah://ask (Super+Space on HANNAH OS) opens /system?ask=1. */
-function takeAskRequest() {
-  if (typeof window === "undefined") return false;
+/** The deep link hannah://ask (Super+Space on HANNAH OS) opens /system?ask=1, with ?q= when the file manager sends a request to fill in. */
+function takeAskRequest(): { question: string } | null {
+  if (typeof window === "undefined") return null;
   const params = new URLSearchParams(window.location.search);
-  if (!params.has("ask")) return false;
+  if (!params.has("ask")) return null;
+  const question = (params.get("q") ?? "").slice(0, 2000);
   params.delete("ask");
+  params.delete("q");
   const query = params.toString();
   window.history.replaceState(window.history.state, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
-  return true;
+  return { question };
 }
 
 type Availability = "checking" | "yes" | "service-down" | "no";
@@ -661,6 +665,7 @@ export default function SystemPage({ onOpenRobots }: { onOpenRobots?: () => void
   const [availability, setAvailability] = useState<Availability>(() => (hasHannahOSBridge() ? "checking" : "no"));
   const [tab, setTab] = useState<Tab>("ask");
   const [focusSignal, setFocusSignal] = useState(0);
+  const [prefill, setPrefill] = useState("");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const check = useCallback(async () => {
@@ -672,8 +677,10 @@ export default function SystemPage({ onOpenRobots }: { onOpenRobots?: () => void
 
   useEffect(() => {
     const onLocation = () => {
-      if (!takeAskRequest()) return;
+      const request = takeAskRequest();
+      if (!request) return;
       setTab("ask");
+      if (request.question) setPrefill(request.question);
       setFocusSignal((value) => value + 1);
     };
     onLocation();
@@ -722,7 +729,7 @@ export default function SystemPage({ onOpenRobots }: { onOpenRobots?: () => void
             ))}
           </div>
           <div role="tabpanel" id={`system-panel-${tab}`} aria-labelledby={`system-tab-${tab}`} tabIndex={-1}>
-            {tab === "ask" && <PanelBoundary name="Ask"><AskPanel focusSignal={focusSignal} onOpenRobots={onOpenRobots} /></PanelBoundary>}
+            {tab === "ask" && <PanelBoundary name="Ask"><AskPanel focusSignal={focusSignal} prefill={prefill} onOpenRobots={onOpenRobots} /></PanelBoundary>}
             {tab === "overview" && <PanelBoundary name="Overview"><OverviewPanel /></PanelBoundary>}
             {tab === "devices" && <PanelBoundary name="Devices"><DevicesPanel /></PanelBoundary>}
             {tab === "apps" && <PanelBoundary name="Apps"><AppsPanel /></PanelBoundary>}

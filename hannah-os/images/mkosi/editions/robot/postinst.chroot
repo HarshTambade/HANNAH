@@ -18,8 +18,17 @@ fi
 usermod --append --groups dialout hannah
 usermod --append --groups dialout hannah-admin
 
+# hannah-robot: runs the HANNAH robot runtime (robotics/runtime), which takes
+# approved missions from HANNAH. Its own user, apart from the Robot OS services.
+if ! getent group hannah-robot >/dev/null; then groupadd --system hannah-robot; fi
+if ! id -u hannah-robot >/dev/null 2>&1; then
+    useradd --system --gid hannah-robot --home-dir /var/lib/hannah-robot --no-create-home \
+        --shell /usr/sbin/nologin --comment "HANNAH robot runtime" hannah-robot
+fi
+install -d -m 0750 -o root -g hannah-robot /etc/hannah-robot
+
 # The root is read-only at run time, so compile once here.
-python3 -m compileall -q /opt/hannah-robot-os/src
+python3 -m compileall -q /opt/hannah-robot-os/src /opt/hannah-robot
 
 # Robot OS's first-boot unit is installed as hannah-robot-firstboot.service
 # (the platform owns hannah-firstboot.service).
@@ -32,6 +41,7 @@ systemctl enable \
     hannah-motor-controller.service \
     hannah-sensor-manager.service \
     hannah-ros2-runtime.service \
+    hannah-robot.service \
     hannah-telemetry.service \
     hannah-update-manager.service \
     hannah-edge-resources.service \

@@ -136,14 +136,53 @@ def _broker():
     return BrokerLink()
 
 
+INTENTS = {
+    "about-files": "Tell me about these files: {paths}",
+    "organize-files": "Organize the files in {folder}",
+}
+
+
+def request_text(words: List[str], intent: Optional[str]) -> str:
+    """The request in plain words; for an intent, made from the selected paths (Nautilus scripts pass them)."""
+    if not intent:
+        return " ".join(words).strip()
+    paths = [os.path.abspath(word) for word in words if word]
+    if not paths:
+        return ""
+    if intent == "organize-files":
+        folder = paths[0] if len(paths) == 1 and os.path.isdir(paths[0]) else os.path.commonpath([os.path.dirname(p) if not os.path.isdir(p) else p for p in paths])
+        return INTENTS[intent].format(folder=folder)
+    return INTENTS[intent].format(paths=", ".join(paths[:20]) + (f" and {len(paths) - 20} more" if len(paths) > 20 else ""))
+
+
+def ask_link(text: str) -> str:
+    from urllib.parse import quote
+    return "hannah://ask" + (f"?q={quote(text[:2000], safe='')}" if text else "")
+
+
+def open_in_app(text: str, opener: Optional[Callable[[List[str]], int]] = None) -> int:
+    """Hand the request to the HANNAH app (its ask box is filled, never sent): xdg-open hannah://ask?q=…"""
+    import subprocess
+    argv = ["xdg-open", ask_link(text)]
+    if opener is not None:
+        return opener(argv)
+    try:
+        return subprocess.run(argv, check=False).returncode
+    except FileNotFoundError:
+        sys.stderr.write("xdg-open isn't installed, so the HANNAH app can't be opened from here.\n")
+        return 1
+
+
 def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] = input, backend: Optional[Backend] = None,
-         broker=None) -> int:
+         broker=None, opener: Optional[Callable[[List[str]], int]] = None) -> int:
     out = out or sys.stdout
     parser = argparse.ArgumentParser(prog="hannah-os", description="HANNAH OS from the terminal.")
     parser.add_argument("--json", action="store_true", help="print JSON")
     sub = parser.add_subparsers(dest="command", required=True)
     p_ask = sub.add_parser("ask", help="ask HANNAH to do something")
-    p_ask.add_argument("text", nargs="+")
+    p_ask.add_argument("text", nargs="*", help="the request; with --intent, the selected file paths")
+    p_ask.add_argument("--gui", action="store_true", help="open the request in the HANNAH app's ask box (Super+Space, file manager) instead of the terminal")
+    p_ask.add_argument("--intent", choices=sorted(INTENTS), help="turn the file paths given into a request")
     p_ask.add_argument("--json", action="store_true", dest="ask_json")
     p_ask.add_argument("--yes", "-y", action="store_true", help="approve without asking (polkit still asks for passwords)")
     p_ask.add_argument("--workspace")
@@ -193,8 +232,14 @@ def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] =
                     out.write(f"#{record.get('seq')} {record.get('event')} {record.get('action', '')} "
                               f"{record.get('outcome', record.get('status', ''))}\n")
             return 0
+        if args.command == "ask" and args.gui:  # the app takes it from here; no service needed
+            return open_in_app(request_text(args.text, args.intent), opener)
         backend = backend or Backend()
         if args.command == "ask":
+            text = request_text(args.text, args.intent)
+            if not text:
+                parser.error("ask needs a request")
+            args.text = [text]
             return cmd_ask(backend, args, out, ask)
         if args.command == "plans":
             plans = backend.call("intelligence.plans", {"limit": args.limit})["plans"]

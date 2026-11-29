@@ -216,6 +216,69 @@ def add_robot_os(project: Project, robot_profile: str):
     project.add_file("etc/hannah-robot-os/config.json", "component:robot-os", data=(json.dumps(config, indent=2) + "\n").encode())
 
 
+ROBOT_RUNTIME_UNIT = """# HANNAH robot runtime on HANNAH Robot OS: connects the robot to HANNAH and
+# carries out missions a person approved there (robotics/runtime). Built from
+# robotics/deploy/hannah-robot.service for the image; written by assemble.py.
+#
+# Idle until the robot is enrolled: `hannah-robot-enroll` (as the
+# hannah-robot user) writes /etc/hannah-robot/profile.json. A restart never
+# resumes a mission: the runtime starts with the robot holding.
+[Unit]
+Description=HANNAH robot runtime (approved missions from HANNAH)
+After=network-online.target hannah-safety-gateway.service hannah-motor-controller.service
+Wants=network-online.target
+ConditionPathExists=/etc/hannah-robot/profile.json
+
+[Service]
+Type=simple
+User=hannah-robot
+Group=hannah-robot
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/usr/libexec/hannah/start-robot-runtime doctor --profile /etc/hannah-robot/profile.json --state-dir /var/lib/hannah-robot/state
+ExecStart=/usr/libexec/hannah/start-robot-runtime run --profile /etc/hannah-robot/profile.json --state-dir /var/lib/hannah-robot/state
+KillSignal=SIGTERM
+TimeoutStopSec=15
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadOnlyPaths=/etc/hannah-robot /opt/hannah-robot
+ReadWritePaths=/var/lib/hannah-robot
+StateDirectory=hannah-robot
+
+[Install]
+WantedBy=hannah-robot-os.target
+"""
+
+ROBOT_RUNTIME_START = """#!/bin/sh
+# Start the HANNAH robot runtime (robotics/runtime), with ROS 2 Lyrical's
+# environment when ROS 2 is installed, so its ROS 2 adapter can use rclpy.
+# Arguments go to `python3 -m hannah_robot` (run, doctor, enroll).
+set -eu
+if [ -f /opt/ros/lyrical/setup.sh ]; then
+    # ROS's setup script reads unset variables; relax -u while it runs.
+    set +u
+    # shellcheck disable=SC1091
+    . /opt/ros/lyrical/setup.sh
+    set -u
+fi
+PYTHONPATH="/opt/hannah-robot${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec python3 -m hannah_robot "$@"
+"""
+
+
+def add_robot_runtime(project: Project):
+    project.add_tree(REPO / "robotics/runtime/hannah_robot", "opt/hannah-robot/hannah_robot", "component:robot-runtime")
+    project.add_file("usr/lib/systemd/system/hannah-robot.service", "component:robot-runtime", data=ROBOT_RUNTIME_UNIT.encode())
+    project.add_file("usr/libexec/hannah/start-robot-runtime", "component:robot-runtime", data=ROBOT_RUNTIME_START.encode(), mode=0o755)
+
+
 def add_hannah_edge(project: Project):
     project.add_tree(REPO / "hannah-os/runtime/hannah_edge", "opt/hannah-edge/hannah_edge", "component:hannah-edge")
     project.add_file("usr/lib/systemd/system/hannah-edge.service", "component:hannah-edge",
@@ -352,6 +415,8 @@ def assemble(*, edition_id: str, board_id: str, version: str, project_dir: Path,
             if not profile:
                 raise AssemblyError("the robot edition needs a Robot OS profile id")
             add_robot_os(project, profile)
+        elif component == "robot-runtime":
+            add_robot_runtime(project)
         elif component == "hannah-edge":
             add_hannah_edge(project)
         elif component == "hannah-sdk":

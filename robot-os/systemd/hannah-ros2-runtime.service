@@ -3,7 +3,7 @@ Description=HANNAH Robot OS ROS2 Runtime
 After=hannah-safety-gateway.service hannah-hardware-manager.service network-online.target
 Wants=network-online.target
 # Skipped cleanly on an image without ROS 2 (the default disk image ships none).
-ConditionPathExists=/opt/ros/jazzy/setup.bash
+ConditionPathExists=/opt/ros/lyrical/setup.bash
 ConditionPathExists=/opt/hannah-robot-os/scripts/start-ros2.sh
 
 [Service]

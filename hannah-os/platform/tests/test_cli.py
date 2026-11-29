@@ -128,3 +128,30 @@ class CliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuiHandOffTest(unittest.TestCase):
+    """Super+Space and the file manager's scripts: `hannah-os ask --gui` opens the app's ask box, nothing runs."""
+
+    def test_super_space_opens_the_empty_ask_box(self):
+        from hannah_os.cli import main
+        opened = []
+        self.assertEqual(main(["ask", "--gui"], opener=lambda argv: opened.append(argv) or 0), 0)
+        self.assertEqual(opened, [["xdg-open", "hannah://ask"]])
+
+    def test_file_manager_selection_becomes_a_request(self):
+        import os
+        import tempfile
+        from urllib.parse import parse_qs, urlparse
+        from hannah_os.cli import main
+        with tempfile.TemporaryDirectory() as folder:
+            files = [os.path.join(folder, name) for name in ("a.pdf", "b & c.png")]
+            for path in files:
+                open(path, "w").close()
+            opened = []
+            main(["ask", "--gui", "--intent", "organize-files", "--", *files], opener=lambda argv: opened.append(argv) or 0)
+            self.assertEqual(opened[0][0], "xdg-open")
+            self.assertEqual(parse_qs(urlparse(opened[0][1]).query)["q"], [f"Organize the files in {os.path.abspath(folder)}"])
+            opened.clear()
+            main(["ask", "--gui", "--intent", "about-files", "--", *files], opener=lambda argv: opened.append(argv) or 0)
+            self.assertIn("b & c.png", parse_qs(urlparse(opened[0][1]).query)["q"][0])

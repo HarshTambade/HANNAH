@@ -383,6 +383,15 @@ def test_robot_edition_contains_robot_os_and_ros_lyrical(tmp_path, platform):
     for dest in ["usr/lib/udev/rules.d/70-hannah-motor-controllers.rules", "usr/lib/modules-load.d/hannah-can.conf",
                  "usr/sbin/hannah-firstboot", "usr/libexec/hannah/boot-ready", "opt/hannah-robot-os/src/hannah_robot_os/__main__.py"]:
         assert dest in files, dest
+    # The robot runtime takes approved missions from HANNAH; idle until the robot is enrolled.
+    assert files["opt/hannah-robot/hannah_robot/__main__.py"] == "component:robot-runtime"
+    unit = (tmp_path / "project/mkosi.extra/usr/lib/systemd/system/hannah-robot.service")
+    text = unit.read_text() if unit.exists() else ""
+    if text:
+        assert "ConditionPathExists=/etc/hannah-robot/profile.json" in text and "User=hannah-robot" in text
+    assert files["usr/libexec/hannah/start-robot-runtime"] == "component:robot-runtime"
+    postinst = (IMAGES / "mkosi/editions/robot/postinst.chroot").read_text()
+    assert "hannah-robot.service" in postinst and "useradd --system --gid hannah-robot" in postinst
     packages = set(edition_packages("robot"))
     assert {"ros-lyrical-ros-base", "ros-lyrical-navigation2", "ros-lyrical-nav2-bringup", "can-utils"} <= packages
     sources = (tmp_path / "project/mkosi.sandbox/etc/apt/sources.list.d/ros2.sources").read_text()
