@@ -192,10 +192,13 @@ class Intelligence:
         if entry is None:
             plan.notes.append(f"“{step.action}” isn't an action this computer's broker has, so that step was left out.")
             return
-        errors = entry.check(step.params)
-        if errors:
-            plan.notes.append(f"The step {step.action} was left out because its parameters are invalid: {'; '.join(errors[:3])}.")
-            return
+        # Safety-critical steps are handed off before their parameters matter: which robot and which
+        # mission are chosen on the Robots screen, and nothing about them is ever run here.
+        if not entry.is_safety_critical:
+            errors = entry.check(step.params)
+            if errors:
+                plan.notes.append(f"The step {step.action} was left out because its parameters are invalid: {'; '.join(errors[:3])}.")
+                return
         step.risk = entry.risk
         if entry.is_safety_critical:
             step.decision = {"allowed": False, "needsConfirmation": False, "polkitAction": None,

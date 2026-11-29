@@ -62,7 +62,7 @@ def human_bytes(value: Optional[float]) -> str:
 # --- processes ---------------------------------------------------------------
 
 def process_memory(proc: dict) -> Optional[float]:
-    value = _first(proc, ("rss", "rss_bytes", "memory_bytes", "memoryBytes"))
+    value = _first(proc, ("rssBytes", "rss", "rss_bytes", "memory_bytes", "memoryBytes"))
     if value is not None:
         return _number(value)
     mb = _first(proc, ("rss_mb", "memory_mb", "memoryMb", "mem_mb"))
@@ -115,8 +115,13 @@ def sensors(result: Any) -> List[Tuple[str, float, Optional[float], Optional[flo
         if temp is None:
             continue
         label = str(_first(item, ("label", "name", "type", "zone", "sensor")) or "sensor")
-        high = _number(_first(item, ("high", "high_c", "max", "max_c", "passive")))
-        crit = _number(_first(item, ("critical", "crit", "crit_c", "critical_c")))
+        high = _number(_first(item, ("highCelsius", "high", "high_c", "max", "max_c", "passive")))
+        crit = _number(_first(item, ("criticalCelsius", "critical", "crit", "crit_c", "critical_c")))
+        for trip in item.get("trips") or []:  # a thermal zone's trip points (state/sysfs.py)
+            if isinstance(trip, dict) and trip.get("type") == "critical" and crit is None:
+                crit = _number(trip.get("celsius"))
+            if isinstance(trip, dict) and trip.get("type") in ("passive", "hot") and high is None:
+                high = _number(trip.get("celsius"))
         found.append((label, temp, high, crit))
     return found
 
