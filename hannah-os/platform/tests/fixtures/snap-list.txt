@@ -1,0 +1,8 @@
+Name                       Version                     Rev    Tracking         Publisher      Notes
+bare                       1.0                         5      latest/stable    canonical**    base
+core24                     20250526                    1006   latest/stable    canonical**    base
+firefox                    145.0.1-1                   7355   latest/stable/…  mozilla**      -
+gnome-46-2404              0+git.8b8d6bc-sdk0+git.7d5b0a1  90   latest/stable    canonical**    -
+snapd                      2.72                        25577  latest/stable    canonical**    snapd
+thunderbird                140.5.0esr-1                869    latest/stable    canonical**    disabled
+vlc                        3.0.20-1-g2617de71b6        3777   latest/stable    videolan*      -

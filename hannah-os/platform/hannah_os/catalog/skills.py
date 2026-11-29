@@ -1,0 +1,79 @@
+"""Actions for HANNAH skills. All run as the caller, in the caller's own home (format: skills/__init__.py)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from typing import List
+
+from ..actions import Risk, Verification, action
+from ..schema import obj
+from ..skills import SKILL_ID, VERSION
+
+SKILLS_CLI = [sys.executable, "-m", "hannah_os.skills"]
+PACKAGE_PATH = r"/[^\x00-\x1f]{1,4000}\.hskill"
+ARG = {"type": "string", "maxLength": 4096, "pattern": r"[^\x00]*"}
+
+
+def _json_out(params: dict, results) -> dict:
+    last = results[-1] if results else None
+    try:
+        return json.loads(last.stdout.strip().splitlines()[-1]) if last and last.stdout.strip() else {"ok": False, "error": "no output"}
+    except ValueError:
+        return {"ok": False, "error": (last.stderr or last.stdout)[-300:]}
+
+
+def _path_check(params: dict) -> List[str]:
+    path = params["path"]
+    if os.path.normpath(path) != path or "/../" in path:
+        return ["params.path must be a plain absolute path"]
+    return []
+
+
+def verify_installed(params: dict, parsed: dict) -> Verification:
+    if not parsed.get("ok"):
+        return Verification(False, parsed.get("error", "The skill wasn't installed."), parsed)
+    present = os.path.isfile(os.path.join(parsed.get("path", "/nonexistent"), "skill.json"))
+    return Verification(present, f"{parsed['id']} {parsed['version']} is installed." if present else "The installed folder isn't there.", parsed)
+
+
+def verify_ok(params: dict, parsed: dict) -> Verification:
+    ok = bool(parsed.get("ok"))
+    return Verification(ok, "Done." if ok else parsed.get("error", "It didn't work."), parsed)
+
+
+action(
+    id="skills.list", title="List installed skills", risk=Risk.READ, runs_as="caller",
+    description="Your installed HANNAH skills, each re-checked: signature by a key you still trust, and every file unchanged.",
+    params=obj({}), build=lambda p: [SKILLS_CLI + ["list"]], parse=_json_out, category="skills",
+    examples=("what skills do I have",),
+)
+
+action(
+    id="skills.install", title="Install a skill", risk=Risk.USER, runs_as="caller",
+    description="Install a signed .hskill package into your home, only if a publisher you trust signed it.",
+    params=obj({"path": {"type": "string", "pattern": PACKAGE_PATH}}, ("path",)), extra_check=_path_check,
+    build=lambda p: [SKILLS_CLI + ["install", p["path"]]], parse=_json_out, verify=verify_installed, category="skills",
+    examples=("install the skill I downloaded",),
+)
+
+action(
+    id="skills.remove", title="Remove a skill", risk=Risk.USER, runs_as="caller",
+    description="Remove an installed skill (one version, or all of them); with purge, its workspace too.",
+    params=obj({"id": {"type": "string", "pattern": SKILL_ID, "maxLength": 128}, "version": {"type": "string", "pattern": VERSION},
+                "purge": {"type": "boolean"}}, ("id",)),
+    build=lambda p: [SKILLS_CLI + ["remove", p["id"]] + (["--version", p["version"]] if p.get("version") else [])
+                     + (["--purge"] if p.get("purge") else [])],
+    parse=_json_out, verify=verify_ok, category="skills", reversible=False,
+)
+
+action(
+    id="skills.run", title="Run a skill", risk=Risk.USER, runs_as="caller",
+    description="Run an installed skill in its bubblewrap sandbox, with only the permissions it declared. Refused when bubblewrap is missing.",
+    params=obj({"id": {"type": "string", "pattern": SKILL_ID, "maxLength": 128}, "version": {"type": "string", "pattern": VERSION},
+                "args": {"type": "array", "maxItems": 32, "items": ARG}}, ("id",)),
+    build=lambda p: [SKILLS_CLI + ["run", p["id"]] + (["--version", p["version"]] if p.get("version") else []) + ["--"] + list(p.get("args", []))],
+    parse=lambda p, results: {"returncode": results[-1].returncode if results else None,
+                              "stdout": results[-1].stdout[-20000:] if results else "", "stderr": results[-1].stderr[-5000:] if results else ""},
+    needs=("bwrap",), category="skills", timeout=900,
+)
