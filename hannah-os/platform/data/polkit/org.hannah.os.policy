@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  HANNAH OS: the three polkit actions the privileged-operation broker asks for
+  (see hannah_os/policy.py). The broker asks with pkcheck for the caller's own
+  process, so the password dialog appears in the caller's session.
+
+  Installed to /usr/share/polkit-1/actions/org.hannah.os.policy.
+  An administrator can tighten or relax these with rules in
+  /etc/polkit-1/rules.d/ (for example, allow hannah-admin members without a
+  password for org.hannah.os.privileged), never by editing HANNAH.
+-->
+<policyconfig>
+  <vendor>HANNAH OS</vendor>
+  <icon_name>preferences-system</icon_name>
+
+  <action id="org.hannah.os.privileged">
+    <description>Change the system for every user</description>
+    <message>HANNAH wants to change the system: $(title). Authentication is required.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.hannah.os.hardware">
+    <description>Drive a connected hardware device</description>
+    <message>HANNAH wants to drive a connected device: $(title). Authentication is required.</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="org.hannah.os.destructive">
+    <description>Make a change that loses data or can't be undone</description>
+    <message>HANNAH wants to make a change that can't be undone: $(title). Authentication is required every time.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

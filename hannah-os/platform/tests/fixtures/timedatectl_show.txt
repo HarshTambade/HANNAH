@@ -1,0 +1,7 @@
+Timezone=Asia/Kolkata
+LocalRTC=no
+CanNTP=yes
+NTP=yes
+NTPSynchronized=yes
+TimeUSec=Sun 2026-11-29 23:59:01 IST
+RTCTimeUSec=Sun 2026-11-29 18:29:01 IST

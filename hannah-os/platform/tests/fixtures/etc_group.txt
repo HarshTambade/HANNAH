@@ -1,0 +1,14 @@
+root:x:0:
+adm:x:4:syslog,alex
+dialout:x:20:priya
+sudo:x:27:alex
+audio:x:29:
+video:x:44:alex
+plugdev:x:46:alex
+users:x:100:
+hannah:x:990:alex,priya
+hannah-admin:x:991:
+alex:x:1000:
+priya:x:1001:
+guest:x:1002:
+nogroup:x:65534:

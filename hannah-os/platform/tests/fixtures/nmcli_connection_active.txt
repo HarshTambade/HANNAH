@@ -1,0 +1,2 @@
+HomeNet:6c1f2a8e-5b3d-4c7e-9a10-2f4e8d9b1c33:802-11-wireless:wlp2s0
+lo:8f0e3a4b-1c2d-4e5f-a6b7-c8d9e0f1a2b3:loopback:lo
