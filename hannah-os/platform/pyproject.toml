@@ -1,0 +1,16 @@
+[project]
+name = "hannah-os"
+version = "0.1.0"
+description = "HANNAH OS system services: the privileged-operation broker, the Intelligence Service, hardware abstraction and system management"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+hannah-os = "hannah_os.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["hannah_os*"]
