@@ -1,10 +1,12 @@
 name: Robot OS Image CI
 
 # Builds the HANNAH Robot OS disk image with mkosi and boots it headless in
-# QEMU. The x86_64 image is built and boot-checked on every change to the image
-# inputs; arm64 (generic UEFI and Raspberry Pi) and the PREEMPT_RT image are
-# built only on manual dispatch, because arm64 runs under QEMU user emulation
-# on an x86_64 runner and takes much longer.
+# QEMU. Robot OS is the robot edition of HANNAH OS: robot-os/images/build.sh
+# maps a profile to an edition and board and runs the shared
+# hannah-os/images/build.sh (Ubuntu 26.04, ROS 2 Lyrical). The x86_64 image is
+# built and boot-checked on every change to the image inputs; arm64 (generic
+# UEFI and Raspberry Pi) and the real-time kernel image are built only on
+# manual dispatch.
 
 on:
   push:
@@ -16,6 +18,8 @@ on:
       - 'robot-os/src/**'
       - 'robot-os/tools/**'
       - 'robot-os/tests/unit/test_image_*.py'
+      - 'hannah-os/images/**'
+      - 'hannah-os/platform/**'
       - '.github/workflows/robot-os-image-ci.yml'
   pull_request:
     paths:
@@ -26,15 +30,17 @@ on:
       - 'robot-os/src/**'
       - 'robot-os/tools/**'
       - 'robot-os/tests/unit/test_image_*.py'
+      - 'hannah-os/images/**'
+      - 'hannah-os/platform/**'
       - '.github/workflows/robot-os-image-ci.yml'
   workflow_dispatch:
     inputs:
       arm64:
-        description: 'Also build the arm64 images (generic UEFI, Raspberry Pi 4/5) under QEMU user emulation'
+        description: 'Also build the arm64 images (generic UEFI, Raspberry Pi 4/5) on an arm64 runner'
         type: boolean
         default: false
       rt:
-        description: 'Also build and boot-check the x86_64 PREEMPT_RT image (industrial profile)'
+        description: 'Also build and boot-check the x86_64 real-time kernel image (industrial profile)'
         type: boolean
         default: false
 
@@ -63,33 +69,32 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck --version
-          shellcheck -S warning \
+          shellcheck -S warning -x \
             robot-os/images/build.sh \
             robot-os/images/scripts/*.sh \
-            robot-os/images/mkosi/common/mkosi.postinst.chroot \
-            robot-os/images/mkosi/common/mkosi.finalize \
-            robot-os/images/mkosi/common/mkosi.extra/usr/bin/hannah-robot-os \
-            robot-os/images/mkosi/common/mkosi.extra/usr/sbin/hannah-firstboot \
-            robot-os/images/mkosi/common/mkosi.extra/usr/libexec/hannah/*
+            hannah-os/images/mkosi/editions/robot/postinst.chroot \
+            hannah-os/images/mkosi/editions/robot/mkosi.extra/usr/bin/hannah-robot-os \
+            hannah-os/images/mkosi/editions/robot/mkosi.extra/usr/sbin/hannah-firstboot \
+            hannah-os/images/mkosi/editions/robot/mkosi.extra/usr/libexec/hannah/*
 
   x86_64:
     name: Build and boot x86_64 (${{ matrix.profile }})
     needs: config-checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        # The PREEMPT_RT image (industrial profile) only on dispatch with rt ticked.
+        # The real-time kernel image (industrial profile) only on dispatch with rt ticked.
         profile: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.rt) && '["robotos-dev-x86_64","robotos-industrial-x86_64"]' || '["robotos-dev-x86_64"]') }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install mkosi (pinned in robot-os/images/mkosi/VERSIONS)
+      - name: Install mkosi (pinned in hannah-os/images/mkosi/VERSIONS)
         uses: systemd/mkosi@v25.3
       - name: Install boot-check tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf zstd debian-archive-keyring
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf zstd ubuntu-keyring gnupg curl
           mkosi --version
       - name: Allow KVM
         run: |
@@ -98,14 +103,14 @@ jobs:
           sudo udevadm trigger --name-match=kvm || true
           ls -l /dev/kvm || echo "No KVM: the boot check falls back to software emulation"
       - name: Build ${{ matrix.profile }}
-        run: sudo env "PATH=$PATH" robot-os/images/build.sh --profile "${{ matrix.profile }}" --out "$RUNNER_TEMP/image"
+        run: sudo env "PATH=$PATH" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"
       - name: Boot in QEMU and wait for READY
         run: |
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/image/output"
-          IMAGE="$(find "$RUNNER_TEMP/image/output" -maxdepth 1 -type f -name 'hannah-robot-os_*.raw' | head -n 1)"
+          IMAGE="$(find "$RUNNER_TEMP/image/output" -maxdepth 1 -type f -name 'hannah-os-robot_*.raw' | head -n 1)"
           test -n "$IMAGE"
           robot-os/images/scripts/qemu-smoke.sh "$IMAGE" --arch x86_64 --log "$RUNNER_TEMP/image/output/serial-console.log" --timeout 1200
-      - name: Check the kernel is PREEMPT_RT
+      - name: Check the kernel is real-time
         if: matrix.profile == 'robotos-industrial-x86_64'
         run: |
           grep -E 'HANNAH-BOOT-CHECK: waiting for READY .*PREEMPT_RT' "$RUNNER_TEMP/image/output/serial-console.log"
@@ -113,10 +118,10 @@ jobs:
         if: success()
         run: |
           cd "$RUNNER_TEMP/image/output"
-          for raw in hannah-robot-os_*.raw; do
+          for raw in hannah-os-robot_*.raw; do
             zstd -T0 -10 -q --rm "$raw" -o "$raw.zst"
           done
-          sha256sum hannah-robot-os_*.zst > SHA256SUMS.compressed
+          sha256sum hannah-os-robot_*.zst > SHA256SUMS.compressed
           cat SHA256SUMS SHA256SUMS.compressed
           ls -lh
       - name: Upload image
@@ -125,7 +130,7 @@ jobs:
         with:
           name: ${{ matrix.profile }}-image
           path: |
-            ${{ runner.temp }}/image/output/hannah-robot-os_*
+            ${{ runner.temp }}/image/output/hannah-os-robot_*
             ${{ runner.temp }}/image/output/SHA256SUMS
             ${{ runner.temp }}/image/output/SHA256SUMS.compressed
             ${{ runner.temp }}/image/output/serial-console.log
@@ -143,46 +148,45 @@ jobs:
     name: Build arm64 (${{ matrix.profile }})
     needs: config-checks
     if: github.event_name == 'workflow_dispatch' && inputs.arm64
-    runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         profile: [robotos-dev-arm64, robotos-rpi5-arm64]
     steps:
       - uses: actions/checkout@v4
-      - name: Install mkosi (pinned in robot-os/images/mkosi/VERSIONS)
+      - name: Install mkosi (pinned in hannah-os/images/mkosi/VERSIONS)
         uses: systemd/mkosi@v25.3
-      - name: Install arm64 emulation and boot-check tools
+      - name: Install boot-check tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-user-static binfmt-support qemu-system-arm qemu-efi-aarch64 zstd debian-archive-keyring
+          sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64 zstd ubuntu-keyring gnupg curl
           mkosi --version
-          ls /proc/sys/fs/binfmt_misc/ | grep -i aarch64
       - name: Build ${{ matrix.profile }}
-        run: sudo env "PATH=$PATH" robot-os/images/build.sh --profile "${{ matrix.profile }}" --out "$RUNNER_TEMP/image"
-      - name: Boot in emulated QEMU (informational; slow without KVM)
+        run: sudo env "PATH=$PATH" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"
+      - name: Boot in QEMU (informational; GitHub's arm64 runners may not offer KVM)
         if: matrix.profile == 'robotos-dev-arm64'
         continue-on-error: true
         run: |
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/image/output"
-          IMAGE="$(find "$RUNNER_TEMP/image/output" -maxdepth 1 -type f -name 'hannah-robot-os_*.raw' | head -n 1)"
+          IMAGE="$(find "$RUNNER_TEMP/image/output" -maxdepth 1 -type f -name 'hannah-os-robot_*.raw' | head -n 1)"
           robot-os/images/scripts/qemu-smoke.sh "$IMAGE" --arch aarch64 --log "$RUNNER_TEMP/image/output/serial-console.log" --timeout 3600
       - name: Compress and checksum
         run: |
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/image/output"
           cd "$RUNNER_TEMP/image/output"
-          for raw in hannah-robot-os_*.raw; do
+          for raw in hannah-os-robot_*.raw; do
             zstd -T0 -10 -q --rm "$raw" -o "$raw.zst"
           done
-          sha256sum hannah-robot-os_*.zst > SHA256SUMS.compressed
+          sha256sum hannah-os-robot_*.zst > SHA256SUMS.compressed
           cat SHA256SUMS SHA256SUMS.compressed
       - name: Upload image
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.profile }}-image
           path: |
-            ${{ runner.temp }}/image/output/hannah-robot-os_*
+            ${{ runner.temp }}/image/output/hannah-os-robot_*
             ${{ runner.temp }}/image/output/SHA256SUMS
             ${{ runner.temp }}/image/output/SHA256SUMS.compressed
             ${{ runner.temp }}/image/output/serial-console.log

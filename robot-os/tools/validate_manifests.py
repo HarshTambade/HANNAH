@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check image-profiles/profiles.json against itself and against the mkosi image config."""
+"""Check image-profiles/profiles.json against itself and against the mkosi image config.
+
+The image is the robot edition of HANNAH OS, built from the shared tree in
+hannah-os/images/mkosi (common + editions/robot + a board).
+"""
 from __future__ import annotations
 
 import json
@@ -8,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MKOSI = ROOT / "images" / "mkosi"
+MKOSI = ROOT.parent / "hannah-os" / "images" / "mkosi"
 
 STATUSES = {"experimental", "not_supported"}
 ARCHES = {"amd64": "x86-64", "arm64": "arm64"}
@@ -36,8 +40,14 @@ def mkosi_packages(path: Path) -> set[str]:
     return packages
 
 
+def shared_board(board: str, arch: str) -> str:
+    """The hannah-os/images board that a profile's image.board and image.arch name."""
+    return "rpi" if board == "rpi" else f"uefi-{arch}"
+
+
 def image_packages(board: str) -> set[str]:
     found = mkosi_packages(MKOSI / "common" / "mkosi.conf")
+    found |= mkosi_packages(MKOSI / "editions" / "robot" / "mkosi.conf")
     for conf in sorted((MKOSI / "boards" / board / "mkosi.conf.d").glob("*.conf")):
         found |= mkosi_packages(conf)
     return found
@@ -61,8 +71,8 @@ def check_profile(p: dict, units: set[str]) -> list[str]:
     img = p["image"]
     if img.get("tool") != "mkosi":
         errors.append(f"{pid}: image.tool must be mkosi")
-    if img.get("board") not in BOARDS or not (MKOSI / "boards" / str(img.get("board"))).is_dir():
-        errors.append(f"{pid}: image.board {img.get('board')!r} has no images/mkosi/boards directory")
+    if img.get("board") not in BOARDS or not (MKOSI / "boards" / shared_board(str(img.get("board")), str(img.get("arch")))).is_dir():
+        errors.append(f"{pid}: image.board {img.get('board')!r} has no hannah-os/images/mkosi/boards directory")
     if ARCHES.get(p["arch"]) != img.get("arch"):
         errors.append(f"{pid}: image.arch {img.get('arch')!r} doesn't match arch {p['arch']!r}")
     if img.get("kernel") not in KERNELS:
@@ -72,7 +82,7 @@ def check_profile(p: dict, units: set[str]) -> list[str]:
     if img.get("board") == "rpi" and img.get("arch") != "arm64":
         errors.append(f"{pid}: the rpi board is arm64 only")
     if not errors:
-        missing = set(p.get("packages", [])) - image_packages(img["board"])
+        missing = set(p.get("packages", [])) - image_packages(shared_board(img["board"], img["arch"]))
         if missing:
             errors.append(f"{pid}: packages not in the image config: {', '.join(sorted(missing))}")
     return errors

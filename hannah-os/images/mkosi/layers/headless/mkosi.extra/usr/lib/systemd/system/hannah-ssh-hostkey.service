@@ -1,0 +1,15 @@
+[Unit]
+Description=HANNAH OS SSH host key for this machine
+# The image ships no host key (every machine would share it). This makes one
+# on /var at first boot; the root filesystem is read-only.
+After=local-fs.target systemd-tmpfiles-setup.service hannah-robot-firstboot.service
+Before=ssh.service
+ConditionPathExists=!/var/lib/hannah-system/ssh/ssh_host_ed25519_key
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f /var/lib/hannah-system/ssh/ssh_host_ed25519_key
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

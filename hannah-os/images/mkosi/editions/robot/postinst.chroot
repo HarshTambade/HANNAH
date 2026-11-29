@@ -1,0 +1,47 @@
+#!/bin/sh
+# Robot edition (HANNAH Robot OS): run by the common postinst after the
+# headless layer. Robot OS service user, the Python package, the Robot OS
+# units and the safety notice.
+set -eu
+
+. /usr/lib/hannah/build-info
+
+# hannah: runs the Robot OS services. No login shell, no home, no sudo.
+# Serial motor controllers belong to the dialout group (see the udev rules).
+# The platform's sysusers.d may already have made the user: add the group either way.
+if ! getent group hannah >/dev/null; then groupadd --system hannah; fi
+if ! id -u hannah >/dev/null 2>&1; then
+    useradd --system --gid hannah --groups dialout \
+        --home-dir /var/lib/hannah-robot-os --no-create-home \
+        --shell /usr/sbin/nologin --comment "HANNAH Robot OS services" hannah
+fi
+usermod --append --groups dialout hannah
+usermod --append --groups dialout hannah-admin
+
+# The root is read-only at run time, so compile once here.
+python3 -m compileall -q /opt/hannah-robot-os/src
+
+# Robot OS's first-boot unit is installed as hannah-robot-firstboot.service
+# (the platform owns hannah-firstboot.service).
+systemctl enable \
+    hannah-robot-os.target \
+    hannah-robot-firstboot.service \
+    hannah-hostname.service \
+    hannah-safety-gateway.service \
+    hannah-hardware-manager.service \
+    hannah-motor-controller.service \
+    hannah-sensor-manager.service \
+    hannah-ros2-runtime.service \
+    hannah-telemetry.service \
+    hannah-update-manager.service \
+    hannah-edge-resources.service \
+    hannah-boot-ready.service \
+    hannah-update.timer \
+    systemd-networkd.service
+
+cat >> /usr/lib/os-release <<EOF
+HANNAH_SAFETY_NOTICE="Not safety certified. Software stops are not safety-rated; a physical robot needs a hardware emergency stop."
+EOF
+
+systemd-analyze verify --man=no /usr/lib/systemd/system/hannah-robot-os.target \
+    || echo "hannah robot postinst: systemd-analyze verify reported the problems above"

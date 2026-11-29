@@ -1,0 +1,55 @@
+#!/bin/sh
+# Raspberry Pi board: run by the common postinst. Puts the Pi boot firmware,
+# the kernel, the initrd and the device trees on /boot/firmware (the FAT
+# partition, 00-firmware.conf) with a config.txt and cmdline.txt that boot
+# root slot A read-only. Paths follow Ubuntu's linux-raspi and
+# linux-firmware-raspi packages; unverified on 26.04 and on hardware.
+set -eu
+
+. /usr/lib/hannah/build-info
+
+FW=/boot/firmware
+mkdir -p "$FW/overlays"
+
+kernel=""
+for candidate in /boot/vmlinuz-*; do
+    [ -e "$candidate" ] && kernel="$candidate"
+done
+if [ -z "$kernel" ]; then
+    echo "hannah rpi postinst: no kernel in /boot" >&2
+    exit 1
+fi
+version="${kernel#/boot/vmlinuz-}"
+if [ ! -e "/boot/initrd.img-${version}" ]; then
+    echo "hannah rpi postinst: no initrd for ${version}" >&2
+    exit 1
+fi
+cp "$kernel" "$FW/vmlinuz"
+cp "/boot/initrd.img-${version}" "$FW/initrd.img"
+
+if [ ! -d /usr/lib/linux-firmware-raspi ]; then
+    echo "hannah rpi postinst: /usr/lib/linux-firmware-raspi is missing (linux-firmware-raspi)" >&2
+    exit 1
+fi
+cp -R /usr/lib/linux-firmware-raspi/. "$FW/"
+
+DTB="/lib/firmware/${version}/device-tree"
+if [ ! -d "$DTB" ]; then
+    echo "hannah rpi postinst: no device trees at $DTB" >&2
+    exit 1
+fi
+cp "$DTB"/broadcom/bcm27*.dtb "$FW/"
+if [ -d "$DTB/overlays" ]; then
+    cp -R "$DTB/overlays/." "$FW/overlays/"
+fi
+
+cat > "$FW/config.txt" <<EOF
+# HANNAH OS ${HANNAH_EDITION} ${HANNAH_IMAGE_VERSION} (written by the image build)
+[all]
+arm_64bit=1
+kernel=vmlinuz
+initramfs initrd.img followkernel
+cmdline=cmdline.txt
+enable_uart=1
+EOF
+echo "console=serial0,115200 console=tty1 root=PARTLABEL=${HANNAH_IMAGE_ID}_${HANNAH_IMAGE_VERSION} rootfstype=ext4 rootwait ro systemd.firstboot=no${HANNAH_EXTRA_CMDLINE:+ ${HANNAH_EXTRA_CMDLINE}}" > "$FW/cmdline.txt"

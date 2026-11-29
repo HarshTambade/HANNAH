@@ -1,0 +1,20 @@
+#!/bin/sh
+# Nautilus script (right-click > Scripts): ask HANNAH to organize the selected
+# files or folders. Nautilus passes the selection in
+# NAUTILUS_SCRIPT_SELECTED_FILE_PATHS, one path per line (local files only).
+# HANNAH proposes a plan; files move only after the person approves it.
+set -eu
+paths="${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}"
+[ -n "$paths" ] || exit 0
+nl='
+'
+set --
+old_ifs=$IFS
+IFS=$nl
+set -f
+for path in $paths; do
+    set -- "$@" "$path"
+done
+set +f
+IFS=$old_ifs
+exec hannah-os ask --gui --intent organize-files -- "$@"

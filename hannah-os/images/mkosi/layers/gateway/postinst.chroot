@@ -1,0 +1,8 @@
+#!/bin/sh
+# Gateway layer (iot, industrial): run by the common postinst.
+# hannah-edge.service stays inactive until the hub is enrolled: its pre-start
+# doctor check fails without a key. Enrollment needs a person with a one-time
+# code; no secret is in the image.
+set -eu
+python3 -m compileall -q /opt/hannah-edge
+systemctl enable hannah-edge.service mosquitto.service

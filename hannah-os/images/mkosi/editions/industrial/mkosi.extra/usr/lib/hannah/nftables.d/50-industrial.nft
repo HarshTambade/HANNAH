@@ -1,0 +1,31 @@
+# HANNAH OS industrial edition: the two-interface model.
+#
+# The common table (inet hannah) already accepts nothing new inbound and
+# forwards nothing. This table adds an outbound filter. Every base chain on a
+# hook must accept a packet, so it can only tighten the common rules.
+#
+#   interface group 10: the plant network. The gateway connects out to
+#                       equipment (Modbus TCP); the plant can't connect in.
+#   interface group 20: the uplink, the one outbound route to HANNAH (HTTPS,
+#                       DNS, time).
+#
+# Interfaces are put in a group by the plant's provisioning, e.g.
+# `ip link set dev enp1s0 group 10`. Until then the gateway sends nothing
+# except on loopback: no DHCP, no updates. That is the intended default.
+
+table inet hannah_industrial {
+    chain output {
+        type filter hook output priority filter + 10; policy drop;
+        oif "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+        oifgroup 10 tcp dport 502 accept comment "plant: Modbus TCP to equipment"
+        oifgroup 10 udp dport 67 accept comment "plant: DHCP"
+        oifgroup 10 icmp type echo-request accept
+        oifgroup 20 tcp dport 443 accept comment "uplink: HANNAH and updates over HTTPS"
+        oifgroup 20 udp dport { 53, 123 } accept comment "uplink: DNS and time"
+        oifgroup 20 tcp dport 53 accept comment "uplink: DNS over TCP"
+        oifgroup 20 udp dport 67 accept comment "uplink: DHCP"
+        meta l4proto ipv6-icmp accept comment "IPv6 neighbour discovery"
+    }
+}

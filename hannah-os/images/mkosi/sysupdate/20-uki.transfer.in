@@ -1,0 +1,22 @@
+# systemd-sysupdate: install the new version's unified kernel image with
+# three boot tries. systemd-boot counts them down and falls back to the
+# previous entry if the new one never reaches boot-complete.target, which
+# needs the boot checks (hannah-boot-check.service; on the robot edition also hannah-boot-ready.service) to succeed.
+[Transfer]
+ProtectVersion=%A
+Verify=yes
+
+[Source]
+Type=url-file
+Path=@UPDATE_URL@
+MatchPattern=@IMAGE_ID@_@v.efi.xz
+
+[Target]
+Type=regular-file
+Path=/EFI/Linux
+PathRelativeTo=boot
+MatchPattern=@IMAGE_ID@_@v+@l-@d.efi @IMAGE_ID@_@v+@l.efi @IMAGE_ID@_@v.efi
+Mode=0444
+TriesLeft=3
+TriesDone=0
+InstancesMax=2

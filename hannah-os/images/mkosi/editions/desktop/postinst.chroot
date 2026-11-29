@@ -1,0 +1,15 @@
+#!/bin/sh
+# Desktop edition (also the first layer of the developer edition): run by the
+# common postinst.
+set -eu
+
+# GNOME on Wayland, started by gdm. With no user yet, gdm runs
+# gnome-initial-setup, which creates the first account (/etc is writable
+# through the overlay on /var). HANNAH's own first run happens in the app.
+systemctl enable gdm.service bluetooth.service hannah-flathub.service
+
+# The dconf defaults in /etc/dconf/db/local.d (Super+Space, favorites, wallpaper).
+dconf update
+
+# Nautilus scripts are copied to each new account from /etc/skel.
+chmod 0755 /etc/skel/.local/share/nautilus/scripts/*

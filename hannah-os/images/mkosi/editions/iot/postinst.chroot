@@ -1,0 +1,4 @@
+#!/bin/sh
+# IoT edition: run by the common postinst after the headless and gateway layers.
+set -eu
+systemctl enable bluetooth.service

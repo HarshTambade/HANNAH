@@ -1,0 +1,42 @@
+# Pinned versions for every HANNAH OS disk image build (all editions).
+# hannah-os/images/build.sh sources this file; .github/workflows/hannah-os-images.yml
+# and robot-os-image-ci.yml repeat MKOSI_VERSION, and a test checks they agree.
+# Chosen 2026-11-29 without a local build: confirm against the projects'
+# release pages when the first CI build runs.
+
+# mkosi (https://github.com/systemd/mkosi): the image builder, installed in CI
+# from this tag by the project's own GitHub Action. Carried over from the
+# Robot OS Debian build; a newer release may be needed for an Ubuntu 26.04
+# tools tree. Pin to a commit SHA for a stronger guarantee.
+MKOSI_VERSION=v25.3
+
+# The image's distribution: Ubuntu 26.04 LTS "Resolute Raccoon".
+UBUNTU_RELEASE=resolute
+UBUNTU_VERSION=26.04
+
+# The tools tree mkosi builds the image with (systemd-repart, ukify, mkfs,
+# signing tools): from this distribution, so the host's own tools don't matter.
+TOOLS_TREE_DISTRIBUTION=ubuntu
+TOOLS_TREE_RELEASE=resolute
+
+# ROS 2 for the robot and developer editions, from packages.ros.org. build.sh
+# downloads the archive key from ROS_KEY_URL at build time and refuses it
+# unless its primary key fingerprint is ROS_KEY_FINGERPRINT. The key is never
+# committed. It is the key the ros2-apt-source package installs
+# (docs.ros.org/en/lyrical/Installation/Ubuntu-Install-Debs.html).
+ROS_DISTRO=lyrical
+ROS_APT_URL=http://packages.ros.org/ros2/ubuntu
+ROS_KEY_URL=https://raw.githubusercontent.com/ros/rosdistro/master/ros.key
+ROS_KEY_FINGERPRINT=C1CF6E31E6BADE8868B172B4F42ED6FBAB17C654
+
+# Kernel packages. The real-time kernel needed Ubuntu Pro on 22.04 and 24.04;
+# whether 26.04 ships it in the public archive is unverified. A build with
+# --rt fails at package installation if it isn't there; it never falls back.
+UBUNTU_KERNEL_PACKAGE=linux-image-generic
+UBUNTU_RT_KERNEL_PACKAGE=linux-image-realtime
+UBUNTU_RPI_KERNEL_PACKAGE=linux-image-raspi
+
+# Optional: a snapshot.ubuntu.com timestamp, e.g. 20261101T000000Z, pins every
+# package to that day for a byte-for-byte rebuild. Empty uses the live archive
+# (the package versions used are recorded in the build's manifest.json).
+UBUNTU_SNAPSHOT=

@@ -37,8 +37,18 @@ class Images(unittest.TestCase):
         self.assertEqual(len(hubs), 1, "every image has byte-for-byte the same hub")
         robotics = images.manifest(self.description, "robotics")
         self.assertIn("robotics/deploy/hannah-robot.service", robotics["services"])
-        self.assertIn("ros-jazzy-navigation2", robotics["packages"])
-        self.assertNotIn("ros-jazzy-navigation2", images.manifest(self.description, "iot-gateway")["packages"])
+        # The images moved to Ubuntu 26.04, where ROS 2 Lyrical is Tier 1 (hannah-os/adr/0001, 0005);
+        # this used to name Jazzy, the ROS 2 release for Ubuntu 24.04.
+        self.assertIn("ros-lyrical-navigation2", robotics["packages"])
+        self.assertNotIn("ros-lyrical-navigation2", images.manifest(self.description, "iot-gateway")["packages"])
+        self.assertFalse(any("jazzy" in package for profile in self.description["profiles"] for package in profile.get("packages", [])))
+        for profile in self.description["profiles"]:
+            self.assertIn(profile["base"]["release"], {"26.04 LTS", "26"}, profile["id"])
+
+    def test_every_profile_names_an_edition(self):
+        with open(os.path.join(os.path.dirname(TOOLS), "images", "editions.json"), encoding="utf-8") as handle:
+            editions = {edition["id"] for edition in json.load(handle)["editions"]}
+        self.assertEqual({profile["edition"] for profile in self.description["profiles"]}, editions)
 
     def test_a_manifest_is_the_same_every_time(self):
         first = json.dumps(images.manifest(self.description, "developer"), sort_keys=True)
@@ -60,8 +70,12 @@ class Images(unittest.TestCase):
 
     def test_no_image_file_carries_a_secret_or_opens_a_port(self):
         root = os.path.join(os.path.dirname(TOOLS), "images")
-        for folder, _names, files in os.walk(root):
+        for folder, names, files in os.walk(root):
+            # Build output and Python caches are not image inputs.
+            names[:] = [n for n in names if n not in {"__pycache__", ".pytest_cache", "out"}]
             for name in files:
+                if name.endswith((".pyc", ".pyo")):
+                    continue
                 with open(os.path.join(folder, name), encoding="utf-8") as handle:
                     text = handle.read()
                 self.assertNotRegex(text, r"(?i)(password|passwd|secret|token)\s*[:=]\s*[\"']?[A-Za-z0-9+/]{8,}", name)

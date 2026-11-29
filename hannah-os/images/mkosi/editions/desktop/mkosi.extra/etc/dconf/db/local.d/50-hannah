@@ -1,0 +1,32 @@
+# HANNAH OS desktop defaults (compiled by `dconf update` at image build).
+# Each person can change them; these are only the starting values.
+# The app's favorites entry is in 51-hannah-app, written by build.sh from the
+# app's .deb.
+
+# Super+Space asks HANNAH: `hannah-os ask --gui` opens the app's quick ask
+# (hannah://ask).
+[org/gnome/settings-daemon/plugins/media-keys]
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/hannah-ask/']
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/hannah-ask]
+name='Ask HANNAH'
+command='hannah-os ask --gui'
+binding='<Super>space'
+
+# GNOME uses Super+Space to switch input sources; that moves to the
+# keyboard's own key so the two don't clash.
+[org/gnome/desktop/wm/keybindings]
+switch-input-source=['XF86Keyboard']
+switch-input-source-backward=['<Shift>XF86Keyboard']
+
+[org/gnome/desktop/background]
+picture-uri='file:///usr/share/icons/hicolor/scalable/apps/hannah.svg'
+picture-uri-dark='file:///usr/share/icons/hicolor/scalable/apps/hannah.svg'
+picture-options='centered'
+primary-color='#0d1117'
+color-shading-type='solid'
+
+[org/gnome/desktop/screensaver]
+picture-uri='file:///usr/share/icons/hicolor/scalable/apps/hannah.svg'
+picture-options='centered'
+primary-color='#0d1117'

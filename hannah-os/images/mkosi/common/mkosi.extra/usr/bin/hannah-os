@@ -1,0 +1,5 @@
+#!/bin/sh
+# HANNAH OS command line. The hannah_os package (hannah-os/platform) is in
+# /usr/lib/hannah-os/python, on the path through
+# /usr/lib/python3/dist-packages/hannah_os.pth.
+exec /usr/bin/python3 -m hannah_os.cli "$@"

@@ -1,13 +1,17 @@
-# HANNAH Edge as a strictly confined snap, for Ubuntu Core.
+# HANNAH Edge as a strictly confined snap, for Ubuntu Core 26.
 #
 # NOT YET BUILT: written on a machine without snapcraft. This file has never
 # been built, installed or run. Treat every line as a starting point.
 #
-# Why a snap for the gateway profiles: Ubuntu Core is made of snaps, updates
-# them as transactions and goes back to the previous revision when a new one
-# fails to start. That gives the hub a rollback path without HANNAH building one.
+# Why a snap for the gateway editions' Ubuntu Core form: Ubuntu Core is made
+# of snaps, updates them as transactions and goes back to the previous
+# revision when a new one fails to start (hannah-os/adr/0003-ubuntu-core-26.md).
+#
+# core26 does not contain Python, so the snap carries its own interpreter:
+# python3 and its standard library are staged from the Ubuntu 26.04 archive,
+# and the launchers run $SNAP/usr/bin/python3.
 name: hannah-edge
-base: core24
+base: core26
 version: "0.1.0"
 summary: HANNAH Edge, the hub that runs next to your devices
 description: |
@@ -16,6 +20,9 @@ description: |
   It listens on no port.
 grade: devel
 confinement: strict
+platforms:
+  amd64:
+  arm64:
 apps:
   hub:
     command: bin/hannah-edge-run
@@ -26,16 +33,19 @@ apps:
     command: bin/hannah-edge-doctor
     plugs: [network]
 parts:
+  python:
+    plugin: nil
+    stage-packages: [python3]
   runtime:
     plugin: dump
     source: ../../runtime
-    stage-packages: [python3-minimal]
     organize:
       hannah_edge: lib/hannah_edge
+    stage: [lib/hannah_edge]
   launchers:
     plugin: nil
     override-build: |
       mkdir -p "$CRAFT_PART_INSTALL/bin"
-      printf '#!/bin/sh\nexport PYTHONPATH="$SNAP_COMMON/state/updates/current:$SNAP/lib"\nexec python3 -m hannah_edge run --state-dir "$SNAP_COMMON/state"\n' > "$CRAFT_PART_INSTALL/bin/hannah-edge-run"
-      printf '#!/bin/sh\nexport PYTHONPATH="$SNAP/lib"\nexec python3 -m hannah_edge doctor --state-dir "$SNAP_COMMON/state"\n' > "$CRAFT_PART_INSTALL/bin/hannah-edge-doctor"
+      printf '#!/bin/sh\nexport PYTHONPATH="$SNAP_COMMON/state/updates/current:$SNAP/lib"\nexec "$SNAP/usr/bin/python3" -m hannah_edge run --state-dir "$SNAP_COMMON/state"\n' > "$CRAFT_PART_INSTALL/bin/hannah-edge-run"
+      printf '#!/bin/sh\nexport PYTHONPATH="$SNAP/lib"\nexec "$SNAP/usr/bin/python3" -m hannah_edge doctor --state-dir "$SNAP_COMMON/state"\n' > "$CRAFT_PART_INSTALL/bin/hannah-edge-doctor"
       chmod 755 "$CRAFT_PART_INSTALL/bin/hannah-edge-run" "$CRAFT_PART_INSTALL/bin/hannah-edge-doctor"

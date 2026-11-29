@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "status": "NOT BUILT. No image described here has been built, booted or installed. These are the build inputs for hannah-os/images/build.sh.",
+  "version": "0.1.0",
+  "base": { "id": "ubuntu-26.04", "distribution": "ubuntu", "release": "26.04 LTS", "codename": "resolute", "kernel": "Linux 7.0 (Ubuntu)", "adr": "hannah-os/adr/0001-linux-foundation.md" },
+  "boards": {
+    "uefi-x86-64": { "arch": "x86-64", "deb_arch": "amd64", "firmware": "uefi", "kernel_package": "UBUNTU_KERNEL_PACKAGE", "rt_kernel_package": "UBUNTU_RT_KERNEL_PACKAGE", "console": "console=tty0 console=ttyS0,115200", "qemu_arch": "x86_64" },
+    "uefi-arm64": { "arch": "arm64", "deb_arch": "arm64", "firmware": "uefi", "kernel_package": "UBUNTU_KERNEL_PACKAGE", "rt_kernel_package": "UBUNTU_RT_KERNEL_PACKAGE", "console": "console=tty0 console=ttyAMA0,115200", "qemu_arch": "aarch64" },
+    "rpi": { "arch": "arm64", "deb_arch": "arm64", "firmware": "raspberry-pi", "kernel_package": "UBUNTU_RPI_KERNEL_PACKAGE", "rt_kernel_package": null, "console": null, "qemu_arch": null }
+  },
+  "editions": [
+    {
+      "id": "desktop", "name": "Desktop", "pretty_name": "HANNAH OS {version} Desktop (experimental)",
+      "for": "A person's own computer: GNOME 50 with HANNAH built in",
+      "layers": ["editions/desktop"], "boards": ["uefi-x86-64", "uefi-arm64"],
+      "headless": false, "etc_overlay": true, "ssh": "disabled", "default_target": "graphical.target",
+      "root_size": "8G", "var_size": "4G", "ros": false, "rt": false,
+      "components": ["desktop-app"], "requires": ["desktop-app-deb"]
+    },
+    {
+      "id": "developer", "name": "Developer", "pretty_name": "HANNAH OS {version} Developer (experimental)",
+      "for": "Building and testing HANNAH integrations, skills and robots",
+      "layers": ["editions/desktop", "editions/developer"], "boards": ["uefi-x86-64", "uefi-arm64"],
+      "headless": false, "etc_overlay": true, "ssh": "disabled", "default_target": "graphical.target",
+      "root_size": "16G", "var_size": "8G", "ros": true, "rt": false,
+      "components": ["desktop-app", "hannah-sdk"], "requires": ["desktop-app-deb"]
+    },
+    {
+      "id": "robot", "name": "Robot", "pretty_name": "HANNAH Robot OS {version} (experimental, not safety certified)",
+      "for": "A robot's own computer (HANNAH Robot OS)",
+      "layers": ["layers/headless", "editions/robot"], "boards": ["uefi-x86-64", "uefi-arm64", "rpi"],
+      "headless": true, "etc_overlay": false, "ssh": "enabled", "default_target": "multi-user.target",
+      "root_size": "6G", "var_size": "2G", "ros": true, "rt": true,
+      "components": ["robot-os"], "requires": [],
+      "robot_profiles": { "uefi-x86-64": "robotos-dev-x86_64", "uefi-arm64": "robotos-dev-arm64", "rpi": "robotos-rpi5-arm64" }
+    },
+    {
+      "id": "iot", "name": "IoT", "pretty_name": "HANNAH OS {version} IoT (experimental)",
+      "for": "A small unattended box that runs the device hub",
+      "layers": ["layers/headless", "layers/gateway", "editions/iot"], "boards": ["uefi-x86-64", "uefi-arm64", "rpi"],
+      "headless": true, "etc_overlay": false, "ssh": "enabled", "default_target": "multi-user.target",
+      "root_size": "3G", "var_size": "2G", "ros": false, "rt": false,
+      "components": ["hannah-edge"], "requires": [],
+      "ubuntu_core_model": "hannah-os/images/ubuntu-core/model-iot.json"
+    },
+    {
+      "id": "industrial", "name": "Industrial", "pretty_name": "HANNAH OS {version} Industrial (experimental)",
+      "for": "A gateway on a plant network, between equipment and HANNAH",
+      "layers": ["layers/headless", "layers/gateway", "editions/industrial"], "boards": ["uefi-x86-64", "uefi-arm64"],
+      "headless": true, "etc_overlay": false, "ssh": "enabled", "default_target": "multi-user.target",
+      "root_size": "3G", "var_size": "2G", "ros": false, "rt": false,
+      "components": ["hannah-edge"], "requires": [],
+      "ubuntu_core_model": "hannah-os/images/ubuntu-core/model-industrial.json"
+    }
+  ]
+}

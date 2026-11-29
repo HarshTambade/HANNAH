@@ -1,0 +1,12 @@
+## HANNAH OS industrial edition: audit rules.
+## Changes to accounts, privileges, SSH access, the firewall and HANNAH's
+## own state, and every program root starts.
+-w /etc/passwd -p wa -k identity
+-w /etc/group -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/sudoers -p wa -k privilege
+-w /etc/sudoers.d/ -p wa -k privilege
+-w /var/lib/hannah-system/ssh/ -p wa -k ssh-access
+-w /var/lib/hannah-system/firewall/ -p wa -k firewall
+-w /var/lib/hannah-edge/ -p wa -k hannah-edge
+-a always,exit -F arch=b64 -S execve -F euid=0 -k root-exec

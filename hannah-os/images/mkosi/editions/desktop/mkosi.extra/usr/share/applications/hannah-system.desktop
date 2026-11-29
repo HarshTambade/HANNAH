@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=HANNAH System
+Comment=This computer's HANNAH OS status, updates and permissions
+Exec=xdg-open hannah://dashboard
+Icon=hannah
+Terminal=false
+Categories=System;Settings;
+Keywords=HANNAH;system;updates;permissions;

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Developer edition: run by the common postinst after the desktop layer.
+set -eu
+# The SDK and simulators are on the read-only root: compile once here.
+python3 -m compileall -q /opt/hannah-sdk/python
