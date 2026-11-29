@@ -23,6 +23,7 @@ import OperatorPage from "./components/OperatorPage";
 import RoboticsPage from "./components/RoboticsPage";
 import RobotOSPage from "./components/RobotOSPage";
 import DevicesPage from "./components/DevicesPage";
+import SystemPage from "./components/SystemPage";
 import { Robotics } from "./services/Robotics";
 import { Devices } from "./services/Devices";
 import { REMINDER_FIRED_EVENT, startReminderScheduler, type Reminder } from "./services/ReminderService";
@@ -398,6 +399,14 @@ export default function App() {
     return (
       <AppShell {...shellProps}>
         <DevicesPage />
+      </AppShell>
+    );
+  }
+
+  if (screen === "system") {
+    return (
+      <AppShell {...shellProps}>
+        <SystemPage onOpenRobots={() => navigate("robotics")} />
       </AppShell>
     );
   }
