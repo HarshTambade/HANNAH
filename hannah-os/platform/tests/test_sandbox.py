@@ -20,6 +20,20 @@ def pairs(argv, flag):
     return [tuple(argv[i + 1:i + 3]) for i, item in enumerate(argv) if item == flag]
 
 
+
+def _bwrap_works() -> bool:
+    """bubblewrap exists and may make a sandbox here (Ubuntu's AppArmor can forbid unprivileged user namespaces)."""
+    import subprocess
+    if os.uname().sysname != "Linux" or not shutil.which("bwrap"):
+        return False
+    try:
+        return subprocess.run(["bwrap", "--ro-bind", "/", "/", "--unshare-all", "true"], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+BWRAP_WORKS = _bwrap_works()
+
 class ArgvTest(unittest.TestCase):
     def build(self, permissions=None, **kw):
         return sandbox.build_argv(MANIFEST, "/home/u/.local/share/hannah/skills/com.example.weather/1.2.0",
@@ -217,7 +231,7 @@ class RunSkillTest(unittest.TestCase):
         self.assertEqual(seen["denied"], "not-authorized")
         self.assertEqual(os.listdir(os.path.join(self.tmp.name, "rt", "hannah", "skills")), [])   # cleaned up
 
-    @unittest.skipUnless(shutil.which("bwrap") and os.uname().sysname == "Linux", "needs bubblewrap on Linux")
+    @unittest.skipUnless(BWRAP_WORKS, "needs bubblewrap on Linux, allowed to create user namespaces")
     def test_real_bwrap_blocks_undeclared_action(self):
         out = []
         code = run_skill("com.example.weather", home=self.home, upstream=os.path.join(self.tmp.name, "nobroker"),
