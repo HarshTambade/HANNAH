@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "status": "No HANNAH OS image has been built or booted on any machine. \"tested\": \"none\" everywhere is the truth, not a placeholder. Run tools/hwcheck.py on a machine to see which image fits it.",
+  "classes": [
+    {
+      "id": "generic-x86-64-uefi",
+      "name": "Generic x86-64 PC (UEFI)",
+      "examples": ["desktop and laptop PCs", "mini PCs (Intel NUC class)", "QEMU q35 with OVMF"],
+      "arch": "x86-64",
+      "boards": ["uefi-x86-64"],
+      "editions": ["desktop", "developer", "robot", "iot", "industrial"],
+      "boot_firmware": "UEFI (64-bit). Legacy BIOS/CSM boot is not supported: the image boots systemd-boot from the ESP.",
+      "secure_boot": "Optional. Signed with the key given to build.sh; the machine's firmware must have that key enrolled (or be in setup mode for mkosi's auto-enrollment). Microsoft-signed shim is not used.",
+      "tpm": "Not required.",
+      "min_ram_mib": { "desktop": 4096, "developer": 8192, "robot": 2048, "iot": 1024, "industrial": 1024 },
+      "tested": "none"
+    },
+    {
+      "id": "generic-arm64-uefi",
+      "name": "Generic arm64 machine (UEFI, Arm SystemReady)",
+      "examples": ["Ampere Altra workstations and servers", "SystemReady-certified boards", "QEMU virt with AAVMF"],
+      "arch": "arm64",
+      "boards": ["uefi-arm64"],
+      "editions": ["desktop", "developer", "robot", "iot", "industrial"],
+      "boot_firmware": "UEFI with ACPI or device tree as SystemReady specifies.",
+      "secure_boot": "Optional, as on x86-64.",
+      "tpm": "Not required.",
+      "notes": ["Desktop and developer need an arm64 build of the HANNAH app's .deb; client/electron-builder.yml builds x64 only today."],
+      "min_ram_mib": { "desktop": 4096, "developer": 8192, "robot": 2048, "iot": 1024, "industrial": 1024 },
+      "tested": "none"
+    },
+    {
+      "id": "raspberry-pi-4-5",
+      "name": "Raspberry Pi 4 and 5",
+      "arch": "arm64",
+      "boards": ["rpi"],
+      "editions": ["robot", "iot"],
+      "boot_firmware": "The Pi's own boot firmware (EEPROM), reading the FAT firmware partition. No UEFI: no systemd-boot, no boot counting, no Secure Boot; an update can't switch root slots on this board yet.",
+      "secure_boot": "Not available with this image.",
+      "tpm": "None.",
+      "notes": ["Pi 4 is the primary target; Pi 5 depends on Ubuntu 26.04's linux-raspi.", "Desktop on a Pi is not an edition: GNOME on a Pi 4 is slow."],
+      "min_ram_mib": { "robot": 2048, "iot": 1024 },
+      "tested": "none"
+    },
+    {
+      "id": "nvidia-jetson-orin",
+      "name": "NVIDIA Jetson Orin (AGX, NX, Nano)",
+      "arch": "arm64",
+      "boards": [],
+      "editions": [],
+      "boot_firmware": "NVIDIA's UEFI (from JetPack 6 on), but the GPU, cameras, video engines and carrier-board peripherals need NVIDIA's L4T kernel and BSP from JetPack.",
+      "secure_boot": "NVIDIA's own fuse-based secure boot, part of the BSP.",
+      "tpm": "Board dependent (fTPM in the BSP).",
+      "notes": ["The generic uefi-arm64 image may boot but has no GPU or camera drivers: not a supported combination.", "Needs a vendor BSP image: JetPack's own Ubuntu-based image with HANNAH packages, or a Yocto build with meta-tegra and images/yocto/meta-hannah (hannah-os/adr/0004-yocto.md)."],
+      "tested": "none"
+    },
+    {
+      "id": "industrial-x86-64",
+      "name": "Industrial x86-64 box (fanless gateway or IPC)",
+      "examples": ["fanless DIN-rail PCs with two or more Ethernet ports"],
+      "arch": "x86-64",
+      "boards": ["uefi-x86-64"],
+      "editions": ["industrial", "iot", "robot"],
+      "boot_firmware": "UEFI (64-bit). Legacy BIOS boot is not supported.",
+      "secure_boot": "Recommended for the industrial edition, with the plant's own key enrolled.",
+      "tpm": "Recommended (TPM 2.0); not used by the image yet.",
+      "notes": ["The industrial edition expects two network interfaces: one plant network, one uplink (see 50-industrial.nft).", "The robot edition's --rt kernel: no latency has been measured."],
+      "min_ram_mib": { "industrial": 1024, "iot": 1024, "robot": 2048 },
+      "tested": "none"
+    }
+  ]
+}

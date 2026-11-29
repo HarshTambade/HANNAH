@@ -1,0 +1,20 @@
+{
+  "type": "model",
+  "series": "16",
+  "authority-id": "HANNAH_BRAND_ACCOUNT_ID",
+  "brand-id": "HANNAH_BRAND_ACCOUNT_ID",
+  "model": "hannah-os-industrial-amd64",
+  "display-name": "HANNAH OS Industrial (Ubuntu Core 26, development)",
+  "architecture": "amd64",
+  "base": "core26",
+  "grade": "dangerous",
+  "timestamp": "2026-11-29T00:00:00+00:00",
+  "hannah-signing-note": "UNSIGNED input for snap sign, then ubuntu-image snap. BLOCKED: signing needs a HANNAH brand account and a key registered with the Snap Store (snapcraft create-key, snapcraft register-key); none exists. Replace HANNAH_BRAND_ACCOUNT_ID with that account id. grade dangerous is for development only; a plant image needs grade signed or secured, a brand store and a gadget that defines the two-interface network. Snap ids are omitted, which grade dangerous permits; channels are unverified.",
+  "snaps": [
+    { "name": "pc", "type": "gadget", "default-channel": "26/stable" },
+    { "name": "pc-kernel", "type": "kernel", "default-channel": "26/stable" },
+    { "name": "core26", "type": "base", "default-channel": "latest/stable" },
+    { "name": "snapd", "type": "snapd", "default-channel": "latest/stable" },
+    { "name": "hannah-edge", "type": "app", "default-channel": "latest/edge" }
+  ]
+}

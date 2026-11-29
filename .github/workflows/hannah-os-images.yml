@@ -1,0 +1,178 @@
+name: HANNAH OS Images
+
+# Builds every HANNAH OS edition with mkosi (hannah-os/images/build.sh) for
+# the UEFI x86-64 and UEFI arm64 boards, uploads the images, and boots the
+# x86-64 images in QEMU with OVMF. The boot check passes only when the serial
+# console shows the image reached its default target (multi-user or
+# graphical), hannah-broker is active and `hannah-os catalog` answered
+# (images are built with --image-check for this; release images are not).
+#
+# The desktop and developer editions need the HANNAH app's .deb: it is taken
+# from the newest successful build.yml run on main (artifact
+# hannah-electron-ubuntu-latest). client/electron-builder.yml builds the
+# Linux app for x64 only, so desktop and developer are not built for arm64
+# until an arm64 .deb exists.
+#
+# Images are unsigned here: Secure Boot keys are never stored in the
+# repository, and no signing secret is configured for this workflow.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'hannah-os/images/**'
+      - 'hannah-os/platform/**'
+      - 'hannah-os/runtime/**'
+      - 'robot-os/systemd/**'
+      - 'robot-os/src/**'
+      - '.github/workflows/hannah-os-images.yml'
+  pull_request:
+    paths:
+      - 'hannah-os/images/**'
+      - 'hannah-os/platform/**'
+      - 'hannah-os/runtime/**'
+      - 'robot-os/systemd/**'
+      - 'robot-os/src/**'
+      - '.github/workflows/hannah-os-images.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: hannah-os-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Image input checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pytest
+        run: python -m pip install pytest
+      - name: Image tests (assembly of every edition and board, configs, hwcheck)
+        run: python -m pytest -q hannah-os/images/tests
+      - name: Image description
+        run: python hannah-os/tools/image_manifest.py --check
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck -S warning -x \
+            hannah-os/images/build.sh \
+            hannah-os/images/scripts/*.sh \
+            hannah-os/images/mkosi/common/mkosi.postinst.chroot \
+            hannah-os/images/mkosi/common/mkosi.finalize \
+            hannah-os/images/mkosi/*/*/postinst.chroot \
+            hannah-os/images/mkosi/common/mkosi.extra/usr/bin/hannah-os \
+            hannah-os/images/mkosi/common/mkosi.extra/usr/libexec/hannah/* \
+            hannah-os/images/mkosi/editions/desktop/mkosi.extra/usr/libexec/hannah/* \
+            hannah-os/images/mkosi/editions/desktop/mkosi.extra/etc/skel/.local/share/nautilus/scripts/*
+
+  build:
+    name: ${{ matrix.edition }} on ${{ matrix.board }}
+    needs: checks
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [desktop, developer, robot, iot, industrial]
+        board: [uefi-x86-64, uefi-arm64]
+        include:
+          - board: uefi-x86-64
+            runner: ubuntu-24.04
+            qemu_arch: x86_64
+          - board: uefi-arm64
+            runner: ubuntu-24.04-arm
+            qemu_arch: aarch64
+          - edition: desktop
+            memory: 4096
+          - edition: developer
+            memory: 8192
+        exclude:
+          # No arm64 build of the HANNAH app's .deb exists yet (see the header).
+          - edition: desktop
+            board: uefi-arm64
+          - edition: developer
+            board: uefi-arm64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mkosi (pinned in hannah-os/images/mkosi/VERSIONS)
+        uses: systemd/mkosi@v25.3
+      - name: Install build and boot-check tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ubuntu-keyring gnupg curl zstd
+          if [ "${{ matrix.qemu_arch }}" = x86_64 ]; then
+            sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+          else
+            sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64
+          fi
+          mkosi --version
+      - name: Fetch the HANNAH desktop app .deb
+        if: matrix.edition == 'desktop' || matrix.edition == 'developer'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          if [ -z "$run_id" ]; then echo "::error::No successful build.yml run on main has the desktop app .deb."; exit 1; fi
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name hannah-electron-ubuntu-latest --dir "$RUNNER_TEMP/app"
+          deb="$(find "$RUNNER_TEMP/app" -name '*.deb' | head -n 1)"
+          if [ -z "$deb" ]; then echo "::error::The build.yml artifact has no .deb."; exit 1; fi
+          echo "DESKTOP_APP_DEB=$deb" >> "$GITHUB_ENV"
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-hannah-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo "No KVM: the boot check falls back to software emulation"
+      - name: Build ${{ matrix.edition }} for ${{ matrix.board }}
+        run: |
+          args=(--edition "${{ matrix.edition }}" --board "${{ matrix.board }}" --image-check --out "$RUNNER_TEMP/image")
+          if [ -n "${DESKTOP_APP_DEB:-}" ]; then args+=(--desktop-app-deb "$DESKTOP_APP_DEB"); fi
+          sudo env "PATH=$PATH" hannah-os/images/build.sh "${args[@]}"
+      - name: Boot in QEMU (OVMF) and wait for the image check
+        if: matrix.board == 'uefi-x86-64'
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/image/output"
+          IMAGE="$(find "$RUNNER_TEMP/image/output" -maxdepth 1 -type f -name "hannah-os-${{ matrix.edition }}_*.raw" | head -n 1)"
+          test -n "$IMAGE"
+          hannah-os/images/scripts/qemu-smoke.sh "$IMAGE" --arch x86_64 --memory "${{ matrix.memory || 2048 }}" \
+            --log "$RUNNER_TEMP/image/output/serial-console.log" --timeout 1800
+      - name: Compress and checksum
+        if: success()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/image/output"
+          cd "$RUNNER_TEMP/image/output"
+          for raw in hannah-os-*.raw; do
+            zstd -T0 -10 -q --rm "$raw" -o "$raw.zst"
+          done
+          sha256sum hannah-os-*.zst > SHA256SUMS.compressed
+          cat SHA256SUMS SHA256SUMS.compressed
+          ls -lh
+      - name: Upload image
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hannah-os-${{ matrix.edition }}-${{ matrix.board }}
+          path: |
+            ${{ runner.temp }}/image/output/hannah-os-*
+            ${{ runner.temp }}/image/output/SHA256SUMS
+            ${{ runner.temp }}/image/output/SHA256SUMS.compressed
+            ${{ runner.temp }}/image/output/serial-console.log
+            ${{ runner.temp }}/image/assembly.json
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Upload serial console log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hannah-os-${{ matrix.edition }}-${{ matrix.board }}-serial-console
+          path: ${{ runner.temp }}/image/output/serial-console.log
+          if-no-files-found: ignore
