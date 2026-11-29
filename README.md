@@ -27,7 +27,9 @@ Three rules shape the product:
 >
 > **On `main`, not in a release yet — devices (beta):** a hub you run on your own network (HANNAH Edge) that speaks MQTT, Modbus TCP and HTTP to lights, plugs, sensors and meters; adding a device from a list, from its manual or with a form, with no code; a Devices screen; automations the hub runs by itself. Read-only discovery of USB, serial, mDNS and MQTT services, QR-code profile lookup and a dependency-free device SDK have since been added. **Tested with HANNAH's own simulated devices only**: no physical device has been connected, no real product's profile ships, and there is no HANNAH OS image to install. See [Devices](#devices).
 >
-> **New on `main` — HANNAH Robot OS (in progress, not a shipped feature):** a Linux-based, AI-native operating environment for robot hardware that reuses HANNAH's model gateway, agents, safety gateways and robotics runtime. The architecture and the first implementation slices are in place (the tracker marks the programme **IN_PROGRESS** at Phase 0/1): service and safety boundaries, boot/READY design, motor-controller and sensor managers, a latched software stop shared by every service, signed updates, and an outbound-only gateway, verified at **unit/simulation/smoke level (62 tests)**. No OS image has been built or booted, ROS 2/Gazebo/Nav2 has not been run, no physical robot has been commissioned, and no safety certification is claimed. See [HANNAH Robot OS](#hannah-robot-os).
+> **New on `main` — HANNAH OS, the operating system (experimental, not installable yet):** HANNAH as a Linux-based, AI-native operating system in five editions (Desktop, Developer, Robot, IoT, Industrial) on Ubuntu 26.04 LTS. A privileged-operation broker runs only allowlisted actions and asks polkit for the administrator's password; a per-user Intelligence Service turns a request in plain words into a verified plan; plus hardware abstraction, apps and signed skills in a sandbox, A/B updates with rollback, an installer, first-boot setup, GNOME integration and the app's **This computer** screen. Tested in software on macOS (about 270 tests); **no image has been built or booted and nothing has run on Linux yet.** See [HANNAH OS](#hannah-os-the-operating-system).
+>
+> **New on `main` — HANNAH Robot OS (in progress, not a shipped feature):** a Linux-based, AI-native operating environment for robot hardware that reuses HANNAH's model gateway, agents, safety gateways and robotics runtime. The architecture and the first implementation slices are in place (the tracker marks the programme **IN_PROGRESS** at Phase 0/1): service and safety boundaries, boot/READY design, motor-controller and sensor managers, a latched software stop shared by every service, signed updates, and an outbound-only gateway, verified at **unit/simulation/smoke level (313 tests)**. It is now the Robot edition of HANNAH OS on Ubuntu 26.04 with ROS 2 Lyrical. No OS image has been built or booted, ROS 2/Gazebo/Nav2 has not been run, no physical robot has been commissioned, and no safety certification is claimed. See [HANNAH Robot OS](#hannah-robot-os).
 >
 > **New on `main` — AI Workforce (beta):** AI teammates with a role, instructions and their own memory that take tasks, work on a cloud computer (files, a sandboxed terminal and a real browser you can watch and take over) or, with your permission, on your own desktop, talk by voice, take live meeting notes, learn skills from a demonstration, run on schedules or events, share credentials only through a Secure Vault, and wait for your approval before anything risky. Needs an account. See [AI Workforce](#ai-workforce).
 >
@@ -65,6 +67,7 @@ Three rules shape the product:
 - [AI Workforce](#ai-workforce)
 - [Robots](#robots)
 - [Robot operations](#robot-operations)
+- [HANNAH OS, the operating system](#hannah-os-the-operating-system)
 - [HANNAH Robot OS](#hannah-robot-os)
 - [Devices](#devices)
 - [MCP integration](#mcp-integration)
@@ -1195,9 +1198,49 @@ More: [architecture](./docs/robotics/ROBOTICS_ARCHITECTURE.md), [safety gateway]
 
 ---
 
+## HANNAH OS, the operating system
+
+**Experimental. Not installable yet: no image has been built or booted, and the system services have not run on Linux.** HANNAH OS is HANNAH as a Linux-based, AI-native operating system. It doesn't write a kernel or a desktop: it builds on Ubuntu 26.04 LTS (Linux 7.0, systemd, GNOME 50 on Wayland), and adds HANNAH's own system services, so a request in plain words becomes a checked, approved and verified change to the computer. The decisions behind it are in [`hannah-os/adr/`](./hannah-os/adr/); how the parts fit is in [the architecture page](./hannah-os/HANNAH_OS_MASTER_ARCHITECTURE.md) (section 7); every requirement's real state is in [the tracker](./hannah-os/HANNAH_OS_IMPLEMENTATION_TRACKER.md) (stages L0–L13).
+
+| Edition | For | Built from |
+|---|---|---|
+| Desktop | A person's own computer: GNOME with HANNAH built in | Ubuntu 26.04, the HANNAH desktop app |
+| Developer | Building HANNAH integrations, skills and robots | Desktop plus build tools, ROS 2 Lyrical, the SDK and simulators |
+| Robot | A robot's own computer ([HANNAH Robot OS](#hannah-robot-os)) | Ubuntu 26.04, ROS 2 Lyrical, Robot OS services, the robot runtime |
+| IoT | A small unattended box running the device hub | Ubuntu 26.04 (or Ubuntu Core 26), HANNAH Edge, a local MQTT broker |
+| Industrial | A gateway between plant equipment and HANNAH | As IoT, with a two-network firewall, no Wi-Fi or Bluetooth, read-only root |
+
+**How a request reaches the system.** Super+Space, the app's **This computer** screen, chat or `hannah-os ask "…"` send it to your own **Intelligence Service** (one per user). It understands the request, inspects the system with read-only actions, and proposes a plan in which every step is an allowlisted action with a risk class: read, your files, system change, can't be undone, drives a device, or robot motion. Read-only questions ("which app uses the most memory", "is my computer overheating", "why did this service fail") are answered at once. Changes wait for you. The **privileged-operation broker** (root) then checks each step again: its parameters against a strict schema, the rule for its risk, and polkit, which shows the operating system's own password dialog. It runs the step with no shell, as you or as root, reads the system back to verify it, and adds a record to a hash-chained audit log. No model or agent gets a shell or root, and robot motion is never run by the broker: it goes to the Robots screen and the robot's own safety chain.
+
+**What's there** (in [`hannah-os/platform/`](./hannah-os/platform/), standard-library Python):
+- 54 allowlisted actions, among them processes, services and their logs, Wi-Fi and network, Bluetooth, audio, power, users, files in your home, hostname, temperatures, disks, GPIO and serial;
+- hardware abstraction for USB, serial, I2C, SPI, GPIO, CAN, Ethernet, Wi-Fi, Bluetooth, cameras and audio, each with what HANNAH can do with it, its permissions and limits;
+- apps from apt, snap and Flatpak, and development environments including ROS 2 Lyrical, through the broker, with essential packages protected;
+- HANNAH skills: signed packages that run in a bubblewrap sandbox and can ask the broker only for the actions they declared;
+- updates (A/B image or packages), a boot check with automatic rollback, factory reset behind a typed confirmation;
+- an installer that refuses unsafe disks, and first-boot setup;
+- OS memory scoped per user and workspace;
+- model recommendations from measured resources;
+- privacy modes (local by default; private, cloud and hybrid with system data redacted before anything leaves the computer).
+
+The images are built with mkosi from one shared tree ([`hannah-os/images/`](./hannah-os/images/), `build.sh --edition … --board … --dry-run` works anywhere); CI builds them and boots them in QEMU once `main` is pushed.
+
+**Try it on any computer** (no Linux needed for the planner and the tests):
+
+```bash
+cd hannah-os/platform
+python3 -m pytest -q tests                    # the system services
+python3 -m hannah_os.cli catalog              # every allowlisted action and its risk
+python3 -m hannah_os.cli ask "is my computer overheating"   # without the broker running, it plans and says what it couldn't read
+```
+
+**Not done or not verified yet:** any image build or boot; running the services on Linux as root under systemd, polkit and a GNOME session; the packaged desktop app on Linux; Secure Boot and production signing keys; an Ubuntu Core 26 model assertion (needs a brand account); any physical hardware. Server workflows can't reach a computer yet. Nothing in HANNAH OS is safety-certified.
+
+---
+
 ## HANNAH Robot OS
 
-**In progress. Not a shipped feature and not installable.** HANNAH Robot OS is a Linux-based, AI-native operating environment for the computer on a robot. It is not a ROS 2 connector, a dashboard or a chatbot: ROS 2 is one middleware component inside a broader OS that manages boot, hardware, motor controllers, sensors, safety, AI, networking, updates, recovery and the link to the parent HANNAH control plane. This is separate from the Robots beta above (the runtime already used with HANNAH's simulators) and from the HANNAH OS image descriptions under [Devices](#devices). The programme is **IN_PROGRESS (Phase 0/1)**; its tracker never marks planned, mocked or untested work as VERIFIED.
+**In progress. Not a shipped feature and not installable.** HANNAH Robot OS is a Linux-based, AI-native operating environment for the computer on a robot. It is not a ROS 2 connector, a dashboard or a chatbot: ROS 2 is one middleware component inside a broader OS that manages boot, hardware, motor controllers, sensors, safety, AI, networking, updates, recovery and the link to the parent HANNAH control plane. This is separate from the Robots beta above (the runtime already used with HANNAH's simulators) and it is now the Robot edition of [HANNAH OS](#hannah-os-the-operating-system). The programme is **IN_PROGRESS (Phase 0/1)**; its tracker never marks planned, mocked or untested work as VERIFIED.
 
 ### What exists today
 
@@ -1208,15 +1251,15 @@ The [`robot-os/`](./robot-os/) tree holds image profiles and manifests, systemd 
 - **Services and boot.** systemd-targeted units for first boot, hardware discovery, motor controllers, sensors, ROS 2 runtime, navigation, perception, Safety Gateway, AI runtime, telemetry, updates and the outbound-only remote gateway. READY is emitted only when mandatory hardware, safety and profile checks pass, and motors stay disabled until those checks pass.
 - **Software stop shared by every service.** The safety-gateway service is the only process that changes the safety state; it publishes it every tick, and the motor-controller service follows it, stopping the motors on an engaged or latched stop, a fault, or a state that stopped arriving. A released stop stays latched until an operator resets it: `hannah-robot-os safety engage|release|status` and `hannah-robot-os safety reset --operator <name>`. Speed-ups are limited to the configured acceleration; slowing down never is. `hannah-robot-os ready` passes only when each required service reported ready within the last 5 seconds. This is coordination between processes, not a safety-rated stop.
 - **Commands from the parent.** Signed commands are checked once: accepted nonces can be kept on disk, a repeated command gets its first answer instead of a failure, and a malformed one is refused rather than crashing the service.
-- **Hardware managers.** A simulated serial motor controller and a generic `ros2_control` interface exist; encoder feedback is simulated. A sensor registry with timestamp/frame checks and health handling exists, and an unhealthy required sensor blocks readiness. Physical controller families (ODrive, CANopen, Modbus) and board targets (Raspberry Pi 5, Jetson Orin) are not supported.
+- **Hardware managers.** A simulated serial motor controller and a generic `ros2_control` interface exist; encoder feedback is simulated. A sensor registry with timestamp/frame checks and health handling exists, and an unhealthy required sensor blocks readiness. Drivers for ODrive (CAN and USB), Dynamixel and VESC are tested against each protocol's byte format and simulated connections, never on a real motor; CANopen and Jetson Orin are not supported.
 - **Offline operation and updates.** Signed manifests with hash, size, signer and signature checks, staged A/B slot state and rollback, a bounded offline queue, and a draft parent-API contract. TLS/signature transport, production signing infrastructure and bootloader/image integration are still pending.
-- **OS foundation.** Ubuntu Server 24.04 LTS is selected for desktop/edge, robotics development and developer profiles; Ubuntu Core 24 is the evaluated target for unattended industrial/IoT profiles; Yocto is deferred until a validated board target exists. Version choices must be re-checked against upstream release pages before the first image build.
+- **OS foundation.** The Robot edition of HANNAH OS: Ubuntu 26.04 LTS with ROS 2 Lyrical (its Tier 1 platform), built with mkosi from [`hannah-os/images/`](./hannah-os/images/) for x86-64 and arm64 UEFI computers and the Raspberry Pi 4/5 ([ADR 0005](./hannah-os/adr/0005-robot-os-moves-to-ubuntu-26.04.md)). Yocto stays deferred until a specific board needs it.
 
 ### Verification and limits
 
-**62 unit/simulation/smoke tests pass** on a macOS arm64 development host (`python3 -m pytest -q robot-os/tests`): motor-controller commands (valid, expired, over-speed, raw-AI rejection, E-stop and watchdog timeout, the acceleration limit), Safety Gateway denials and the latched stop, the shared stop across two real service processes (including a gateway that stops reporting), the service readiness gate with fresh status only, sensor health, update-manifest tamper rejection, A/B rollback and recovery, the bounded offline queue, signed commands (re-delivery, restart, malformed input), hardware-discovery abstraction, serial and CAN transports, the service-runtime CLI, and five image-profile manifests. The build script honestly reports missing tools instead of building an image. The earlier [test report](./docs/HANNAH_ROBOT_OS_TEST_REPORT.md) records the first 18.
+**313 unit/simulation/smoke tests pass** on a macOS arm64 development host (`python3 -m pytest -q robot-os/tests`): motor-controller commands (valid, expired, over-speed, raw-AI rejection, E-stop and watchdog timeout, the acceleration limit), Safety Gateway denials and the latched stop, the shared stop across two real service processes (including a gateway that stops reporting), the service readiness gate with fresh status only, sensor health, update-manifest tamper rejection, A/B rollback and recovery, the bounded offline queue, signed commands (re-delivery, restart, malformed input), hardware-discovery abstraction, serial and CAN transports, the service-runtime CLI, and five image-profile manifests. The build script honestly reports missing tools instead of building an image. The earlier [test report](./docs/HANNAH_ROBOT_OS_TEST_REPORT.md) records the first 18.
 
-What has **not** been run: an OS image build or boot (no Docker, QEMU, snapcraft or `ubuntu-image` on the host), systemd service startup (macOS), ROS 2 Jazzy/Gazebo/Nav2 (no runtime installed), and any physical motor, sensor or commissioning. There are no production signing keys, no live provider credentials in the environment and no independent security or functional-safety reviewer ([blockers RB1–RB6](./docs/HANNAH_ROBOT_OS_BLOCKERS.md)). **No safety certification is claimed.** The physical E-stop is independent hardware; the app's Stop button is not one. Threats and standards (ISO 3691-4, ISO 12100, ISO 13849, IEC 62443, ISO 10218, ISO/TS 15066, ISO 13482, IEC 61508, IEC 60204-1, ISO 13850) are listed as input for a future assessment in the [security document](./docs/HANNAH_ROBOT_OS_SECURITY.md), not as evidence of conformance.
+What has **not** been run: an OS image build or boot (no Docker, QEMU, snapcraft or `ubuntu-image` on the host), systemd service startup (macOS), ROS 2 Lyrical/Gazebo/Nav2 (no runtime installed), and any physical motor, sensor or commissioning. There are no production signing keys, no live provider credentials in the environment and no independent security or functional-safety reviewer ([blockers RB1–RB6](./docs/HANNAH_ROBOT_OS_BLOCKERS.md)). **No safety certification is claimed.** The physical E-stop is independent hardware; the app's Stop button is not one. Threats and standards (ISO 3691-4, ISO 12100, ISO 13849, IEC 62443, ISO 10218, ISO/TS 15066, ISO 13482, IEC 61508, IEC 60204-1, ISO 13850) are listed as input for a future assessment in the [security document](./docs/HANNAH_ROBOT_OS_SECURITY.md), not as evidence of conformance.
 
 The [implementation tracker](./docs/HANNAH_ROBOT_OS_IMPLEMENTATION_TRACKER.md) records every phase as VERIFIED, IMPLEMENTED, IN_PROGRESS, NOT_STARTED or BLOCKED with its evidence; the [hardware compatibility matrix](./docs/HANNAH_ROBOT_OS_HARDWARE_COMPATIBILITY.md) records that nothing has been physically commissioned. Build and deployment steps are drafts: [build guide](./docs/HANNAH_ROBOT_OS_BUILD_GUIDE.md), [deployment guide](./docs/HANNAH_ROBOT_OS_DEPLOYMENT_GUIDE.md).
 
@@ -1734,7 +1777,7 @@ Not covered automatically: physical-device permissions, speech, calls, app resum
 **In progress, not shipped:**
 
 - **AI Workforce (beta):** teammates (typed or spoken), cloud computers with a sandboxed terminal and a live view you can take control of, jobs on your own desktop, tasks, skills, routines and routine webhooks, the Secure Vault, approvals, notifications in chat apps, teams, live meeting notes, proactive suggestions and artifacts are on `main` but not in a release. Tested with a scripted model stand-in, not yet with a live model across a whole task; see [AI Workforce](#ai-workforce).
-- **HANNAH Robot OS** (Phase 0/1): onboard Linux services, the safety/motor-control boundaries, signed updates and an offline gateway exist and pass 62 unit/simulation/smoke tests, but no image has been built or booted, ROS 2/Gazebo/Nav2 has not been run, no hardware has been commissioned, and no safety certification is claimed. [Tracker](./docs/HANNAH_ROBOT_OS_IMPLEMENTATION_TRACKER.md), [blockers](./docs/HANNAH_ROBOT_OS_BLOCKERS.md). See [HANNAH Robot OS](#hannah-robot-os).
+- **HANNAH Robot OS** (Phase 0/1): onboard Linux services, the safety/motor-control boundaries, signed updates and an offline gateway exist and pass 313 unit/simulation/smoke tests, but no image has been built or booted, ROS 2/Gazebo/Nav2 has not been run, no hardware has been commissioned, and no safety certification is claimed. [Tracker](./docs/HANNAH_ROBOT_OS_IMPLEMENTATION_TRACKER.md), [blockers](./docs/HANNAH_ROBOT_OS_BLOCKERS.md). See [HANNAH Robot OS](#hannah-robot-os).
 - **Devices (beta):** the hub, profiles, Safety Gateway, hub-run automations, read-only discovery, QR-code profile lookup and the device SDK are on `main` but not in a release, and are proven only with HANNAH's own simulators and fixtures.
 
 **Library modules not on a screen yet.** [`client/src/services`](./client/src/services) also holds modules that no screen uses yet. In 1.5.0 the ones that faked their work were made to work for real, with tests (`RestoredModules.test.ts`):
