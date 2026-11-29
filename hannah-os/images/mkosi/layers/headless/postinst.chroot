@@ -1,0 +1,6 @@
+#!/bin/sh
+# Headless editions (robot, iot, industrial): run by the common postinst.
+# hannah-admin and key-only SSH come from the common postinst; this adds the
+# per-machine host key.
+set -eu
+systemctl enable hannah-ssh-hostkey.service

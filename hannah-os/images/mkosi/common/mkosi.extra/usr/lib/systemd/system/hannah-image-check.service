@@ -1,0 +1,16 @@
+[Unit]
+Description=HANNAH OS image boot check (CI builds only)
+# Present in every image, runs only when build.sh --image-check put
+# hannah.image_check=1 on the kernel command line.
+ConditionKernelCommandLine=hannah.image_check=1
+After=multi-user.target graphical.target hannah-broker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/hannah/image-check
+RemainAfterExit=yes
+StandardOutput=journal+console
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

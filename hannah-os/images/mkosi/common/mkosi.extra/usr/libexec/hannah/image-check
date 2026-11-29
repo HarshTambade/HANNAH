@@ -1,0 +1,37 @@
+#!/bin/sh
+# hannah-image-check.service: runs only when the image was built with
+# build.sh --image-check (kernel command line hannah.image_check=1), which CI
+# does. Reports on the serial console whether the system reached its default
+# target, hannah-broker is active and `hannah-os catalog` answers.
+# hannah-os/images/scripts/qemu-smoke.sh waits for the PASS or FAIL line.
+set -u
+
+TRIES="${HANNAH_IMAGE_CHECK_TRIES:-150}"
+TARGET="$(systemctl get-default 2>/dev/null || echo multi-user.target)"
+EDITION="$(. /usr/lib/os-release && echo "${VARIANT_ID:-unknown}")"
+VERSION="$(. /usr/lib/os-release && echo "${IMAGE_VERSION:-unknown}")"
+
+echo "HANNAH-IMAGE-CHECK: edition=${EDITION} version=${VERSION} kernel=$(uname -r) target=${TARGET}"
+i=0
+while [ "$i" -lt "$TRIES" ]; do
+    target_state="$(systemctl is-active "$TARGET" 2>/dev/null || true)"
+    broker_state="$(systemctl is-active hannah-broker.service 2>/dev/null || true)"
+    if [ "$target_state" = "active" ] && [ "$broker_state" = "active" ]; then
+        echo "HANNAH-IMAGE-CHECK: ${TARGET} active"
+        echo "HANNAH-IMAGE-CHECK: hannah-broker active"
+        if /usr/bin/hannah-os catalog >/run/hannah-image-check.out 2>&1; then
+            echo "HANNAH-IMAGE-CHECK: hannah-os catalog answered ($(wc -l < /run/hannah-image-check.out) lines)"
+            echo "HANNAH-IMAGE-CHECK: PASS edition=${EDITION} version=${VERSION}"
+            exit 0
+        fi
+        echo "HANNAH-IMAGE-CHECK: FAIL hannah-os catalog did not answer"
+        cat /run/hannah-image-check.out
+        exit 1
+    fi
+    i=$((i + 1))
+    sleep 2
+done
+
+echo "HANNAH-IMAGE-CHECK: FAIL target=${target_state:-unknown} broker=${broker_state:-unknown} after ${TRIES} tries"
+systemctl --no-pager --failed || true
+exit 1

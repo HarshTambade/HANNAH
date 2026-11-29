@@ -1,0 +1,9 @@
+#!/bin/sh
+# Start the HANNAH desktop app (the Electron .deb baked into the image).
+# build.sh wrote the app's executable to /usr/lib/hannah/desktop-app.env from
+# the .deb it was given. Autostart passes --hidden: start in the tray, no
+# window. The app ignores flags it doesn't know, so until it handles
+# --hidden this opens its window.
+set -eu
+. /usr/lib/hannah/desktop-app.env
+exec "$HANNAH_APP_EXEC" "$@"

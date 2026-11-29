@@ -5,7 +5,7 @@
       "id": "robotos-dev-x86_64",
       "name": "HANNAH Robot OS Developer (x86_64)",
       "arch": "amd64",
-      "base": "debian-13",
+      "base": "ubuntu-26.04",
       "target": "generic-x86_64",
       "services": [
         "hannah-safety-gateway",
@@ -23,22 +23,24 @@
         "nftables",
         "can-utils"
       ],
-      "ros2": "jazzy",
+      "ros2": "lyrical",
       "status": "experimental",
       "image": {
         "tool": "mkosi",
         "board": "uefi",
         "arch": "x86-64",
         "kernel": "standard",
-        "ci": "build-and-boot"
+        "ci": "build-and-boot",
+        "edition": "robot",
+        "shared_board": "uefi-x86-64"
       },
-      "note": "Built and boot-checked in QEMU by robot-os-image-ci.yml once CI runs it; never booted on hardware."
+      "note": "Robot edition of HANNAH OS on uefi-x86-64. Built and boot-checked in QEMU by robot-os-image-ci.yml once CI runs it; never booted on hardware."
     },
     {
       "id": "robotos-dev-arm64",
       "name": "HANNAH Robot OS Developer (arm64)",
       "arch": "arm64",
-      "base": "debian-13",
+      "base": "ubuntu-26.04",
       "target": "generic-arm64",
       "services": [
         "hannah-safety-gateway",
@@ -56,22 +58,24 @@
         "nftables",
         "can-utils"
       ],
-      "ros2": "jazzy",
+      "ros2": "lyrical",
       "status": "experimental",
       "image": {
         "tool": "mkosi",
         "board": "uefi",
         "arch": "arm64",
         "kernel": "standard",
-        "ci": "manual"
+        "ci": "manual",
+        "edition": "robot",
+        "shared_board": "uefi-arm64"
       },
-      "note": "Generic arm64 UEFI image; built on manual dispatch only; never booted on hardware."
+      "note": "Robot edition on uefi-arm64 (generic arm64 UEFI); built on manual dispatch only; never booted on hardware."
     },
     {
       "id": "robotos-rpi5-arm64",
       "name": "HANNAH Robot OS Raspberry Pi 4/5 (arm64)",
       "arch": "arm64",
-      "base": "debian-13",
+      "base": "ubuntu-26.04",
       "target": "raspberry-pi-4-5",
       "services": [
         "hannah-safety-gateway",
@@ -88,22 +92,24 @@
         "nftables",
         "can-utils"
       ],
-      "ros2": "jazzy",
+      "ros2": "lyrical",
       "status": "experimental",
       "image": {
         "tool": "mkosi",
         "board": "rpi",
         "arch": "arm64",
         "kernel": "standard",
-        "ci": "manual"
+        "ci": "manual",
+        "edition": "robot",
+        "shared_board": "rpi"
       },
-      "note": "Pi 4 primary; Pi 5 depends on Debian's Pi 5 support; no slot switching after an update on this board; never booted."
+      "note": "Robot edition on the rpi board. Pi 4 primary; Pi 5 depends on Ubuntu 26.04's linux-raspi; no slot switching after an update on this board; never booted."
     },
     {
       "id": "robotos-industrial-x86_64",
       "name": "HANNAH Robot OS Industrial Edge (x86_64)",
       "arch": "amd64",
-      "base": "debian-13",
+      "base": "ubuntu-26.04",
       "target": "industrial-x86_64",
       "services": [
         "hannah-safety-gateway",
@@ -120,22 +126,24 @@
         "nftables",
         "can-utils"
       ],
-      "ros2": "jazzy",
+      "ros2": "lyrical",
       "status": "not_supported",
       "image": {
         "tool": "mkosi",
         "board": "uefi",
         "arch": "x86-64",
         "kernel": "rt",
-        "ci": "manual"
+        "ci": "manual",
+        "edition": "robot",
+        "shared_board": "uefi-x86-64"
       },
-      "note": "x86_64 UEFI image with Debian's PREEMPT_RT kernel; no latency measured; never booted on hardware."
+      "note": "Robot edition on uefi-x86-64 with Ubuntu's real-time kernel (--rt), whose availability outside Ubuntu Pro is unverified; no latency measured; never booted on hardware."
     },
     {
       "id": "robotos-jetson-orin-arm64",
       "name": "HANNAH Robot OS Jetson Orin (arm64)",
       "arch": "arm64",
-      "base": "debian-13",
+      "base": "ubuntu-26.04",
       "target": "nvidia-jetson-orin",
       "services": [
         "hannah-safety-gateway",
@@ -153,16 +161,18 @@
         "nftables",
         "can-utils"
       ],
-      "ros2": "jazzy",
+      "ros2": "lyrical",
       "status": "not_supported",
       "image": {
         "tool": "mkosi",
         "board": "uefi",
         "arch": "arm64",
         "kernel": "standard",
-        "ci": "manual"
+        "ci": "manual",
+        "edition": "robot",
+        "shared_board": "uefi-arm64"
       },
-      "note": "Generic arm64 UEFI image only: no NVIDIA L4T kernel, so no GPU, camera or carrier-board drivers."
+      "note": "Generic arm64 UEFI image only: no NVIDIA JetPack/L4T kernel, so no GPU, camera or carrier-board drivers (needs a vendor BSP image, see hannah-os/images/hardware.json)."
     }
   ]
 }

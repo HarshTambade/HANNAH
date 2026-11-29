@@ -1,0 +1,21 @@
+#!/bin/sh
+# Nautilus script (right-click > Scripts): ask HANNAH about the selected files.
+# Nautilus passes the selection in NAUTILUS_SCRIPT_SELECTED_FILE_PATHS, one
+# path per line (local files only). `hannah-os ask` (hannah-os/platform)
+# hands the question and the paths to the HANNAH app; nothing is read or sent
+# until the person confirms there.
+set -eu
+paths="${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}"
+[ -n "$paths" ] || exit 0
+nl='
+'
+set --
+old_ifs=$IFS
+IFS=$nl
+set -f
+for path in $paths; do
+    set -- "$@" "$path"
+done
+set +f
+IFS=$old_ifs
+exec hannah-os ask --gui --intent about-files -- "$@"

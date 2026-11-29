@@ -1,0 +1,143 @@
+#!/bin/sh
+# Runs inside the image after packages and extra trees are installed, for
+# every edition. Turns an Ubuntu 26.04 package set into HANNAH OS: accounts,
+# read-only root layout, services, branding, and removal of anything that must
+# be unique per machine (SSH host keys, machine ID). Then runs the edition's
+# own steps, which build.sh put in /usr/lib/hannah/image-build/.
+set -eu
+
+. /usr/lib/hannah/build-info
+
+echo "hannah postinst: edition=${HANNAH_EDITION} board=${HANNAH_BOARD} arch=${HANNAH_ARCH} kernel=${HANNAH_KERNEL} version=${HANNAH_IMAGE_VERSION}"
+
+# --- Accounts ---------------------------------------------------------------
+# The platform services' system users and groups (hannah-os/platform sysusers.d).
+systemd-sysusers
+# Headless editions: hannah-admin is the one login account, SSH public keys
+# only. Its password field is "*": no password can ever match, but key login
+# is not "locked". Desktop editions make their user in gnome-initial-setup.
+if [ "${HANNAH_HEADLESS}" = "yes" ]; then
+    if ! getent group hannah-admin >/dev/null; then groupadd hannah-admin; fi
+    if ! id -u hannah-admin >/dev/null 2>&1; then
+        useradd --gid hannah-admin --groups sudo,adm,systemd-journal \
+            --home-dir /var/home/hannah-admin --no-create-home \
+            --shell /bin/bash --comment "HANNAH OS administrator" hannah-admin
+    fi
+    usermod --password '*' hannah-admin
+    chmod 0440 /etc/sudoers.d/50-hannah-admin
+fi
+passwd --lock root
+
+# --- Read-only root ---------------------------------------------------------
+# / is mounted read-only. Everything that changes lives on the /var partition.
+# /home becomes a link to /var/home. A fresh Ubuntu tree has an empty /home,
+# so rmdir is enough, and it stops the build if anything was put there.
+if [ ! -L /home ]; then
+    rmdir /home
+    ln -s var/home /home
+fi
+mkdir -p /efi /var/home /var/lib/hannah-system
+# Each root slot carries its own fstab naming its own partition label, so the
+# slot written by an update names itself.
+ROOT_SPEC="PARTLABEL=${HANNAH_IMAGE_ID}_${HANNAH_IMAGE_VERSION}"
+VAR_OPTIONS="defaults,noatime,nodev,nosuid"
+FIRMWARE_LINE=""
+ETC_LINE=""
+if [ "${HANNAH_BOARD}" = "rpi" ]; then
+    FIRMWARE_LINE="PARTLABEL=hannah-firmware /boot/firmware vfat defaults,nofail,noatime,umask=0077 0 2"
+fi
+if [ "${HANNAH_ETC_OVERLAY}" = "yes" ]; then
+    # Desktop editions need a writable /etc (accounts made by
+    # gnome-initial-setup, saved networks, time zone). It is an overlay on the
+    # image's /etc whose upper layer is on /var, mounted in the initrd before
+    # anything reads /etc. Unverified until an image boots.
+    VAR_OPTIONS="${VAR_OPTIONS},x-initrd.mount"
+    ETC_LINE="overlay /etc overlay x-initrd.mount,x-systemd.requires-mounts-for=/sysroot/var,lowerdir=/sysroot/etc,upperdir=/sysroot/var/lib/hannah-system/etc/upper,workdir=/sysroot/var/lib/hannah-system/etc/work 0 0"
+    mkdir -p /var/lib/hannah-system/etc/upper /var/lib/hannah-system/etc/work
+fi
+cat > /etc/fstab <<EOF
+# HANNAH OS ${HANNAH_EDITION} ${HANNAH_IMAGE_VERSION}. The root partition is mounted read-only;
+# /var is the one writable partition and survives image updates.
+${ROOT_SPEC} / ext4 ro,noatime 0 0
+PARTLABEL=hannah-var /var ext4 ${VAR_OPTIONS} 0 2
+tmpfs /tmp tmpfs nodev,nosuid,mode=1777,size=512M 0 0
+${FIRMWARE_LINE}
+${ETC_LINE}
+EOF
+
+# SSH host keys made by the openssh-server package would be shared by every
+# machine flashed from this image. Headless editions make one per machine on /var.
+rm -f /etc/ssh/ssh_host_*
+
+# --- HANNAH OS platform -----------------------------------------------------
+# The root is read-only at run time, so compile once here.
+python3 -m compileall -q /usr/lib/hannah-os/python
+
+# --- Services ---------------------------------------------------------------
+systemctl enable \
+    NetworkManager.service \
+    systemd-resolved.service \
+    systemd-timesyncd.service \
+    nftables.service \
+    hannah-broker.service \
+    hannah-boot-check.service \
+    hannah-firstboot.service \
+    hannah-image-check.service
+systemctl --global enable hannah-intelligence.service
+if [ "${HANNAH_SSH}" = "enabled" ]; then
+    # Key-only SSH (sshd_config.d/50-hannah.conf). Ubuntu starts sshd from
+    # ssh.socket by default; use the service so its drop-in conditions apply.
+    systemctl disable ssh.socket 2>/dev/null || true
+    systemctl enable ssh.service
+else
+    systemctl disable ssh.service ssh.socket 2>/dev/null || true
+fi
+systemctl set-default "${HANNAH_DEFAULT_TARGET}"
+# HANNAH's first boot replaces systemd's interactive one; apt never runs on an image-based system.
+systemctl mask systemd-firstboot.service apt-daily.timer apt-daily-upgrade.timer
+if [ "${HANNAH_ETC_OVERLAY}" != "yes" ]; then
+    # Nothing should write to the read-only /etc at boot.
+    systemctl mask ldconfig.service systemd-update-done.service
+fi
+
+# --- Updates ----------------------------------------------------------------
+# systemd-sysupdate writes new versions into the empty root slot. It may be
+# a separate package.
+if [ ! -x /usr/lib/systemd/systemd-sysupdate ] && command -v mkosi-install >/dev/null 2>&1; then
+    mkosi-install systemd-sysupdate || echo "hannah postinst: systemd-sysupdate is not packaged here; updates will report it"
+fi
+
+# --- Branding ---------------------------------------------------------------
+cat > /usr/lib/os-release <<EOF
+NAME="HANNAH OS"
+PRETTY_NAME="${HANNAH_PRETTY_NAME}"
+ID=hannah
+ID_LIKE=ubuntu
+VERSION="${HANNAH_IMAGE_VERSION} (experimental)"
+VERSION_ID="${HANNAH_IMAGE_VERSION}"
+VERSION_CODENAME=resolute
+UBUNTU_CODENAME=resolute
+IMAGE_ID=${HANNAH_IMAGE_ID}
+IMAGE_VERSION="${HANNAH_IMAGE_VERSION}"
+VARIANT="${HANNAH_EDITION_NAME}"
+VARIANT_ID=${HANNAH_EDITION}
+LOGO=hannah
+ANSI_COLOR="1;36"
+HANNAH_BASE=ubuntu-26.04
+EOF
+ln -sf ../usr/lib/os-release /etc/os-release
+
+# --- The edition's own steps -------------------------------------------------
+for script in /usr/lib/hannah/image-build/*.postinst; do
+    [ -e "$script" ] || continue
+    echo "hannah postinst: running ${script##*/}"
+    sh "$script"
+done
+rm -rf /usr/lib/hannah/image-build
+
+# Report unit problems in the build log. A unit that the offline verifier
+# can't fully resolve here (no running system) is reported, not fatal.
+systemd-analyze verify --man=no /usr/lib/systemd/system/hannah-*.service \
+    || echo "hannah postinst: systemd-analyze verify reported the problems above"
+
+echo "hannah postinst: done"

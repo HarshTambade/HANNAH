@@ -1,0 +1,4 @@
+# HANNAH OS edition firewall rules, included by /etc/nftables.conf.
+# This file is always present so the include pattern matches. An edition adds
+# its own tables here (for example 50-industrial.nft); because every base
+# chain on a hook must accept a packet, an added table can only tighten.

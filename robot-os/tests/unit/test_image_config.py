@@ -1,11 +1,18 @@
-"""Static checks of the disk image configuration (images/mkosi, systemd units,
-udev rules, firewall, SSH, journald, branding) and build.sh --dry-run.
+"""Static checks of the Robot OS disk image configuration and build.sh --dry-run.
 
-These run anywhere, macOS included. They do not build or boot an image: that
+The Robot OS image is the robot edition of HANNAH OS (ADR 0005): its mkosi
+configuration lives in the shared tree hannah-os/images/mkosi (common/, the
+headless layer, editions/robot/, boards/), and robot-os/images/build.sh is a
+thin wrapper around hannah-os/images/build.sh. These tests check the Robot OS
+parts at those locations: units, udev rules, firewall, SSH, journald,
+branding, and the wrapper's dry-run assembly per profile.
+
+They run anywhere, macOS included. They do not build or boot an image: that
 happens only in .github/workflows/robot-os-image-ci.yml on a Linux runner.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -19,12 +26,32 @@ from hannah_robot_os.image import firstboot
 
 ROBOT = Path(__file__).resolve().parents[2]
 REPO = ROBOT.parent
-MKOSI = ROBOT / "images" / "mkosi"
+SHARED = REPO / "hannah-os" / "images"
+MKOSI = SHARED / "mkosi"
 COMMON = MKOSI / "common"
-EXTRA = COMMON / "mkosi.extra"
+COMMON_EXTRA = COMMON / "mkosi.extra"
+HEADLESS = MKOSI / "layers" / "headless"
+HEADLESS_EXTRA = HEADLESS / "mkosi.extra"
+ROBOT_EDITION = MKOSI / "editions" / "robot"
+EXTRA = ROBOT_EDITION / "mkosi.extra"
+EXTRAS = [COMMON_EXTRA, HEADLESS_EXTRA, EXTRA]
 UNITS = ROBOT / "systemd"
-POSTINST = (COMMON / "mkosi.postinst.chroot").read_text()
+COMMON_POSTINST = (COMMON / "mkosi.postinst.chroot").read_text()
+ROBOT_POSTINST = (ROBOT_EDITION / "postinst.chroot").read_text()
+POSTINST = COMMON_POSTINST + (HEADLESS / "postinst.chroot").read_text() + ROBOT_POSTINST
 PROFILES = json.loads((ROBOT / "image-profiles" / "profiles.json").read_text())["profiles"]
+EDITIONS = json.loads((SHARED / "editions.json").read_text())
+ROBOT_SPEC = next(e for e in EDITIONS["editions"] if e["id"] == "robot")
+# Robot OS's first-boot unit is installed under this name; the platform owns hannah-firstboot.service.
+RENAMED = {"hannah-firstboot.service": "hannah-robot-firstboot.service"}
+BOARDS = ["uefi-x86-64", "uefi-arm64", "rpi"]
+
+
+def extra_file(rel: str) -> Path:
+    """The file at /rel in the robot image, from whichever layer ships it."""
+    found = [root / rel for root in EXTRAS if (root / rel).exists()]
+    assert len(found) == 1, f"/{rel} must come from exactly one layer, found {found}"
+    return found[0]
 
 
 def parse_ini(path: Path) -> list[tuple[str, str, str]]:
@@ -63,16 +90,17 @@ MKOSI_KEYS = {
     "Content": {"WithDocs", "Locale", "Timezone", "Keymap", "Autologin", "KernelCommandLine", "Packages",
                 "Bootable", "Bootloader", "UnifiedKernelImages"},
 }
-GENERATED_SCALARS = {("Distribution", "Architecture"), ("Distribution", "Mirror"), ("Output", "ImageVersion"),
-                     ("Output", "OutputDirectory"), ("Output", "Seed")}
+GENERATED_SCALARS = {("Distribution", "Architecture"), ("Distribution", "Mirror"), ("Output", "ImageId"),
+                     ("Output", "ImageVersion"), ("Output", "OutputDirectory"), ("Output", "Seed")}
 LIST_KEYS = {"Packages", "KernelCommandLine", "Repositories"}
 
 
 def mkosi_files(board):
-    return [COMMON / "mkosi.conf", *sorted((MKOSI / "boards" / board / "mkosi.conf.d").glob("*.conf"))]
+    layer_confs = [MKOSI / layer / "mkosi.conf" for layer in ROBOT_SPEC["layers"] if (MKOSI / layer / "mkosi.conf").exists()]
+    return [COMMON / "mkosi.conf", *layer_confs, *sorted((MKOSI / "boards" / board / "mkosi.conf.d").glob("*.conf"))]
 
 
-@pytest.mark.parametrize("board", ["uefi", "rpi"])
+@pytest.mark.parametrize("board", BOARDS)
 def test_mkosi_settings_are_known_and_assigned_once(board):
     seen = set(GENERATED_SCALARS)
     for path in mkosi_files(board):
@@ -83,28 +111,33 @@ def test_mkosi_settings_are_known_and_assigned_once(board):
                 seen.add((section, key))
 
 
-def test_mkosi_base_is_hardened_and_passwordless():
+def test_mkosi_base_is_ubuntu_hardened_and_passwordless():
     s = parse_ini(COMMON / "mkosi.conf")
-    assert values(s, "Distribution", "Distribution") == ["debian"]
-    assert values(s, "Distribution", "Release") == ["trixie"]
+    assert values(s, "Distribution", "Distribution") == ["ubuntu"]
+    assert values(s, "Distribution", "Release") == ["resolute"]
     assert values(s, "Output", "Format") == ["disk"]
     assert values(s, "Content", "Autologin") == ["no"]
     assert not any(k in {"RootPassword", "Password"} for _, k, _ in s), "no account may get a password"
     cmdline = " ".join(values(s, "Content", "KernelCommandLine")).split()
     assert "ro" in cmdline and "systemd.firstboot=no" in cmdline
     packages = " ".join(values(s, "Content", "Packages")).split()
-    for required in ["systemd", "udev", "nftables", "openssh-server", "python3", "can-utils", "plymouth", "sudo", "iproute2"]:
+    for required in ["systemd", "udev", "nftables", "openssh-server", "python3", "plymouth", "sudo", "iproute2"]:
         assert required in packages
     assert not any(p.startswith("linux-image") for p in packages), "the kernel is chosen per build (standard or rt)"
+    robot = " ".join(values(parse_ini(ROBOT_EDITION / "mkosi.conf"), "Content", "Packages")).split()
+    assert "can-utils" in robot
+    assert {"ros-lyrical-ros-base", "ros-lyrical-navigation2"} <= set(robot), "ROS 2 Lyrical, Tier 1 on Ubuntu 26.04"
+    assert not any("jazzy" in p for p in robot)
 
 
 def test_boards():
-    uefi = parse_ini(MKOSI / "boards/uefi/mkosi.conf.d/50-board.conf")
-    assert values(uefi, "Content", "Bootable") == ["yes"]
-    assert values(uefi, "Content", "Bootloader") == ["systemd-boot"]
+    for board in ["uefi-x86-64", "uefi-arm64"]:
+        uefi = parse_ini(MKOSI / f"boards/{board}/mkosi.conf.d/50-board.conf")
+        assert values(uefi, "Content", "Bootable") == ["yes"]
+        assert values(uefi, "Content", "Bootloader") == ["systemd-boot"]
     rpi = parse_ini(MKOSI / "boards/rpi/mkosi.conf.d/50-board.conf")
     assert values(rpi, "Content", "Bootable") == ["no"]
-    assert "raspi-firmware" in " ".join(values(rpi, "Content", "Packages")).split()
+    assert "linux-firmware-raspi" in " ".join(values(rpi, "Content", "Packages")).split()
 
 
 # --- partitions ------------------------------------------------------------
@@ -112,7 +145,7 @@ def test_boards():
 REPART_KEYS = {"Type", "Label", "Format", "CopyFiles", "ExcludeFiles", "SizeMinBytes", "SizeMaxBytes"}
 
 
-@pytest.mark.parametrize("board", ["uefi", "rpi"])
+@pytest.mark.parametrize("board", BOARDS)
 def test_partition_layout_is_ab_with_separate_var(board):
     parts = []
     for path in sorted((MKOSI / "boards" / board / "mkosi.repart").glob("*.conf")):
@@ -123,16 +156,16 @@ def test_partition_layout_is_ab_with_separate_var(board):
     types = [p["Type"][0] for p in parts]
     assert types == ["esp", "root", "root", "linux-generic"]
     root_a, root_b, var = parts[1], parts[2], parts[3]
-    assert root_a["Label"] == ["hannah-robot-os_@IMAGE_VERSION@"]
+    assert root_a["Label"] == ["@IMAGE_ID@_@IMAGE_VERSION@"]
     assert root_a["Format"] == ["ext4"] and root_a["CopyFiles"] == ["/"]
     assert "/var/" in root_a["ExcludeFiles"], "/var lives on its own partition"
     assert root_b["Label"] == ["_empty"] and not root_b["Format"] and not root_b["CopyFiles"]
-    assert root_a["SizeMinBytes"] == root_b["SizeMinBytes"] == root_a["SizeMaxBytes"] == root_b["SizeMaxBytes"]
+    assert root_a["SizeMinBytes"] == root_b["SizeMinBytes"] == root_a["SizeMaxBytes"] == root_b["SizeMaxBytes"] == ["@ROOT_SIZE@"]
     assert var["Label"] == ["hannah-var"] and var["CopyFiles"] == ["/var:/"]
-    # /etc/fstab, written by the postinst script, mounts these by label.
-    assert "PARTLABEL=hannah-var /var ext4" in POSTINST
-    assert 'ROOT_SPEC="PARTLABEL=hannah-robot-os_${HANNAH_IMAGE_VERSION}"' in POSTINST
-    assert "${ROOT_SPEC} / ext4 ro," in POSTINST
+    # /etc/fstab, written by the common postinst script, mounts these by label.
+    assert "PARTLABEL=hannah-var /var ext4" in COMMON_POSTINST
+    assert 'ROOT_SPEC="PARTLABEL=${HANNAH_IMAGE_ID}_${HANNAH_IMAGE_VERSION}"' in COMMON_POSTINST
+    assert "${ROOT_SPEC} / ext4 ro," in COMMON_POSTINST
 
 
 def test_sysupdate_transfers_match_the_partition_labels_and_verify_signatures():
@@ -142,7 +175,7 @@ def test_sysupdate_transfers_match_the_partition_labels_and_verify_signatures():
         assert values(s, "Source", "Type") == ["url-file"]
         assert values(s, "Source", "Path") == ["@UPDATE_URL@"]
     root = parse_ini(MKOSI / "sysupdate/10-root.transfer.in")
-    assert values(root, "Target", "MatchPattern") == ["hannah-robot-os_@v"]
+    assert values(root, "Target", "MatchPattern") == ["@IMAGE_ID@_@v"]
     assert values(root, "Target", "MatchPartitionType") == ["root"]
     uki = parse_ini(MKOSI / "sysupdate/20-uki.transfer.in")
     assert values(uki, "Target", "TriesLeft") == ["3"], "boot counting gives the fallback"
@@ -168,17 +201,19 @@ DISTRO_UNITS = {"multi-user.target", "timers.target", "boot-complete.target", "n
 
 def all_units():
     files = sorted(UNITS.iterdir())
-    files += sorted((EXTRA / "usr/lib/systemd/system").glob("*.d/*.conf"))
+    for root in EXTRAS:
+        files += sorted((root / "usr/lib/systemd/system").glob("*.d/*.conf"))
     return files
 
 
 def tmpfiles_dirs():
     dirs = set()
-    for line in (EXTRA / "usr/lib/tmpfiles.d/hannah-robot-os.conf").read_text().splitlines():
-        if line.strip() and not line.startswith("#"):
-            fields = line.split()
-            if fields[0] == "d":
-                dirs.add(fields[1])
+    for name in ["usr/lib/tmpfiles.d/hannah-robot-os.conf", "usr/lib/tmpfiles.d/hannah-system.conf"]:
+        for line in extra_file(name).read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                fields = line.split()
+                if fields[0] == "d":
+                    dirs.add(fields[1])
     return dirs
 
 
@@ -220,14 +255,16 @@ def test_target_wants_existing_units():
 
 
 def test_every_installable_unit_is_enabled_in_the_image():
-    enable = re.search(r"systemctl enable \\\n(.*?)\n\S", POSTINST, re.S)
-    assert enable, "postinst must enable units"
+    enable = re.search(r"systemctl enable \\\n(.*?)\n\S", ROBOT_POSTINST, re.S)
+    assert enable, "the robot edition's postinst must enable units"
     enabled = set(enable.group(1).replace("\\", " ").split())
+    installed = {RENAMED.get(unit.name, unit.name) for unit in UNITS.iterdir()}
     for unit in UNITS.iterdir():
         if values(parse_ini(unit), "Install", "WantedBy") or values(parse_ini(unit), "Install", "RequiredBy"):
-            assert unit.name in enabled, f"{unit.name} has [Install] but the image doesn't enable it"
+            assert RENAMED.get(unit.name, unit.name) in enabled, f"{unit.name} has [Install] but the image doesn't enable it"
     for unit in enabled:
-        assert (UNITS / unit).exists() or unit in DISTRO_UNITS, unit
+        assert unit in installed or unit in DISTRO_UNITS, unit
+    assert "hannah-firstboot.service" not in enabled, "the platform's unit; Robot OS's is hannah-robot-firstboot.service"
 
 
 def test_unit_executables_ship_in_the_image():
@@ -236,12 +273,15 @@ def test_unit_executables_ship_in_the_image():
             binary = cmd.split()[0]
             if binary.startswith(("/usr/libexec/hannah/", "/usr/sbin/hannah-", "/usr/bin/hannah-")):
                 shipped = EXTRA / binary.lstrip("/")
-                assert shipped.exists() and os.access(shipped, os.X_OK), f"{binary} must be in mkosi.extra and executable"
+                assert shipped.exists() and os.access(shipped, os.X_OK), f"{binary} must be in the robot edition's mkosi.extra and executable"
 
 
-def test_ros2_runtime_is_skipped_without_ros():
-    s = parse_ini(UNITS / "hannah-ros2-runtime.service")
-    assert "/opt/ros/jazzy/setup.bash" in values(s, "Unit", "ConditionPathExists")
+def test_ros2_runtime_uses_lyrical_and_is_skipped_without_ros():
+    assert "/opt/ros/jazzy/setup.bash" in values(parse_ini(UNITS / "hannah-ros2-runtime.service"), "Unit", "ConditionPathExists")
+    dropin = parse_ini(EXTRA / "usr/lib/systemd/system/hannah-ros2-runtime.service.d/50-lyrical.conf")
+    conditions = values(dropin, "Unit", "ConditionPathExists")
+    assert conditions[0] == "", "the empty assignment clears the unit's jazzy condition"
+    assert "/opt/ros/lyrical/setup.bash" in conditions and not any("jazzy" in c for c in conditions)
 
 
 # --- device access ---------------------------------------------------------
@@ -295,7 +335,8 @@ def test_stable_names_for_motor_controllers(name, vid, pid):
 
 
 def test_service_user_can_reach_serial_controllers():
-    assert "--groups dialout" in POSTINST and "--shell /usr/sbin/nologin" in POSTINST
+    assert "--groups dialout" in ROBOT_POSTINST and "--shell /usr/sbin/nologin" in ROBOT_POSTINST
+    assert "usermod --append --groups dialout hannah" in ROBOT_POSTINST, "also when sysusers.d made the user"
     s = parse_ini(UNITS / "hannah-motor-controller.service")
     assert values(s, "Service", "SupplementaryGroups") == ["dialout"]
     assert {"char-ttyUSB rw", "char-ttyACM rw"} <= set(values(s, "Service", "DeviceAllow"))
@@ -306,22 +347,27 @@ def test_socketcan():
     assert {"can", "can_raw"} <= set(modules)
     net = parse_ini(EXTRA / "usr/lib/systemd/network/80-hannah-can.network")
     assert values(net, "Match", "Type") == ["can"]
+    assert values(net, "Link", "RequiredForOnline") == ["no"]
     assert int(values(net, "CAN", "BitRate")[0]) in {125000, 250000, 500000, 1000000}
+    nm = (EXTRA / "etc/NetworkManager/conf.d/50-hannah-can.conf").read_text()
+    assert re.search(r"^\[keyfile\]\nunmanaged-devices=interface-name:can\*;", nm, re.M), "networkd, not NetworkManager, runs CAN"
+    assert "systemd-networkd.service" in ROBOT_POSTINST
 
 
 # --- hardening -------------------------------------------------------------
 
 def test_tmpfiles_syntax():
-    for line in (EXTRA / "usr/lib/tmpfiles.d/hannah-robot-os.conf").read_text().splitlines():
-        if not line.strip() or line.startswith("#"):
-            continue
-        fields = line.split(None, 6)
-        assert fields[0] in {"d", "f"} and fields[1].startswith("/")
-        assert re.fullmatch(r"0[0-7]{3}", fields[2]) and fields[3] in {"root", "hannah"} and fields[4] in {"root", "hannah"}
+    for name in ["usr/lib/tmpfiles.d/hannah-robot-os.conf", "usr/lib/tmpfiles.d/hannah-system.conf"]:
+        for line in extra_file(name).read_text().splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            fields = line.split(None, 6)
+            assert fields[0] in {"d", "f"} and fields[1].startswith("/")
+            assert re.fullmatch(r"0[0-7]{3}", fields[2]) and fields[3] in {"root", "hannah"} and fields[4] in {"root", "hannah"}
 
 
 def test_ssh_keys_only():
-    conf = dict(line.split(None, 1) for line in (EXTRA / "etc/ssh/sshd_config.d/50-hannah.conf").read_text().splitlines()
+    conf = dict(line.split(None, 1) for line in extra_file("etc/ssh/sshd_config.d/50-hannah.conf").read_text().splitlines()
                 if line.strip() and not line.startswith("#"))
     assert conf["PasswordAuthentication"] == "no"
     assert conf["KbdInteractiveAuthentication"] == "no"
@@ -329,30 +375,30 @@ def test_ssh_keys_only():
     assert conf["AllowGroups"] == firstboot.ADMIN_USER
     assert conf["HostKey"] == f"{firstboot.SYSTEM_DIR}/ssh/ssh_host_ed25519_key"
     assert conf["AuthorizedKeysFile"] == f"{firstboot.SYSTEM_DIR}/ssh/authorized_keys/%u"
-    assert "rm -f /etc/ssh/ssh_host_*" in POSTINST, "no host key may be shared by every robot"
-    assert "passwd --lock root" in POSTINST and "usermod --password '*' hannah-admin" in POSTINST
+    assert "rm -f /etc/ssh/ssh_host_*" in COMMON_POSTINST, "no host key may be shared by every robot"
+    assert "passwd --lock root" in COMMON_POSTINST and "usermod --password '*' hannah-admin" in COMMON_POSTINST
     assert "chpasswd" not in POSTINST
+    assert ROBOT_SPEC["headless"] and ROBOT_SPEC["ssh"] == "enabled"
 
 
 def test_firewall_is_outbound_only():
-    nft = (EXTRA / "etc/nftables.conf").read_text()
+    nft = extra_file("etc/nftables.conf").read_text()
     assert re.search(r"chain input \{\s*type filter hook input priority filter; policy drop;", nft)
     assert re.search(r"chain forward \{\s*type filter hook forward priority filter; policy drop;", nft)
     assert re.search(r"chain output \{\s*type filter hook output priority filter; policy accept;", nft)
     assert "dport 22" not in nft, "SSH is closed unless provisioning opens it for listed networks"
     assert f'include "{firstboot.SYSTEM_DIR}/firewall/*.nft"' in nft
-    tmpfiles = (EXTRA / "usr/lib/tmpfiles.d/hannah-robot-os.conf").read_text()
+    tmpfiles = extra_file("usr/lib/tmpfiles.d/hannah-system.conf").read_text()
     assert f"{firstboot.SYSTEM_DIR}/firewall/00-local.nft" in tmpfiles, "the include pattern always matches a file"
-    import ipaddress
     assert "inet hannah input" in firstboot.ssh_firewall_rules([ipaddress.ip_network("10.0.0.0/8")])
 
 
 def test_journald_watchdog_and_sysctl():
-    journal = parse_ini(EXTRA / "usr/lib/systemd/journald.conf.d/50-hannah.conf")
+    journal = parse_ini(extra_file("usr/lib/systemd/journald.conf.d/50-hannah.conf"))
     assert values(journal, "Journal", "SystemMaxUse") and values(journal, "Journal", "RuntimeMaxUse")
-    watchdog = parse_ini(EXTRA / "usr/lib/systemd/system.conf.d/50-hannah-watchdog.conf")
+    watchdog = parse_ini(extra_file("usr/lib/systemd/system.conf.d/50-hannah-watchdog.conf"))
     assert values(watchdog, "Manager", "RuntimeWatchdogSec") == ["30s"]
-    sysctl = (EXTRA / "usr/lib/sysctl.d/90-hannah-hardening.conf").read_text()
+    sysctl = extra_file("usr/lib/sysctl.d/90-hannah-hardening.conf").read_text()
     for line in sysctl.splitlines():
         if line.strip() and not line.startswith("#"):
             assert re.fullmatch(r"[a-z0-9_.]+ = -?\d+", line), line
@@ -360,17 +406,19 @@ def test_journald_watchdog_and_sysctl():
 
 
 def test_sudo_is_only_for_the_admin():
-    lines = [l for l in (EXTRA / "etc/sudoers.d/50-hannah-admin").read_text().splitlines() if l and not l.startswith("#")]
+    lines = [l for l in extra_file("etc/sudoers.d/50-hannah-admin").read_text().splitlines() if l and not l.startswith("#")]
     assert lines == ["hannah-admin ALL=(ALL:ALL) NOPASSWD: ALL"]
 
 
 def test_branding_says_not_safety_certified():
-    assert "Not safety certified" in POSTINST and 'NAME="HANNAH Robot OS"' in POSTINST
+    assert "not safety certified" in ROBOT_SPEC["pretty_name"]
+    assert 'PRETTY_NAME="${HANNAH_PRETTY_NAME}"' in COMMON_POSTINST and 'NAME="HANNAH OS"' in COMMON_POSTINST
+    assert "HANNAH_SAFETY_NOTICE=\"Not safety certified." in ROBOT_POSTINST
     assert "NOT SAFETY CERTIFIED" in (EXTRA / "etc/motd").read_text()
     assert "not safety certified" in (EXTRA / "etc/issue").read_text()
-    theme = parse_ini(EXTRA / "usr/share/plymouth/themes/hannah/hannah.plymouth")
+    theme = parse_ini(EXTRA / "usr/share/plymouth/themes/hannah-robot/hannah-robot.plymouth")
     assert "Not safety certified" in values(theme, "two-step", "SubTitle")[0]
-    assert values(parse_ini(EXTRA / "etc/plymouth/plymouthd.conf"), "Daemon", "Theme") == ["hannah"]
+    assert values(parse_ini(EXTRA / "etc/plymouth/plymouthd.conf"), "Daemon", "Theme") == ["hannah-robot"]
 
 
 # --- scripts, versions, build.sh -------------------------------------------
@@ -378,8 +426,12 @@ def test_branding_says_not_safety_certified():
 SCRIPTS = [
     ROBOT / "images/build.sh",
     ROBOT / "images/scripts/qemu-smoke.sh",
+    SHARED / "build.sh",
+    SHARED / "scripts/qemu-smoke.sh",
     COMMON / "mkosi.postinst.chroot",
     COMMON / "mkosi.finalize",
+    HEADLESS / "postinst.chroot",
+    ROBOT_EDITION / "postinst.chroot",
     EXTRA / "usr/bin/hannah-robot-os",
     EXTRA / "usr/sbin/hannah-firstboot",
     EXTRA / "usr/libexec/hannah/boot-ready",
@@ -387,7 +439,7 @@ SCRIPTS = [
 ]
 
 
-@pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.name)
+@pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: f"{p.parent.name}/{p.name}")
 def test_scripts_parse_and_are_executable(script):
     assert os.access(script, os.X_OK), f"{script.name} must be executable"
     shebang = script.read_text().splitlines()[0]
@@ -395,7 +447,8 @@ def test_scripts_parse_and_are_executable(script):
     assert shebang in {"#!/bin/sh", "#!/usr/bin/env bash"}
     assert subprocess.run([shell, "-n", str(script)]).returncode == 0
     if shutil.which("shellcheck"):
-        result = subprocess.run(["shellcheck", "-S", "warning", "-s", shell, str(script)], capture_output=True, text=True)
+        result = subprocess.run(["shellcheck", "-S", "warning", "-x", "-s", shell, str(script)], capture_output=True, text=True,
+                                cwd=script.parent)
         assert result.returncode == 0, result.stdout
 
 
@@ -406,64 +459,118 @@ def test_boot_check_markers_agree():
         assert marker in boot_ready and marker in smoke
     assert "HANNAH Robot OS READY" in smoke
     assert 'print("HANNAH Robot OS READY")' in (ROBOT / "src/hannah_robot_os/__main__.py").read_text()
+    shared = (SHARED / "scripts/qemu-smoke.sh").read_text()
+    for option in ["--pass-marker", "--fail-marker", "--require"]:
+        assert option in shared
 
 
-def test_pinned_mkosi_matches_ci():
+def test_pinned_versions_match_ci():
     versions = dict(re.findall(r"^([A-Z_]+)=(.*)$", (MKOSI / "VERSIONS").read_text(), re.M))
     assert re.fullmatch(r"v\d+(\.\d+)*", versions["MKOSI_VERSION"])
+    assert versions["UBUNTU_RELEASE"] == versions["TOOLS_TREE_RELEASE"] == "resolute"
+    assert versions["TOOLS_TREE_DISTRIBUTION"] == "ubuntu" and versions["ROS_DISTRO"] == "lyrical"
     workflow = (REPO / ".github/workflows/robot-os-image-ci.yml").read_text()
     pins = re.findall(r"uses: systemd/mkosi@(\S+)", workflow)
     assert pins and set(pins) == {versions["MKOSI_VERSION"]}, "every mkosi install in CI uses the pinned version"
     assert "qemu-smoke.sh" in workflow and "SHA256SUMS" in workflow
+    assert "robot-os/images/mkosi" not in workflow, "the mkosi tree moved to hannah-os/images/mkosi"
 
 
-def _dry_run(tmp_path, *args):
-    return subprocess.run(["bash", str(ROBOT / "images/build.sh"), *args, "--out", str(tmp_path), "--dry-run"],
-                          capture_output=True, text=True)
+def test_robot_os_has_no_mkosi_tree_of_its_own():
+    assert not (ROBOT / "images/mkosi").exists(), "the robot edition's configuration lives in hannah-os/images/mkosi"
+
+
+@pytest.fixture
+def platform(tmp_path):
+    """A stand-in for hannah-os/platform with every file the assembler requires (the real one may not be merged yet)."""
+    root = tmp_path / "platform"
+    for rel in ["hannah_os/__init__.py", "hannah_os/cli.py", "data/systemd/hannah-broker.service",
+                "data/systemd/hannah-boot-check.service", "data/systemd/hannah-firstboot.service",
+                "data/systemd-user/hannah-intelligence.service", "data/polkit/org.hannah.os.policy",
+                "data/sysusers.d/hannah.conf", "data/tmpfiles.d/hannah-os.conf"]:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(f"# test stand-in for {rel}\n")
+    return root
+
+
+def _dry_run(out, platform, *args):
+    env = dict(os.environ, HANNAH_PLATFORM_DIR=str(platform))
+    return subprocess.run(["bash", str(ROBOT / "images/build.sh"), *args, "--out", str(out), "--dry-run"],
+                          capture_output=True, text=True, env=env)
+
+
+def shared_board(prof):
+    return "rpi" if prof["image"]["board"] == "rpi" else f"uefi-{prof['image']['arch']}"
 
 
 @pytest.mark.parametrize("profile", [p["id"] for p in PROFILES])
-def test_build_dry_run_assembles_each_profile(tmp_path, profile):
-    result = _dry_run(tmp_path, "--profile", profile, "--version", "1.2.3")
+def test_build_dry_run_assembles_each_profile(tmp_path, platform, profile):
+    result = _dry_run(tmp_path / "o", platform, "--profile", profile, "--version", "1.2.3")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "no image built" in result.stdout
-    project = tmp_path / "project"
     prof = next(p for p in PROFILES if p["id"] == profile)
+    board = shared_board(prof)
+    assert f"--edition robot --board {board}" in result.stdout
+    assert prof["ros2"] == "lyrical" and prof["base"] == "ubuntu-26.04"
+    project = tmp_path / "o/project"
     generated = parse_ini(project / "mkosi.conf.d/00-build.conf")
     assert values(generated, "Distribution", "Architecture") == [prof["image"]["arch"]]
-    deb = {"x86-64": "amd64", "arm64": "arm64"}[prof["image"]["arch"]]
-    kernel = f"linux-image-rt-{deb}" if prof["image"]["kernel"] == "rt" else f"linux-image-{deb}"
+    assert values(generated, "Output", "ImageId") == ["hannah-os-robot"]
+    if prof["image"]["kernel"] == "rt":
+        kernel = "linux-image-realtime"
+    elif board == "rpi":
+        kernel = "linux-image-raspi"
+    else:
+        kernel = "linux-image-generic"
     assert values(generated, "Content", "Packages") == [kernel]
     for repart in (project / "mkosi.repart").glob("*.conf"):
-        assert "@" not in repart.read_text(), "labels are filled in"
-    assert "Label=hannah-robot-os_1.2.3" in (project / "mkosi.repart/10-root-a.conf").read_text()
+        assert "@" not in repart.read_text(), "labels and sizes are filled in"
+    assert "Label=hannah-os-robot_1.2.3" in (project / "mkosi.repart/10-root-a.conf").read_text()
     extra = project / "mkosi.extra"
     assert (extra / "usr/lib/systemd/system/hannah-robot-os.target").exists()
+    assert (extra / "usr/lib/systemd/system/hannah-robot-firstboot.service").exists()
+    assert "test stand-in" in (extra / "usr/lib/systemd/system/hannah-firstboot.service").read_text(), "the platform's unit"
+    assert "hannah-robot-firstboot.service" in (extra / "usr/lib/systemd/system/hannah-hostname.service").read_text()
     assert (extra / "opt/hannah-robot-os/src/hannah_robot_os/__main__.py").exists()
     assert not list((extra / "opt/hannah-robot-os/src").rglob("__pycache__"))
     assert json.loads((extra / "etc/hannah-robot-os/config.json").read_text())["profile"] == profile
     info = (extra / "usr/lib/hannah/build-info").read_text()
-    assert f"HANNAH_BOARD={prof['image']['board']}" in info and "HANNAH_IMAGE_VERSION=1.2.3" in info
+    assert f"HANNAH_BOARD={board}" in info and "HANNAH_IMAGE_VERSION=1.2.3" in info and "HANNAH_EDITION=robot" in info
     assert not (extra / "usr/lib/sysupdate.d").exists(), "no update source unless asked for"
+    sources = (project / "mkosi.sandbox/etc/apt/sources.list.d/ros2.sources").read_text()
+    assert "URIs: http://packages.ros.org/ros2/ubuntu" in sources and "Suites: resolute" in sources
+    assert json.loads((extra / "etc/hannah/edition.json").read_text())["edition"] == "robot"
 
 
-def test_build_rt_flag_and_update_source(tmp_path):
+def test_build_rt_flag_and_update_source(tmp_path, platform):
     pubring = tmp_path / "pubring.gpg"
     pubring.write_bytes(b"test key")
-    result = _dry_run(tmp_path / "o", "--profile", "robotos-dev-x86_64", "--rt",
+    result = _dry_run(tmp_path / "o", platform, "--profile", "robotos-dev-x86_64", "--rt",
                       "--update-url", "https://updates.example.com/robot-os/", "--update-pubring", str(pubring))
     assert result.returncode == 0, result.stdout + result.stderr
     project = tmp_path / "o/project"
-    assert "Packages=linux-image-rt-amd64" in (project / "mkosi.conf.d/00-build.conf").read_text()
+    assert "Packages=linux-image-realtime" in (project / "mkosi.conf.d/00-build.conf").read_text()
     root = (project / "mkosi.extra/usr/lib/sysupdate.d/10-root.transfer").read_text()
-    assert "Path=https://updates.example.com/robot-os/" in root and "root-x86-64.raw.xz" in root
+    assert "Path=https://updates.example.com/robot-os/" in root and "hannah-os-robot_@v.root-x86-64.raw.xz" in root
     assert (project / "mkosi.extra/usr/lib/systemd/import-pubring.gpg").read_bytes() == b"test key"
 
 
-def test_build_refuses_unsigned_update_source_and_unknown_profile(tmp_path):
-    assert _dry_run(tmp_path, "--profile", "robotos-dev-x86_64", "--update-url", "https://x.example/").returncode == 2
-    assert _dry_run(tmp_path, "--profile", "robotos-dev-x86_64", "--update-url", "http://x.example/", "--update-pubring", __file__).returncode == 2
-    assert _dry_run(tmp_path, "--profile", "no-such-profile").returncode == 3
+def test_build_refuses_unsigned_update_source_and_unknown_profile(tmp_path, platform):
+    no_ring = _dry_run(tmp_path / "a", platform, "--profile", "robotos-dev-x86_64", "--update-url", "https://x.example/")
+    assert no_ring.returncode == 2 and "--update-pubring" in no_ring.stderr
+    plain = _dry_run(tmp_path / "b", platform, "--profile", "robotos-dev-x86_64", "--update-url", "http://x.example/", "--update-pubring", __file__)
+    assert plain.returncode == 2 and "https://" in plain.stderr
+    assert _dry_run(tmp_path / "c", platform, "--profile", "no-such-profile").returncode == 3
+    rpi_rt = _dry_run(tmp_path / "d", platform, "--profile", "robotos-rpi5-arm64", "--rt")
+    assert rpi_rt.returncode == 2 and "real-time kernel" in rpi_rt.stderr
+
+
+def test_build_needs_the_platform_package(tmp_path, platform):
+    (platform / "data/systemd/hannah-broker.service").unlink()
+    (platform / "hannah_os/cli.py").unlink()
+    result = _dry_run(tmp_path / "o", platform, "--profile", "robotos-dev-x86_64")
+    assert result.returncode == 2
+    assert "data/systemd/hannah-broker.service" in result.stderr and "hannah_os/cli.py" in result.stderr
 
 
 def test_validate_manifests_passes():

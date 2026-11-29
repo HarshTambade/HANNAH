@@ -1,0 +1,7 @@
+#!/bin/sh
+# Industrial edition: run by the common postinst after the headless and
+# gateway layers.
+set -eu
+systemctl enable auditd.service
+# No radios: if a dependency installed a Wi-Fi or Bluetooth daemon, it never starts.
+systemctl mask wpa_supplicant.service bluetooth.service
