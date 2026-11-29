@@ -1,0 +1,25 @@
+# Decides whether this boot is good. boot-complete.target requires it, so when
+# it fails the boot is never "complete", systemd-bless-boot.service doesn't
+# mark the boot entry good, and systemd-boot's boot counting falls back to the
+# previous entry once the new one's tries are used up.
+# See hannah_os/bootcheck.py and hannah_os/recovery.py.
+[Unit]
+Description=HANNAH OS boot check
+Documentation=file:///usr/lib/python3/dist-packages/hannah_os/bootcheck.py
+Requires=hannah-broker.service
+After=hannah-broker.service systemd-journald.service dbus.socket local-fs.target network.target
+Before=boot-complete.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -m hannah_os.bootcheck
+TimeoutStartSec=150
+StateDirectory=hannah
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+RequiredBy=boot-complete.target

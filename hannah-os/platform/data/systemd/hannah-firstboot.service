@@ -1,0 +1,29 @@
+# First-boot setup on the console, for the headless editions (server, iot,
+# edge, robot). Desktop images don't enable this unit: the desktop app runs
+# the same steps through hannah_os.firstboot as a library.
+# It disables itself when done; the marker file keeps it from running even
+# if it is enabled again.
+[Unit]
+Description=HANNAH OS first-boot setup
+ConditionPathExists=!/var/lib/hannah/firstboot.done
+After=systemd-user-sessions.service plymouth-quit-wait.service systemd-vconsole-setup.service NetworkManager.service
+Wants=NetworkManager.service
+Before=getty@tty1.service
+Conflicts=plymouth-start.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -m hannah_os.firstboot
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StateDirectory=hannah
+TimeoutStartSec=infinity
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

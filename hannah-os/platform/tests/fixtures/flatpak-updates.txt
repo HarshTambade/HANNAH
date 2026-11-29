@@ -1,0 +1,2 @@
+org.gimp.GIMP	3.0.8	stable	flathub
+org.gnome.Platform		49	flathub

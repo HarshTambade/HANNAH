@@ -1,0 +1,6 @@
+apt	3.1.6ubuntu2	amd64	ii 	important		commandline package manager
+bash	5.2.37-2ubuntu5	amd64	ii 	required	yes	GNU Bourne Again SHell
+firefox	1:1snap1-0ubuntu7	amd64	ii 	optional		Transitional package - firefox -> firefox snap
+vlc	3.0.21-10build1	amd64	ii 	optional		multimedia player and streamer
+libreoffice-core	4:25.8.2-0ubuntu1	amd64	rc 	optional		office productivity suite -- arch-dependent files
+libvlc5	3.0.21-10build1	amd64	ii 	optional		multimedia player and streamer library

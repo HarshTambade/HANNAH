@@ -1,0 +1,4 @@
+Name                Version               Publisher         Notes    Summary
+vlc                 3.0.20-1-g2617de71b6  videolan*         -        The ultimate media player
+mpv                 0.40.0                casept            -        a free, open source, and cross-platform media player
+smplayer            25.6.0                rvm               -        Free Media Player with built-in codecs. Play all audio and video formats.

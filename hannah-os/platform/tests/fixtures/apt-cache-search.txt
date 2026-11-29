@@ -1,0 +1,5 @@
+vlc - multimedia player and streamer
+vlc-bin - binaries from VLC
+vlc-data - common data for VLC
+vlc-plugin-base - multimedia player and streamer (base plugins)
+python3-vlc - Python bindings for libvlc

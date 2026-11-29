@@ -1,0 +1,5 @@
+Listing...
+firefox/resolute-updates 1:1snap1-0ubuntu8 amd64 [upgradable from: 1:1snap1-0ubuntu7]
+libssl3t64/resolute-updates,resolute-security 3.5.3-1ubuntu3 amd64 [upgradable from: 3.5.3-1ubuntu2]
+openssl/resolute-updates,resolute-security 3.5.3-1ubuntu3 amd64 [upgradable from: 3.5.3-1ubuntu2]
+systemd/resolute-updates 259.5-0ubuntu3.4 amd64 [upgradable from: 259.5-0ubuntu3.2]

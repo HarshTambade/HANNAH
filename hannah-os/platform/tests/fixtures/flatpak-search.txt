@@ -1,0 +1,2 @@
+org.videolan.VLC	VLC	3.0.21	flathub	VLC media player, the open-source multimedia framework
+io.mpv.Mpv	mpv	v0.40.0	flathub	A free, open source, and cross-platform media player
