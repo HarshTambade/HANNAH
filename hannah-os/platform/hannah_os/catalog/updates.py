@@ -109,7 +109,7 @@ action(
     id="updates.status", title="Update status",
     description="Which update method this system uses, what is running, and whether a reboot is needed to finish an update.",
     risk=Risk.READ, runs_as="caller", params=obj({}), build=build_status, parse=parse_status, category="updates",
-    examples=("do I need to reboot",),
+    examples=("do I need to reboot", "is an update waiting to finish"),
 )
 
 

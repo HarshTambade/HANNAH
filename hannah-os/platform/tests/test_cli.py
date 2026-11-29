@@ -52,7 +52,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(prompts), 1)
         self.assertIn("[y/N]", prompts[0])
-        self.assertIn("*1. Restart a system service [service.restart] (unit=nginx.service)", out)
+        self.assertIn("*1. Restart a service [service.restart] (unit=nginx.service)", out)
         self.assertIn("risk: privileged", out)
         self.assertIn("done and checked", out)
         run = [r for r in self.env.broker.runs if r["action"] == "service.restart"][0]

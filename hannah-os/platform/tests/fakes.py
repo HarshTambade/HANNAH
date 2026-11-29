@@ -35,41 +35,30 @@ def _a(id, risk, params=None, required=(), category=None, title=None, runs_as=No
 
 
 R, U, P, D, H, X = Risk.READ, Risk.USER, Risk.PRIVILEGED, Risk.DESTRUCTIVE, Risk.HARDWARE, Risk.SAFETY_CRITICAL
-CATALOG = [
-    _a("system.summary", R), _a("process.top", R, {"sort": {"type": "string", "enum": ["memory", "cpu"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
-    _a("service.status", R, {"unit": UNIT}, ("unit",), "service"), _a("service.failed", R, category="service"),
-    _a("service.logs", R, {"unit": UNIT, "lines": {"type": "integer", "minimum": 1, "maximum": 1000}}, ("unit",), "service"),
-    _a("thermal.status", R), _a("network.status", R), _a("wifi.scan", R), _a("bluetooth.devices", R), _a("audio.status", R),
-    _a("power.status", R), _a("users.list", R), _a("disk.usage", R, {"path": PATH}), _a("devices.list", R), _a("time.status", R),
-    _a("apps.list", R), _a("apps.search", R, {"query": S, "source": {"type": "string", "enum": ["apt", "snap", "flatpak"]}}, ("query",)),
-    _a("skills.list", R), _a("updates.check", R), _a("updates.status", R), _a("recovery.status", R),
-    _a("process.stop", U, {"pid": {"type": "integer", "minimum": 1}, "force": {"type": "boolean"}}, ("pid",)),
-    _a("bluetooth.connect", U, {"address": {"type": "string", "pattern": r"([0-9A-F]{2}:){5}[0-9A-F]{2}"}}, ("address",)),
-    _a("bluetooth.disconnect", U, {"address": {"type": "string", "pattern": r"([0-9A-F]{2}:){5}[0-9A-F]{2}"}}, ("address",)),
-    _a("audio.set_volume", U, {"percent": {"type": "integer", "minimum": 0, "maximum": 100}}, ("percent",), "audio"),
-    _a("power.suspend", U, category="power"), _a("files.mkdir", U, {"path": PATH}, ("path",)),
-    _a("files.move", U, {"source": PATH, "destination": PATH}, ("source", "destination")),
-    _a("files.organize", U, {"directory": PATH, "by": {"type": "string", "enum": ["type", "date"]}}, ("directory",)),
-    _a("skills.install", U, {"package_path": PATH}, ("package_path",)), _a("skills.remove", U, {"id": S}, ("id",)),
-    _a("process.stop_any", P, {"pid": {"type": "integer", "minimum": 1}}, ("pid",), "process"),
-    _a("service.restart", P, {"unit": UNIT}, ("unit",), "service", "Restart a system service"),
-    _a("service.start", P, {"unit": UNIT}, ("unit",), "service"), _a("service.stop", P, {"unit": UNIT}, ("unit",), "service"),
-    _a("wifi.connect", P, {"ssid": {"type": "string", "minLength": 1, "maxLength": 32}, "password": {"type": "string", "maxLength": 63}}, ("ssid",)),
-    _a("wifi.disconnect", P), _a("hostname.set", P, {"name": {"type": "string", "pattern": r"[a-z0-9-]{1,63}"}}, ("name",)),
-    _a("power.reboot", P), _a("power.poweroff", P),
-    _a("users.create", P, {"username": {"type": "string", "pattern": r"[a-z_][a-z0-9_-]{0,31}"}, "full_name": S, "admin": {"type": "boolean"}}, ("username",)),
-    _a("apps.install", P, {"source": {"type": "string", "enum": ["apt", "snap", "flatpak"]}, "id": {"type": "string", "pattern": r"[A-Za-z0-9.+_-]{1,120}"}}, ("source", "id")),
-    _a("apps.remove", P, {"source": {"type": "string", "enum": ["apt", "snap", "flatpak"]}, "id": {"type": "string", "pattern": r"[A-Za-z0-9.+_-]{1,120}"}}, ("source", "id")),
-    _a("apps.update", P, {"source": {"type": "string", "enum": ["apt", "snap", "flatpak"]}}),
-    _a("devenv.prepare", P, {"kind": {"type": "string", "enum": ["python", "node", "rust", "cpp", "ros2", "java", "go"]}}, ("kind",), "devenv",
-       "Prepare a development environment"),
-    _a("updates.apply", P), _a("recovery.rollback", P),
-    _a("users.delete", D, {"username": S}, ("username",), "users"), _a("recovery.factory_reset", D),
-    _a("gpio.set", H, {"pin": {"type": "integer"}, "value": {"type": "integer"}}, ("pin", "value")),
-    _a("serial.write", H, {"port": S, "data": S}, ("port", "data")),
-    _a("robot.mission.start", X, {"robot": S, "mission": S}, (), "robot", "Start a robot mission"),
-    _a("robot.move", X, {"robot": S}, (), "robot", "Move a robot"),
+# The ids the planner is tested against, described exactly as the real catalog describes them
+# (schema, risk, category, title), so the fake can't drift from what the broker will answer.
+_IDS = [
+    "system.summary", "process.top", "service.status", "service.failed", "service.logs", "thermal.status", "network.status",
+    "wifi.scan", "bluetooth.devices", "audio.status", "power.status", "users.list", "disk.usage", "devices.list", "time.status",
+    "apps.list", "apps.search", "skills.list", "updates.check", "updates.status", "recovery.status",
+    "process.stop", "bluetooth.connect", "bluetooth.disconnect", "audio.set_volume", "power.suspend", "files.mkdir",
+    "files.move", "files.organize", "skills.install", "skills.remove",
+    "process.stop_any", "service.restart", "service.start", "service.stop", "wifi.connect", "wifi.disconnect",
+    "hostname.set", "power.reboot", "power.poweroff", "users.create", "apps.install", "apps.remove", "apps.update",
+    "devenv.prepare", "updates.apply", "recovery.rollback", "users.delete", "recovery.factory_reset",
+    "gpio.set", "serial.write", "robot.mission.start", "robot.move",
 ]
+
+
+def _from_registry(action_id: str) -> dict:
+    import hannah_os.catalog  # noqa: F401  registers every action
+    from hannah_os.actions import REGISTRY
+    entry = REGISTRY.get(action_id).describe()
+    entry.update(available=True, missing=[])  # this test machine stands in for one that has every tool
+    return entry
+
+
+CATALOG = [_from_registry(action_id) for action_id in _IDS]
 
 
 def _as_action(entry: dict) -> Action:

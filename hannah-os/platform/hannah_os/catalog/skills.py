@@ -46,7 +46,7 @@ action(
     id="skills.list", title="List installed skills", risk=Risk.READ, runs_as="caller",
     description="Your installed HANNAH skills, each re-checked: signature by a key you still trust, and every file unchanged.",
     params=obj({}), build=lambda p: [SKILLS_CLI + ["list"]], parse=_json_out, category="skills",
-    examples=("what skills do I have",),
+    examples=("what skills do I have", "list my HANNAH skills"),
 )
 
 action(
@@ -54,7 +54,7 @@ action(
     description="Install a signed .hskill package into your home, only if a publisher you trust signed it.",
     params=obj({"path": {"type": "string", "pattern": PACKAGE_PATH}}, ("path",)), extra_check=_path_check,
     build=lambda p: [SKILLS_CLI + ["install", p["path"]]], parse=_json_out, verify=verify_installed, category="skills",
-    examples=("install the skill I downloaded",),
+    examples=("install the skill I downloaded", "add this .hskill package"),
 )
 
 action(
@@ -65,6 +65,7 @@ action(
     build=lambda p: [SKILLS_CLI + ["remove", p["id"]] + (["--version", p["version"]] if p.get("version") else [])
                      + (["--purge"] if p.get("purge") else [])],
     parse=_json_out, verify=verify_ok, category="skills", reversible=False,
+    examples=("remove the weather skill", "uninstall that skill"),
 )
 
 action(
@@ -76,4 +77,5 @@ action(
     parse=lambda p, results: {"returncode": results[-1].returncode if results else None,
                               "stdout": results[-1].stdout[-20000:] if results else "", "stderr": results[-1].stderr[-5000:] if results else ""},
     needs=("bwrap",), category="skills", timeout=900,
+    examples=("run my weather skill", "use the invoice skill on this folder"),
 )

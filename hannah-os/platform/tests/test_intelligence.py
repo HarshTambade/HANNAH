@@ -38,7 +38,7 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(step["verification"]["verified"])
         self.assertEqual(step["verification"]["followUp"]["action"], "service.status")
         self.assertEqual(final["status"], "done")
-        self.assertIn("Restart a system service — done and checked: service.restart checked", final["report"])
+        self.assertIn("Restart a service — done and checked: service.restart checked", final["report"])
         self.assertIn("Read back: Service state: active (running).", final["report"])
 
     def test_wrong_hash_is_refused_and_nothing_runs(self):

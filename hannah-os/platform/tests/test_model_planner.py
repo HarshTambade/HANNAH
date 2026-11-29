@@ -28,7 +28,7 @@ class ModelPlannerTest(unittest.TestCase):
 
     def test_invented_bad_and_safety_critical_steps_never_run(self):
         ai = self.make(local={"endpoint": self.model.url, "model": "fake"})
-        self.model.plan({"understood": "Free memory and lower the volume", "capabilities": ["process", "audio", "made-up"], "steps": [
+        self.model.plan({"understood": "Free memory and lower the volume", "capabilities": ["processes", "audio", "made-up"], "steps": [
             {"action": "process.top", "params": {"sort": "memory", "limit": 3}, "why": "look first"},
             {"action": "system.wipe_everything", "params": {}, "why": "invented"},
             {"action": "audio.set_volume", "params": {"percent": 400}, "why": "bad params"},
@@ -48,7 +48,7 @@ class ModelPlannerTest(unittest.TestCase):
         notes = " ".join(plan["notes"])
         self.assertIn("system.wipe_everything", notes)
         self.assertIn("invalid", notes)
-        self.assertEqual(plan["capabilities"], ["audio", "process", "robot"])
+        self.assertEqual(plan["capabilities"], ["audio", "processes", "robot"])
         final = self.env.intelligence.approve(plan["id"], plan["hash"])
         self.assertEqual(self.env.broker.ran(), ["process.top", "audio.set_volume", "audio.status"])
         self.assertNotIn("robot.move", [c["action"] for c in self.env.broker.checks])

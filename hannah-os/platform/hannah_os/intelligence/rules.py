@@ -400,7 +400,7 @@ def apps(text, m, ctx):
             if not path:
                 return Draft(understood="Install a HANNAH skill.", capabilities=["skills"], notes=["Which skill package? Give its path, for example ~/Downloads/weather.hskill."])
             return Draft(understood="Install a HANNAH skill.", capabilities=["skills"],
-                         steps=[Step("skills.install", {"package_path": ctx.path(path.group(1))}, "Checks the skill's signature and permissions and installs it for you.")])
+                         steps=[Step("skills.install", {"path": ctx.path(path.group(1))}, "Checks the skill's signature and permissions and installs it for you.")])
         listing = ctx.probe.read("skills.list", {}, "Finds the installed skill.")
         found = [s for s in explain.items(listing, ("skills", "items")) if isinstance(s, dict) and name.lower() in str(s.get("name", "") + " " + str(s.get("id", ""))).lower()]
         if len(found) != 1:
