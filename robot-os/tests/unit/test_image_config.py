@@ -87,7 +87,7 @@ def values(settings, section, key):
 MKOSI_KEYS = {
     "Distribution": {"Distribution", "Release", "Repositories", "Architecture", "Mirror"},
     "Output": {"ImageId", "Format", "ManifestFormat", "ImageVersion", "OutputDirectory", "Seed"},
-    "Content": {"WithDocs", "Locale", "Timezone", "Keymap", "Autologin", "KernelCommandLine", "Packages",
+    "Content": {"KernelModulesInitrdExclude", "KernelModulesInitrdInclude", "WithDocs", "Locale", "Timezone", "Keymap", "Autologin", "KernelCommandLine", "Packages",
                 "Bootable", "Bootloader", "UnifiedKernelImages"},
 }
 GENERATED_SCALARS = {("Distribution", "Architecture"), ("Distribution", "Mirror"), ("Output", "ImageId"),
@@ -549,7 +549,7 @@ def test_build_rt_flag_and_update_source(tmp_path, platform):
                       "--update-url", "https://updates.example.com/robot-os/", "--update-pubring", str(pubring))
     assert result.returncode == 0, result.stdout + result.stderr
     project = tmp_path / "o/project"
-    assert "Packages=linux-image-realtime" in (project / "mkosi.conf.d/00-build.conf").read_text()
+    assert "Packages=\n        linux-image-realtime\n" in (project / "mkosi.conf.d/00-build.conf").read_text()
     root = (project / "mkosi.extra/usr/lib/sysupdate.d/10-root.transfer").read_text()
     assert "Path=https://updates.example.com/robot-os/" in root and "hannah-os-robot_@v.root-x86-64.raw.xz" in root
     assert (project / "mkosi.extra/usr/lib/systemd/import-pubring.gpg").read_bytes() == b"test key"

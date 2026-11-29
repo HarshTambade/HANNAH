@@ -46,6 +46,10 @@ if [[ ${#PASS_MARKERS[@]} -eq 0 ]]; then
   REQUIRED+=("HANNAH-IMAGE-CHECK: hannah-broker active")
 fi
 if [[ ${#FAIL_MARKERS[@]} -eq 0 ]]; then FAIL_MARKERS=("HANNAH-IMAGE-CHECK: FAIL"); fi
+# A boot that can never succeed ends the check at once instead of at the timeout:
+# the kernel's EFI stub giving up (CI, 2026-11-29: an initrd too large to load),
+# a kernel panic, or systemd falling back to emergency mode.
+FAIL_MARKERS+=("efi_stub_entry() failed" "Kernel panic - not syncing" "You are in emergency mode")
 
 if [[ -z "$IMAGE" || ! -f "$IMAGE" ]]; then
   echo "Usage: $0 <disk.raw> [--arch x86_64|aarch64] [--log FILE] [--timeout SECONDS] [--memory MiB]" >&2

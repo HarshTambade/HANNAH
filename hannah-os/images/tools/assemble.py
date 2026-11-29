@@ -480,7 +480,7 @@ def assemble(*, edition_id: str, board_id: str, version: str, project_dir: Path,
         archive = "ubuntu" if board["deb_arch"] == "amd64" else "ubuntu-ports"
         lines.append(f"Mirror=https://snapshot.ubuntu.com/{archive}/{versions['UBUNTU_SNAPSHOT']}/")
     lines += ["", "[Output]", f"ImageId={image_id}", f"ImageVersion={version}", f"OutputDirectory={output_dir}", f"Seed={seed}",
-              "", "[Content]", f"Packages={kernel_package}" + (f" {app['package']}" if app else "")]
+              "", "[Content]", "Packages=", f"        {kernel_package}"] + ([f"        {app['package']}"] if app else [])
     if board["firmware"] == "uefi":
         lines.append("KernelCommandLine=" + " ".join([board["console"], *cmdline_extra]))
     if secure_boot_key is not None:

@@ -94,7 +94,11 @@ class BrokerProtocolTest(unittest.TestCase):
         self.assertEqual(self.h.authorizer.calls, [])
 
     def test_unavailable_when_a_tool_is_missing(self):
-        error = self.error("broker.run", {"action": "time.status", "params": {}})  # no timedatectl stand-in
+        # Only the harness's stand-in tools are on PATH, and there is no timedatectl among them,
+        # so this holds on a Linux machine that has the real one too.
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"PATH": self.h.bin}):
+            error = self.error("broker.run", {"action": "time.status", "params": {}})
         self.assertEqual(error.code, "unavailable")
         self.assertEqual(error.data["missing"], ["timedatectl"])
 

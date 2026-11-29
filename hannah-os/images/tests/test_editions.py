@@ -287,7 +287,10 @@ def test_desktop_app_deb_is_installed_as_a_local_package(tmp_path, platform):
     project = Path(summary["project"])
     assert summary["desktop_app"]["package"] == "hannah-desktop"
     assert (project / "mkosi.packages/app.deb").exists()
-    assert "hannah-desktop" in values(parse_ini(project / "mkosi.conf.d/00-build.conf"), "Content", "Packages")[0].split()
+    # mkosi splits lists on newlines (and commas), not spaces: "linux-image-generic hannah-desktop" on one
+    # line is looked up as a single package (CI, 2026-11-29). One package per line.
+    build = (project / "mkosi.conf.d/00-build.conf").read_text()
+    assert "Packages=\n        linux-image-generic\n        hannah-desktop\n" in build
     env = (project / "mkosi.extra/usr/lib/hannah/desktop-app.env").read_text()
     assert "HANNAH_APP_EXEC=/opt/HANNAH/hannah-desktop" in env
     favorites = (project / "mkosi.extra/etc/dconf/db/local.d/51-hannah-app").read_text()
@@ -830,3 +833,12 @@ def test_hwcheck_cli_prints_a_report(tmp_path, capsys):
     assert hwcheck.main(["--root", str(root)]) == 0
     out = capsys.readouterr().out
     assert "Firmware:      uefi, 64-bit" in out and "TPM:           tpm0 v2" in out and "Fits:          desktop on board uefi-x86-64" in out
+
+
+def test_initrd_carries_only_boot_drivers():
+    """With every module the UKI was 797 MB and OVMF couldn't load it in a 2 GB VM (CI, 2026-11-29)."""
+    common = (IMAGES / "mkosi/common/mkosi.conf").read_text()
+    assert "KernelModulesInitrdExclude=.*" in common
+    include = common.split("KernelModulesInitrdInclude=", 1)[1]
+    for needed in ("/virtio", "/drivers/nvme/", "/drivers/ata/", "/drivers/mmc/", "/fs/ext4/", "/fs/fat/"):
+        assert needed in include, needed

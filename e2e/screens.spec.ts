@@ -19,7 +19,7 @@ import { join } from "node:path";
  */
 const here = __dirname;
 const serverDir = join(here, "..", "server");
-const SCREENS = ["/chat", "/dashboard", "/agents", "/models", "/memory", "/automations", "/actions", "/robotics", "/settings", "/integrations", "/marketplace", "/"];
+const SCREENS = ["/chat", "/dashboard", "/agents", "/models", "/memory", "/automations", "/actions", "/robotics", "/system", "/settings", "/integrations", "/marketplace", "/"];
 // Things a browser reports that aren't HANNAH's bugs: an absent avatar model on a headless GPU, a blocked font, audio autoplay.
 const IGNORED = [/WebGL|THREE\.|GL_INVALID|webgl/i, /fonts\.(googleapis|gstatic)\.com/i, /play\(\) failed|NotAllowedError: play/i, /net::ERR_(INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|CONNECTION_REFUSED)/i, /api\.open-meteo\.com|hn\.algolia\.com/i, /Download the React DevTools/i];
 
@@ -102,7 +102,8 @@ async function visitEveryScreen(page: Page, problems: string[]) {
     await page.goto(path);
     await expect(page.locator("main, [role=main], #root > *").first()).toBeVisible();
     // Let the screen's first requests and effects run.
-    await page.waitForLoadState("networkidle").catch(() => undefined);
+    // Up to 5 seconds: a screen that keeps polling must not use up the whole test's time.
+    await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
     await expect(page.getByRole("heading", { name: /something went wrong|crashed/i })).toHaveCount(0);
     results.push(...problems.slice(before).map((problem) => `${path} → ${problem}`));
   }
@@ -119,6 +120,7 @@ test.describe("every screen, signed in, with a database", () => {
   test.afterAll(() => { server?.child.kill(); });
 
   test("renders every screen without errors", async ({ page }) => {
+    test.setTimeout(30_000 + SCREENS.length * 8_000);  // one visit per screen; grows with the app
     const problems = watch(page, server.url);
     await proxyApi(page, server.url);
     const email = `screens-${Date.now()}@example.com`;
@@ -143,6 +145,7 @@ test.describe("every screen, as a guest, without a database (like the live site)
   test.afterAll(() => { server?.child.kill(); });
 
   test("renders every screen without errors, and account features say they're off", async ({ page }) => {
+    test.setTimeout(30_000 + SCREENS.length * 8_000);
     const problems = watch(page, server.url);
     await proxyApi(page, server.url);
     await page.addInitScript(() => {
