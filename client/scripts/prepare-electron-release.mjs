@@ -52,11 +52,17 @@ electronPackage.scripts.pack = alreadyPrepared ? packScript : packScript.replace
 writeFileSync(electronPackagePath, `${JSON.stringify(electronPackage, null, 2)}\n`);
 
 copyFileSync(resolve(clientRoot, "electron-main.ts"), resolve(electronRoot, "main.ts"));
+// HANNAH OS bridge (Linux): main.ts imports these; the protocol module keeps its src/services path so the imports match.
+copyFileSync(resolve(clientRoot, "electron-hannah-os.ts"), resolve(electronRoot, "electron-hannah-os.ts"));
+copyFileSync(resolve(clientRoot, "electron-hannah-os-client.ts"), resolve(electronRoot, "electron-hannah-os-client.ts"));
+mkdirSync(resolve(electronRoot, "src", "services"), { recursive: true });
+copyFileSync(resolve(clientRoot, "src", "services", "hannahOSProtocol.ts"), resolve(electronRoot, "src", "services", "hannahOSProtocol.ts"));
 // HANNAH's window size, minimum size and background colour.
 copyFileSync(resolve(clientRoot, "electron-config.ts"), resolve(electronRoot, "capacitor.electron.config.ts"));
 // HANNAH's splash window instead of the generated plain-text one.
 mkdirSync(resolve(electronRoot, "assets"), { recursive: true });
 copyFileSync(resolve(clientRoot, "electron-splash.html"), resolve(electronRoot, "assets", "splash.html"));
+copyFileSync(resolve(clientRoot, "electron-hannah-os-preload.cjs"), resolve(electronRoot, "assets", "hannah-os-preload.cjs"));
 // Tray icons (client/electron-assets, rendered from public/icon-512.png; the template image is for the macOS menu bar).
 for (const name of ["tray-16.png", "tray-32.png", "trayTemplate.png", "trayTemplate@2x.png"]) {
   copyFileSync(resolve(clientRoot, "electron-assets", name), resolve(electronRoot, "assets", name));

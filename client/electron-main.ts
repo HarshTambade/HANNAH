@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createCapacitorElectronApp } from "@capawesome/capacitor-electron";
 import config from "./capacitor.electron.config";
+import { installHannahOS } from "./electron-hannah-os";
 const REPOSITORY = "https://github.com/HarshTambade/HANNAH";
 const isMac = process.platform === "darwin";
 /** The one global shortcut: bring HANNAH to the front on the chat screen. */
@@ -15,6 +16,9 @@ const TALK_SHORTCUT = "CommandOrControl+Shift+H";
 const DEEP_LINK_SCREENS: Record<string, string> = {
   chat: "/chat", dashboard: "/dashboard", agents: "/agents", models: "/models", memory: "/memory",
   automations: "/automations", settings: "/settings", marketplace: "/marketplace", integrations: "/integrations",
+  system: "/system",
+  // HANNAH OS: Super+Space runs `xdg-open hannah://ask`; the System screen opens with its ask box focused.
+  ask: "/system?ask=1",
 };
 type UpdateChannel = "stable" | "beta";
 type UpdateSettings = { channel: UpdateChannel };
@@ -182,7 +186,8 @@ function openDeepLink(url: string): string | null {
   return path;
 }
 
-const deepLinkFromArgs = (argv: string[]) => argv.find((arg) => arg.startsWith("hannah://"));
+/** A `hannah://` link among the arguments, or `--ask` (the same as hannah://ask). */
+const deepLinkFromArgs = (argv: string[]) => argv.find((arg) => arg.startsWith("hannah://")) ?? (argv.includes("--ask") ? "hannah://ask" : undefined);
 
 // One running copy: a second launch (a double-clicked link on Windows or Linux) hands its link to the first.
 const primary = app.requestSingleInstanceLock();
@@ -504,4 +509,6 @@ if (process.env.HANNAH_SMOKE_TEST === "1") {
   });
 }
 
+// window.hannahOS for the System screen, on HANNAH OS (Linux) only; registered before the window opens.
+installHannahOS();
 createCapacitorElectronApp(config);
