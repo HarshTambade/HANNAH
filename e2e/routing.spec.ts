@@ -31,6 +31,7 @@ const screens: Array<[string, string, RegExp]> = [
   ["/memory", "Memory & style", /Memory & style · HANNAH/],
   ["/automations", "Automations", /Automations · HANNAH/],
   ["/settings", "Settings", /Settings · HANNAH/],
+  ["/system", "This computer", /This computer · HANNAH/],
 ];
 
 test("every app screen has a real address that survives a refresh", async ({ page }) => {

@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
-import { BellRing, BookOpen, Bot, Brain, Cpu, LayoutDashboard, Laptop, Lock, MessageSquare, Plug, Settings2, ShieldCheck, Users, Workflow } from "lucide-react";
+import { BellRing, BookOpen, Bot, Brain, Cpu, LayoutDashboard, Laptop, Lock, MessageSquare, Monitor, Plug, Settings2, ShieldCheck, Users, Workflow } from "lucide-react";
 import { ReminderToasts } from "./Reminders";
 import { AutomationToasts } from "./AutomationToasts";
 import { RemoteApprovalToasts } from "./DeviceTasksPanel";
@@ -8,7 +8,7 @@ import { ScreenWatchIndicator } from "./DesktopControlSections";
 import { desktopFilesAvailable } from "../services/DesktopFiles";
 import { pathForScreen } from "../routes";
 
-export type AppSection = "conversation" | "companion" | "agents" | "models" | "accountability" | "automations" | "actions" | "robotics" | "robot-os" | "devices" | "settings" | "workforce" | "computers" | "routines" | "skills" | "vault";
+export type AppSection = "conversation" | "companion" | "agents" | "models" | "accountability" | "automations" | "actions" | "robotics" | "robot-os" | "devices" | "system" | "settings" | "workforce" | "computers" | "routines" | "skills" | "vault";
 
 const navItems: Array<{ id: AppSection; label: string; shortLabel: string; Icon: typeof MessageSquare }> = [
   { id: "conversation", label: "Chat", shortLabel: "Chat", Icon: MessageSquare },
@@ -26,6 +26,7 @@ const navItems: Array<{ id: AppSection; label: string; shortLabel: string; Icon:
   { id: "robotics", label: "Robots", shortLabel: "Robots", Icon: Bot },
   { id: "robot-os", label: "Robot OS", shortLabel: "Robot OS", Icon: Bot },
   { id: "devices", label: "Devices", shortLabel: "Devices", Icon: Plug },
+  { id: "system", label: "This computer", shortLabel: "This PC", Icon: Monitor },
   { id: "settings", label: "Settings", shortLabel: "Settings", Icon: Settings2 },
 ];
 
@@ -73,7 +74,7 @@ export default function AppShell({ active, onNavigate, onHome, children, fill = 
                   className={`flex shrink-0 items-center gap-1.5 rounded-xl px-2 py-2 text-[13px] font-medium transition ${selected ? "bg-ink text-white shadow-sm" : "text-slate-500 hover:bg-white hover:text-ink"}`}
                 >
                   <Icon size={16} aria-hidden="true" />
-                  {/* Icon-only navigation: sixteen sections never fit alongside their names in the bar. */}
+                  {/* Icon-only navigation: seventeen sections never fit alongside their names in the bar. */}
                   <span className="hidden">{label}</span>
                 </a>
               );

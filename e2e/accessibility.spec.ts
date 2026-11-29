@@ -39,6 +39,8 @@ const screens: Array<{ path: string; ready: (page: Page) => Promise<void> }> = [
   { path: "/actions", ready: (page) => expect(page.getByRole("heading", { name: "Actions", level: 1 })).toBeVisible() },
   { path: "/robotics", ready: (page) => expect(page.getByRole("heading", { name: "Robots", level: 1 })).toBeVisible() },
   { path: "/settings", ready: (page) => expect(page.getByRole("heading", { name: "Settings" })).toBeVisible() },
+  // Without HANNAH OS (here, a browser) the screen explains where it works; e2e/system.spec.ts audits the plan view.
+  { path: "/system", ready: (page) => expect(page.getByRole("heading", { name: "Only in the HANNAH desktop app on HANNAH OS" })).toBeVisible() },
 ];
 
 async function audit(page: Page, label: string) {

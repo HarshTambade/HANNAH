@@ -28,6 +28,7 @@ export type AppScreen =
   | "robotics"
   | "robot-os"
   | "devices"
+  | "system"
   | "workforce"
   | "computers"
   | "routines"
@@ -54,6 +55,8 @@ export const ROUTE_PATHS: Record<AppScreen, string> = {
   robotics: "/robotics",
   "robot-os": "/robot-os",
   devices: "/devices",
+  // HANNAH OS: this computer, through its own services (desktop app on HANNAH OS only).
+  system: "/system",
   workforce: "/bots",
   computers: "/computers",
   routines: "/routines",
@@ -79,6 +82,7 @@ export const ROUTE_TITLES: Record<Screen, string> = {
   robotics: "Robots · HANNAH",
   "robot-os": "Robot OS · HANNAH",
   devices: "Devices · HANNAH",
+  system: "This computer · HANNAH",
   workforce: "AI Workforce · HANNAH",
   computers: "Computer Center · HANNAH",
   routines: "Routine Center · HANNAH",
