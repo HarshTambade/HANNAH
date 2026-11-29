@@ -51,7 +51,7 @@ class MemoryTest(unittest.TestCase):
     def test_secrets_are_refused(self):
         for text in ("my password=hunter2", "wifi passphrase: correct-horse", "api_key = abcd1234efgh",
                      "token: 9f8e7d6c5b4a", "use sk-proj-ABCDEFGHIJKLMNOPQRSTUV", "AKIAABCDEFGHIJKLMNOP",
-                     "ghp_abcdefghijklmnopqrstuvwxyz0123", "-----BEGIN OPENSSH PRIVATE KEY-----\nabc",
+                     "ghp_abcdefghijklmnopqrstuvwxyz0123", "-----BEGIN OPENSSH PRIVATE KEY-----\nabc",  # secretscan:allow (fake key shapes the memory must refuse)
                      "Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "https://bob:s3cret@example.com/repo"):
             with self.assertRaises(SecretRejected, msg=text):
                 self.memory.remember(text, "preference")
