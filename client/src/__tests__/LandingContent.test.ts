@@ -85,8 +85,18 @@ describe("landing HANNAH OS content", () => {
     expect(HANNAH_OS.status).toBe("beta");
     const limits = HANNAH_OS.limits.join(" ");
     expect(limits).toMatch(/Nothing has run on a physical robot/);
-    expect(limits).toMatch(/hasn't been built or booted/);
+    expect(limits).toMatch(/haven't been built or booted/);
     expect(limits).toMatch(/not safety-certified/);
     expect(FAQS.find((item) => item.q === "What is HANNAH OS?")?.a).toMatch(/no physical robot has been connected/);
+  });
+
+  it("names the editions the image build defines and the risk classes the app shows", async () => {
+    const { HANNAH_OS } = await import("../content/landing");
+    const { RISKS, RISK_LABEL, RISK_MEANING } = await import("../services/HannahOS");
+    const { readFileSync } = await import("node:fs");
+    const editions = JSON.parse(readFileSync(new URL("../../../hannah-os/images/editions.json", import.meta.url), "utf8")) as { editions: Array<{ id: string }> };
+    expect(HANNAH_OS.editions.map((item) => item.id)).toEqual(editions.editions.map((item) => item.id));
+    // The app's words, which are the broker's (hannah-os/platform/hannah_os/actions.py RISK_MEANING).
+    expect(HANNAH_OS.risks.map(([label, meaning]) => [label, meaning])).toEqual(RISKS.map((risk) => [RISK_LABEL[risk], RISK_MEANING[risk]]));
   });
 });

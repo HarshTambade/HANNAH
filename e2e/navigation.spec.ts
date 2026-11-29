@@ -9,7 +9,7 @@ test("the website is separate pages, one per navigation tab, and marketplace act
     ["Features", "/features", "One companion. Every kind of intelligence.", /Features/],
     ["Agents", "/ai-agents", "A team for the hard questions.", /AI agents/],
     ["Robots & devices", "/robots-and-devices", "Ask a robot. It is checked before it moves.", /Robots and devices/],
-    ["HANNAH OS", "/hannah-os", "An operating system for robots and machines.", /HANNAH OS/],
+    ["HANNAH OS", "/hannah-os", "An AI-native operating system, built on Linux.", /HANNAH OS/],
     ["Privacy", "/privacy", "You stay in charge.", /privacy/],
     ["Download", "/downloads", /for every device/, /Download/],
     ["FAQ", "/faq", "Frequently asked.", /FAQ/],

@@ -39,7 +39,7 @@ const PAGES: Array<{ tab: LandingTab; label: string; text: string; icon: typeof 
   { tab: "features", label: "Features", text: "Models picked for you, pictures and video clips, code that runs in your browser, workflows that run on their own, and the developer API.", icon: Sparkles },
   { tab: "agents", label: "Agents", text: "A team of specialists for hard questions, and AI teammates that work on a cloud computer.", icon: Bot },
   { tab: "hardware", label: "Robots & devices", text: "Ask a robot or a device in plain words; every request is checked before anything moves.", icon: Cpu },
-  { tab: "os", label: "HANNAH OS", text: "The operating layer for robots and machines: Robot OS on the robot, the Edge hub, and fleet operations with one set of safety checks.", icon: CircuitBoard },
+  { tab: "os", label: "HANNAH OS", text: "HANNAH as a Linux operating system, from your desktop to a robot's computer: ask your computer in plain words, and every step is checked and verified.", icon: CircuitBoard },
   { tab: "privacy", label: "Privacy", text: "Memory you can see and edit, a Private mode that stays local, and approval for every action.", icon: LockKeyhole },
   { tab: "download", label: "Download", text: "The web app and installers for Windows, macOS, Linux and Android, with how to get started.", icon: Download },
   { tab: "faq", label: "FAQ", text: "Common questions, what's on the roadmap, and where to get help.", icon: LifeBuoy },
@@ -150,64 +150,101 @@ function ExploreGrid({ pageLink }: { pageLink: PageLink }) {
   );
 }
 
-const OS_LAYER_ICONS: Record<string, typeof Cpu> = { "robot-os": Cpu, edge: Router, control: Server };
+const OS_EDITION_ICONS: Record<string, typeof Cpu> = { desktop: MonitorSmartphone, developer: Code2, robot: Cpu, iot: Router, industrial: Server };
+const RISK_TONES = ["border-slate-200 bg-slate-50", "border-sky-200 bg-sky-50/70", "border-amber-200 bg-amber-50/70", "border-rose-200 bg-rose-50/60", "border-violet-200 bg-violet-50/70", "border-rose-300 bg-rose-50"];
 const OS_FEATURE_ICONS: Record<string, typeof Cpu> = {
   "Black box": ScrollText, "Safety and autonomy": ShieldCheck, "Teleoperation and rescue": Gamepad2, "Simulation to real": FlaskConical,
   "Works with other robots": Share2, "Zero-trust security": KeyRound, "Hardware packages": Package, "Edge resources": Gauge,
   "Device graph": Network, "Predictive maintenance": Activity, "Self-diagnostics and recovery": Stethoscope, "Updates and rollback": RefreshCw,
 };
 
-const ROBOT_OS_CHECKS = `cd robot-os
-python3 -m pytest tests/unit -q
-PYTHONPATH=src python3 -m hannah_robot_os doctor
-PYTHONPATH=src python3 -m hannah_robot_os sim
-./images/build.sh --profile robotos-dev-x86_64 --dry-run`;
+const OS_TRY = `cd hannah-os/platform
+python3 -m hannah_os.cli catalog
+python3 -m hannah_os.cli ask "is my computer overheating"
+python3 -m pytest -q tests
+cd ../images
+./build.sh --edition robot --board rpi --dry-run`;
 
-/** The HANNAH OS page: the three layers, the checks every command passes, and what is and isn't proven. */
+/** The HANNAH OS page: the editions, how a request reaches the system, the robot checks, and what is and isn't proven. */
 function HannahOSSection({ pageLink, onOpen, hasSession }: { pageLink: PageLink; onOpen: () => void; hasSession: boolean }) {
   return (
     <>
     <div className="landing-hero relative overflow-hidden text-white">
       <div className="landing-hero-grid pointer-events-none absolute inset-0" aria-hidden="true" />
       <section id="os" tabIndex={-1} className="relative mx-auto max-w-7xl px-5 py-14 outline-none sm:px-8 sm:py-20 lg:px-12 lg:py-24">
-        <SectionHeading level={1} invert kicker="HANNAH OS" title="An operating system for robots and machines.">HANNAH OS runs on the robot, next to your devices and in the HANNAH app. An AI can ask for a capability, but every command passes the same nine checks, and anything new that moves waits for a person.</SectionHeading>
-        <p className="mt-5 flex flex-wrap items-center gap-2 text-[13px] text-slate-300"><StatusChip status={hannahOS.status} /> Built and tested in software and simulation. Not yet run on a physical robot or a booted image.</p>
+        <SectionHeading level={1} invert kicker="HANNAH OS" title="An AI-native operating system, built on Linux.">HANNAH built into the operating system, from your desktop to a robot's computer. Ask your computer in plain words: HANNAH looks first, shows you a plan, and changes nothing until you approve. The system checks every step again and verifies it.</SectionHeading>
+        <p className="mt-5 flex flex-wrap items-center gap-2 text-[13px] text-slate-300"><StatusChip status={hannahOS.status} /> Built on Ubuntu 26.04 LTS. Tested in software; the images haven't been built or booted yet.</p>
         <div className="mt-8 flex flex-col gap-3 sm:flex-row">
           <button type="button" onClick={onOpen} className="group inline-flex min-h-[3.25rem] items-center justify-center gap-3 rounded-2xl bg-white px-6 text-sm font-semibold text-ink transition hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300">
-            {hasSession ? "Open HANNAH" : "Try it with a simulated robot"} <ArrowRight size={15} className="transition group-hover:translate-x-0.5" />
+            {hasSession ? "Open HANNAH" : "Talk to HANNAH"} <ArrowRight size={15} className="transition group-hover:translate-x-0.5" />
           </button>
-          <a href={`${REPOSITORY_URL}/tree/main/robot-os#readme`} target="_blank" rel="noreferrer" className="inline-flex min-h-[3.25rem] items-center justify-center gap-2 rounded-2xl border border-white/20 px-5 text-sm font-semibold text-white transition hover:bg-white/10">
-            <FileText size={15} /> Robot OS guide
+          <a href={`${REPOSITORY_URL}#hannah-os-the-operating-system`} target="_blank" rel="noreferrer" className="inline-flex min-h-[3.25rem] items-center justify-center gap-2 rounded-2xl border border-white/20 px-5 text-sm font-semibold text-white transition hover:bg-white/10">
+            <FileText size={15} /> How it's built
           </a>
         </div>
-        <ol className="mt-12 grid gap-3 lg:grid-cols-3" aria-label="The three layers of HANNAH OS">
-          {hannahOS.layers.map((layer, index) => {
-            const Icon = OS_LAYER_ICONS[layer.id] ?? Cpu;
+        <h2 className="mt-14 text-[12px] font-semibold uppercase tracking-[0.16em] text-sky-300">Five editions, one platform</h2>
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {hannahOS.editions.map((edition) => {
+            const Icon = OS_EDITION_ICONS[edition.id] ?? Cpu;
             return (
-              <li key={layer.id} className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.05] p-6 backdrop-blur">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-400/15 text-sky-200"><Icon size={19} strokeWidth={1.8} aria-hidden="true" /></span>
-                  <span>
-                    <span className="block font-mono text-[11px] text-slate-400">Layer {index + 1} · {layer.where}</span>
-                    <span className="block text-[16px] font-semibold text-white">{layer.title}</span>
-                  </span>
-                </div>
-                <p className="mt-4 text-[14px] leading-6 text-slate-300">{layer.text}</p>
-                <ul className="mt-4 space-y-2 text-[13px] leading-6 text-slate-300">
-                  {layer.points.map((point) => <li key={point} className="flex gap-2"><Check size={15} className="mt-1 shrink-0 text-emerald-300" aria-hidden="true" />{point}</li>)}
+              <li key={edition.id} className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.05] p-5 backdrop-blur">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-400/15 text-sky-200"><Icon size={19} strokeWidth={1.8} aria-hidden="true" /></span>
+                <h3 className="mt-4 text-[16px] font-semibold text-white">{edition.title}</h3>
+                <p className="font-mono text-[11px] text-slate-400">{edition.for}</p>
+                <p className="mt-3 text-[13px] leading-6 text-slate-300">{edition.text}</p>
+                <ul className="mt-3 space-y-1.5 text-[12.5px] leading-5 text-slate-300">
+                  {edition.points.map((point) => <li key={point} className="flex gap-2"><Check size={14} className="mt-0.5 shrink-0 text-emerald-300" aria-hidden="true" />{point}</li>)}
                 </ul>
               </li>
             );
           })}
-        </ol>
+        </ul>
       </section>
     </div>
 
-    {/* The checks every command passes */}
+    {/* Ask your computer */}
+    <section id="os-ask" tabIndex={-1} className="mx-auto max-w-7xl px-5 py-14 outline-none sm:px-8 sm:py-20 lg:px-12 lg:py-24">
+      <div className="grid gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:items-start">
+        <div>
+          <SectionHeading kicker="Ask your computer" title="Plain words in. A checked, verified change out.">No commands to learn, and a normal terminal for when you want one. The AI never gets a shell or administrator rights: it can only propose steps from a fixed list.</SectionHeading>
+          <ul className="mt-6 flex flex-wrap gap-1.5" aria-label="Things you can ask">
+            {hannahOS.examples.map((example) => <li key={example} className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[12.5px] text-slate-700">“{example}”</li>)}
+          </ul>
+        </div>
+        <ol className="space-y-2">
+          {hannahOS.request.map(([title, text], index) => (
+            <li key={title} className="flex gap-4 rounded-2xl border border-slate-200/80 bg-white p-4">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sky-50 font-mono text-[12px] font-semibold text-sky-700">{index + 1}</span>
+              <span>
+                <span className="block text-[15px] font-semibold text-ink">{title}</span>
+                <span className="mt-0.5 block text-[14px] leading-6 text-slate-600">{text}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+
+    {/* Risk classes */}
+    <section id="os-risks" tabIndex={-1} className="border-y border-slate-200/70 bg-white/60 outline-none">
+      <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20 lg:px-12">
+        <SectionHeading kicker="Six kinds of step" title="Every step says how much it can change.">The rule for each kind is fixed in the system, not decided by the AI, and no setting switches it off.</SectionHeading>
+        <ul className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {hannahOS.risks.map(([label, meaning], index) => (
+            <li key={label} className={`rounded-2xl border p-5 ${RISK_TONES[index] ?? "border-slate-200 bg-white"}`}>
+              <p className="text-[15px] font-semibold text-ink">{label}</p>
+              <p className="mt-1.5 text-[14px] leading-6 text-slate-700">{meaning}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+
+    {/* The checks every robot command passes */}
     <section id="os-checks" tabIndex={-1} className="mx-auto max-w-7xl px-5 py-14 outline-none sm:px-8 sm:py-20 lg:px-12 lg:py-24">
       <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:items-start">
         <div>
-          <SectionHeading kicker="One path for every command" title="Nine checks before anything moves.">Chat, agents, workflows, the fleet, plans, manual control and the API all go through the same chain, in this order. A command that fails one step stops there, and you're told which step and why. No model and no setting can skip a step.</SectionHeading>
+          <SectionHeading kicker="For robots" title="Nine checks before anything moves.">Chat, agents, workflows, the fleet, plans, manual control and the API all go through the same chain, in this order. A command that fails one step stops there, and you're told which step and why. No model and no setting can skip a step.</SectionHeading>
           <p className="mt-5 text-[13px] leading-6 text-slate-600">Stopping is never held back: stop, pause and cancel never wait for approval.</p>
         </div>
         <ol className="grid gap-2 sm:grid-cols-3">
@@ -222,7 +259,7 @@ function HannahOSSection({ pageLink, onOpen, hasSession }: { pageLink: PageLink;
     </section>
 
     {/* Operating modes */}
-    <section id="os-modes" tabIndex={-1} className="border-y border-slate-200/70 bg-white/60 outline-none">
+    <section id="os-modes" tabIndex={-1} className="border-y border-slate-200/70 bg-slate-100/60 outline-none">
       <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20 lg:px-12">
         <SectionHeading kicker="Operating modes" title="Six modes. Each one says exactly who may move the robot.">A robot changes mode only along allowed steps, checked by the server and by the robot itself. Moving back to an autonomous mode is checked first.</SectionHeading>
         <ul className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -259,9 +296,9 @@ function HannahOSSection({ pageLink, onOpen, hasSession }: { pageLink: PageLink;
     <section id="os-status" tabIndex={-1} className="mx-auto max-w-7xl px-5 pb-14 outline-none sm:px-8 sm:pb-20 lg:px-12">
       <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
         <div className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0c0e14] text-slate-200 shadow-soft">
-          <p className="flex items-center gap-2 border-b border-white/10 px-4 py-3 text-[12px] font-semibold text-slate-300"><TerminalSquare size={14} aria-hidden="true" /> Try Robot OS on your computer, in simulation</p>
-          <pre tabIndex={0} aria-label="Commands to try Robot OS in simulation" className="overflow-x-auto px-4 py-4 font-mono text-[12.5px] leading-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"><code>{ROBOT_OS_CHECKS}</code></pre>
-          <p className="border-t border-white/10 px-4 py-3 text-[12px] leading-5 text-slate-400">The last line assembles the disk image's build files without building anything. Needs Python 3.10 or later.</p>
+          <p className="flex items-center gap-2 border-b border-white/10 px-4 py-3 text-[12px] font-semibold text-slate-300"><TerminalSquare size={14} aria-hidden="true" /> Try the system services on any computer</p>
+          <pre tabIndex={0} aria-label="Commands to try HANNAH OS's system services" className="overflow-x-auto px-4 py-4 font-mono text-[12.5px] leading-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"><code>{OS_TRY}</code></pre>
+          <p className="border-t border-white/10 px-4 py-3 text-[12px] leading-5 text-slate-400">Without HANNAH OS's broker running, ask plans and says what it couldn't read. The last line assembles the Robot image's build files without building anything. Needs Python 3.10 or later.</p>
         </div>
         <div>
           <h2 className="text-[13px] font-semibold uppercase tracking-[0.14em] text-slate-500">What isn't proven yet</h2>
@@ -456,7 +493,7 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
               <div className="min-w-0 max-w-[40rem]">
                 <a {...pageLink("os")} className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-slate-200 transition hover:border-sky-300/50 hover:text-white">
                   <span className="rounded-full bg-sky-400/20 px-1.5 py-px font-semibold text-sky-200">New</span>
-                  <span className="truncate">HANNAH OS: an operating system for robots and machines</span> <ArrowRight size={12} className="shrink-0" />
+                  <span className="truncate">HANNAH OS: an AI-native operating system, built on Linux</span> <ArrowRight size={12} className="shrink-0" />
                 </a>
                 <h1 className="mt-7 font-display text-[clamp(2.6rem,5.8vw,5.1rem)] font-medium leading-[1.02] tracking-[-0.045em] text-white">
                   Your Personal AI.
@@ -734,7 +771,7 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
                 <p className="mt-4 flex flex-wrap items-center gap-2 text-[13px] text-slate-600"><StatusChip status={robotics.status} /> Works with HANNAH's built-in simulators today. Not yet run on a physical robot.</p>
                 <a {...pageLink("os")} className="group mt-6 flex items-center gap-3 rounded-2xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-[14px] text-sky-900 transition hover:border-sky-300">
                   <CircuitBoard size={18} className="shrink-0 text-sky-700" aria-hidden="true" />
-                  <span><span className="font-semibold">Part of HANNAH OS.</span> Robot OS for the robot's computer, the Edge hub, and fleet operations: black box, operating modes, manual control and staged updates.</span>
+                  <span><span className="font-semibold">Part of HANNAH OS.</span> The Robot edition runs on the robot's own computer, and the IoT edition next to your devices. Fleet operations, operating modes and the black box are there too.</span>
                   <ArrowRight size={15} className="ml-auto shrink-0 transition group-hover:translate-x-0.5" aria-hidden="true" />
                 </a>
                 <ul className="mt-7 space-y-5">
