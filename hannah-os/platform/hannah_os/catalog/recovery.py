@@ -150,5 +150,5 @@ action(
     params=obj({"confirm_text": {"type": "string", "const": recovery.FACTORY_RESET_PHRASE}, "reboot": {"type": "boolean"}}, ("confirm_text",)),
     extra_check=_reset_check, build=build_reset, parse=lambda p, results: {"commands": [r.argv for r in results]},
     verify=verify_reset, needs=("systemctl", recovery.FACTORY_RESET_TOOL), category="recovery",
-    examples=("factory reset this computer",),
+    examples=("factory reset this computer", "erase everything and start over"),
 )
