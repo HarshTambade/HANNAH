@@ -129,3 +129,36 @@ Version choices were made on 2026-11-22 from general knowledge of these projects
 **HMAC between hub and server.** The hub needs no cryptography library. The server holds each hub's key, sealed in the vault. Profiles, which are published by third parties, use Ed25519 signatures instead.
 
 **No unrestricted network scan.** A person can ask the hub to listen to one MQTT broker, browse one local mDNS service type, list serial ports, or read USB device metadata from sysfs. The hub sends no device writes during these looks. Scanning an arbitrary address range is not supported. A device joins an account because someone decided it should.
+
+## 7. HANNAH OS as an installable Linux operating system
+
+From 2026-11-29 HANNAH OS also means the whole operating system: an installable, Linux-based system with HANNAH built into it, in five editions (Desktop, Robot, IoT, Industrial Edge, Developer) that share one platform. The hub above is one component of it. HANNAH does not write a kernel or a desktop compositor: it builds on Ubuntu 26.04 LTS (Linux 7.0, systemd, GNOME 50 on Wayland), and the decisions are recorded in [`adr/`](./adr/).
+
+### The six layers, and which existing part goes where
+
+| Layer | What it is | Existing HANNAH parts it uses | New for the OS |
+|---|---|---|---|
+| 1. Linux foundation | Kernel, bootloader, Secure Boot, filesystems, networking, systemd, power | Robot OS's mkosi image definition (A/B root, systemd-boot, sysupdate, hardened sysctl and firewall) | One image build for all editions on Ubuntu 26.04 ([`images/`](./images/)) |
+| 2. System services | Device discovery, hardware, network, apps, sessions, notifications, monitoring, updates, recovery, logs, permissions, resources | Robot OS's service runtime and update/recovery logic; the hub's discovery | `platform/hannah_os`: the privileged-operation broker, system state, updates, recovery, boot check, installer, first-boot |
+| 3. Hardware abstraction | USB, serial/UART, I2C, SPI, GPIO, CAN, Ethernet, Wi-Fi, Bluetooth, cameras, audio | Robot OS's hardware registry and motor drivers; the hub's protocol adapters | `platform/hannah_os/hal`: one description per device with its capabilities, permissions, dependencies and limits |
+| 4. Intelligence runtime | Model gateway, agents, memory, voice, tools, workflows, scheduling, local and remote inference | The server's model gateway (23 providers, OpenAI-compatible API), agents, memory, workflow engine, voice in the app | The per-user Intelligence Service, OS memory and model recommendation from measured resources |
+| 5. Application runtime | Native apps, packages, containers, sandboxed apps, HANNAH apps and skills, robotics apps | The marketplace's signed package format | deb, snap and Flatpak management through the broker; signed HANNAH skills in a bubblewrap sandbox |
+| 6. User experience | Desktop shell, AI everywhere in it, settings, notifications, device manager, agent workspace, robotics dashboard | The HANNAH web/desktop app (chat, voice, agents, Devices, Robots, Robot OS screens) | GNOME integration (Super+Space, autostart, file-manager actions), and the app's "This computer" screen |
+
+The web app, server, mobile apps and SDK stay what they are and become interfaces to this platform: the server is the cloud (or self-hosted) control plane, the desktop app is the OS's AI interface, the phone is a companion, and the SDK is how developers extend it.
+
+### How a request to the operating system travels
+
+```
+"Find which application is using the most RAM"           (desktop app, Super+Space, or `hannah-os ask`)
+  → Intelligence Service, running as you                  ($XDG_RUNTIME_DIR/hannah/intelligence.sock)
+      1 understand · 2 capabilities needed · 3 inspect the system with read-only actions
+      4 a structured plan, each step an allowlisted action · 5 permission · 6 risk · 7 approval if needed
+  → the privileged-operation broker (root)                (/run/hannah/broker.sock; the kernel says who you are)
+      8 the action's schema, the rule for its risk, polkit's password prompt when the risk needs it,
+        argv with no shell, as you or as root
+      9 verified by reading the system back · audit record in a hash chain
+  → 10 a report in plain words
+```
+
+No model and no agent gets a shell or root. A model can only propose allowlisted actions; the broker checks every one again, and robot or machine motion is never run by it at all: that goes through the robot's own safety chain.
