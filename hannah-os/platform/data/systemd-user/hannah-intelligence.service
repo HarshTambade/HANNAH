@@ -1,0 +1,39 @@
+# HANNAH OS Intelligence Service: one per signed-in user (systemctl --user).
+# It creates its own socket at $XDG_RUNTIME_DIR/hannah/intelligence.sock (0600)
+# and talks to the root broker over /run/hannah/broker.sock as this user.
+[Unit]
+Description=HANNAH OS Intelligence Service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 -m hannah_os.intelligence
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=2
+WatchdogSec=30
+TimeoutStopSec=10
+UMask=0077
+
+# Sandboxing that a user manager can apply without extra privileges. Mount
+# namespacing (ProtectSystem=, ProtectHome=, PrivateTmp=) needs PrivateUsers=
+# in a user unit, which would hide the caller's real uid from polkit, so it
+# isn't used; the service only writes ~/.local/share/hannah, ~/.local/state/hannah
+# and its runtime directory, all 0700.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# Unix sockets for the broker and this service; IP only for a configured model endpoint.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CPUWeight=50
+MemoryHigh=512M
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,259 @@
+"""hannah-os: HANNAH OS from the terminal.
+
+    hannah-os ask "is my computer overheating"   plan, approve on the terminal, report
+    hannah-os plans | status | summary | devices | apps | catalog | models
+    hannah-os memory list|remember|forget|export
+    hannah-os audit [--verify]
+
+Talks to the user's Intelligence Service when it's running. When it isn't,
+the same pipeline runs in this process, connected to the broker's socket, so
+nothing is lost but the plan history between runs is the only memory of it.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from typing import Any, Callable, List, Optional
+
+from . import api, rpc
+
+RISK_LABEL = {"read": "reads only", "user": "changes your files/session", "privileged": "needs admin password",
+              "destructive": "can't be undone; admin password", "hardware": "drives a device; admin password",
+              "safety-critical": "robot motion; handed off"}
+
+
+class Backend:
+    """The Intelligence Service over its socket, or the pipeline in this process."""
+
+    def __init__(self, socket_path: Optional[str] = None, in_process: Optional[Callable[[], Any]] = None):
+        self.socket_path = socket_path or api.intelligence_socket()
+        self._make_local = in_process
+        self._local = None
+        self.mode = "service"
+        try:
+            rpc.call(self.socket_path, "intelligence.hello", timeout=10)
+        except (OSError, rpc.RpcError):
+            self.mode = "in-process"
+
+    def local(self):
+        if self._local is None:
+            if self._make_local is not None:
+                self._local = self._make_local()
+            else:
+                from .intelligence.link import BrokerLink
+                from .intelligence.pipeline import Intelligence
+                from .intelligence import config as configuration
+                from .memory import Memory
+                try:
+                    memory = Memory()
+                except Exception:  # an unwritable home still lets the user plan
+                    memory = None
+                self._local = Intelligence(BrokerLink(), configuration.load(), memory)
+        return self._local
+
+    def call(self, method: str, params: Optional[dict] = None) -> Any:
+        params = params or {}
+        if self.mode == "service":
+            return rpc.call(self.socket_path, method, params, timeout=900)
+        from .intelligence.server import handlers
+        intelligence = self.local()
+        table = handlers(intelligence, intelligence.memory)
+        context = rpc.Context(peer=rpc.PeerCredentials(os.getuid(), os.getgid(), os.getpid()), server=None)  # type: ignore[arg-type]
+        return table[method](context, params)
+
+
+def _print_json(value: Any, out) -> None:
+    out.write(json.dumps(value, indent=2, sort_keys=True, default=str) + "\n")
+
+
+def render_plan(plan: dict) -> str:
+    lines = [f"Understood: {plan.get('understood')}", f"Planned by: {plan.get('source')}   Plan: {plan.get('id')}   Status: {plan.get('status')}"]
+    if plan.get("capabilities"):
+        lines.append("Needs: " + ", ".join(plan["capabilities"]))
+    for item in plan.get("inspected") or []:
+        state = "error: " + str((item.get("error") or {}).get("message")) if item.get("error") else "ok"
+        lines.append(f"  looked at {item['action']} ({state})")
+    if plan.get("answer"):
+        lines += ["", plan["answer"]]
+    if plan.get("steps"):
+        lines.append("")
+        lines.append("Steps:")
+        for step in plan["steps"]:
+            mark = "*" if step.get("needsApproval") else " "
+            params = ", ".join(f"{k}={v}" for k, v in (step.get("params") or {}).items() if k != "password") or "-"
+            if "password" in (step.get("params") or {}):
+                params += ", password=•••"
+            lines.append(f" {mark}{step['index'] + 1}. {step.get('title')} [{step['action']}] ({params})")
+            lines.append(f"     risk: {step.get('risk')} ({RISK_LABEL.get(step.get('risk'), '')}); status: {step.get('status')}")
+            if step.get("why"):
+                lines.append(f"     why: {step['why']}")
+            reason = (step.get("error") or {}).get("message")
+            if reason:
+                lines.append(f"     {reason}")
+    if plan.get("notes") and plan.get("status") == "proposed":
+        lines.append("")
+        lines += [f"Note: {note}" for note in plan["notes"]]
+    if plan.get("report") and plan.get("status") != "proposed":
+        lines += ["", "Report:", plan["report"]]
+    return "\n".join(lines)
+
+
+def cmd_ask(backend: Backend, args, out, ask: Callable[[str], str]) -> int:
+    params = {"text": " ".join(args.text), "cwd": os.getcwd()}
+    if args.workspace:
+        params["workspace"] = args.workspace
+    plan = backend.call("intelligence.ask", params)
+    if args.json:
+        _print_json(plan, out)
+    else:
+        out.write(render_plan(plan) + "\n")
+    if not plan.get("approvable"):
+        return 0 if plan.get("status") in ("done", "proposed") else 1
+    pending = [s for s in plan["steps"] if s.get("needsApproval")]
+    if args.yes:
+        answer = "y"
+    elif args.json:
+        return 0
+    else:
+        names = ", ".join(str(s["index"] + 1) for s in pending)
+        answer = ask(f"\nRun step(s) {names}? Privileged steps then ask for an administrator's password. [y/N] ")
+    if answer.strip().lower() not in ("y", "yes"):
+        backend.call("intelligence.cancel", {"plan_id": plan["id"]})
+        out.write("Cancelled; nothing was run.\n")
+        return 0
+    final = backend.call("intelligence.approve", {"plan_id": plan["id"], "plan_hash": plan["hash"]})
+    if args.json:
+        _print_json(final, out)
+    else:
+        out.write("\nReport:\n" + (final.get("report") or "") + "\n")
+    return 0 if final.get("status") == "done" else 1
+
+
+def _broker():
+    from .intelligence.link import BrokerLink
+    return BrokerLink()
+
+
+def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] = input, backend: Optional[Backend] = None,
+         broker=None) -> int:
+    out = out or sys.stdout
+    parser = argparse.ArgumentParser(prog="hannah-os", description="HANNAH OS from the terminal.")
+    parser.add_argument("--json", action="store_true", help="print JSON")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p_ask = sub.add_parser("ask", help="ask HANNAH to do something")
+    p_ask.add_argument("text", nargs="+")
+    p_ask.add_argument("--json", action="store_true", dest="ask_json")
+    p_ask.add_argument("--yes", "-y", action="store_true", help="approve without asking (polkit still asks for passwords)")
+    p_ask.add_argument("--workspace")
+    p_plans = sub.add_parser("plans", help="recent plans and reports")
+    p_plans.add_argument("--limit", type=int, default=10)
+    for name, text in (("status", "the services' state"), ("summary", "the system's state"), ("devices", "connected hardware"),
+                       ("apps", "installed apps and skills"), ("catalog", "every action the broker allows"),
+                       ("models", "which local models fit this computer")):
+        sub.add_parser(name, help=text)
+    p_mem = sub.add_parser("memory", help="OS memory")
+    msub = p_mem.add_subparsers(dest="memory_command", required=True)
+    p_list = msub.add_parser("list")
+    p_list.add_argument("--workspace", default="default")
+    p_list.add_argument("--kind")
+    p_rem = msub.add_parser("remember")
+    p_rem.add_argument("kind")
+    p_rem.add_argument("text", nargs="+")
+    p_rem.add_argument("--workspace", default="default")
+    p_forget = msub.add_parser("forget")
+    p_forget.add_argument("id", type=int)
+    msub.add_parser("export")
+    p_audit = sub.add_parser("audit", help="the broker's audit log")
+    p_audit.add_argument("--verify", action="store_true")
+    p_audit.add_argument("--limit", type=int, default=30)
+    args = parser.parse_args(argv)
+    as_json = args.json = bool(args.json or getattr(args, "ask_json", False))
+    try:
+        if args.command in ("audit", "catalog"):
+            link = broker or _broker()
+            if args.command == "catalog":
+                catalog = link.catalog(refresh=True)
+                if as_json:
+                    _print_json([entry.data for entry in catalog.all()], out)
+                else:
+                    if catalog.source != "broker":
+                        out.write("(The broker isn't reachable; this is the built-in catalog.)\n")
+                    for entry in catalog.all():
+                        flag = "" if entry.available else f"  [unavailable: {', '.join(entry.missing)}]"
+                        out.write(f"{entry.id:28} {entry.risk:15} {entry.title}{flag}\n")
+                return 0
+            value = link.audit_verify() if args.verify else link.audit(limit=args.limit)
+            if as_json or args.verify:
+                _print_json(value, out)
+            else:
+                records = value.get("records", value) if isinstance(value, dict) else value
+                for record in records or []:
+                    out.write(f"#{record.get('seq')} {record.get('event')} {record.get('action', '')} "
+                              f"{record.get('outcome', record.get('status', ''))}\n")
+            return 0
+        backend = backend or Backend()
+        if args.command == "ask":
+            return cmd_ask(backend, args, out, ask)
+        if args.command == "plans":
+            plans = backend.call("intelligence.plans", {"limit": args.limit})["plans"]
+            if as_json:
+                _print_json(plans, out)
+            for plan in [] if as_json else plans:
+                out.write(f"{plan.get('id')}  {plan.get('status'):9}  {plan.get('request')}\n")
+            return 0
+        if args.command == "status":
+            hello = backend.call("intelligence.hello")
+            hello["intelligenceService"] = "running" if backend.mode == "service" else "not running (used in-process)"
+            if as_json:
+                _print_json(hello, out)
+            else:
+                out.write(f"Intelligence Service: {hello['intelligenceService']}\nPrivacy: {hello['privacy']}\n"
+                          f"Planner: {hello['planner']}\nBroker: {'reachable' if hello['broker']['reachable'] else 'not reachable'} ({hello['broker']['socket']})\n")
+                for model in hello.get("models", []):
+                    out.write(f"Model ({model['role']}): {model['model']} at {model['endpoint']} — {'reachable' if model['reachable'] else 'not reachable'}\n")
+                for note in hello.get("notes", []):
+                    out.write(f"Note: {note}\n")
+            return 0
+        if args.command == "memory":
+            method, params = {
+                "list": ("memory.list", lambda: {"workspace": args.workspace, "kind": args.kind}),
+                "remember": ("memory.remember", lambda: {"kind": args.kind, "text": " ".join(args.text), "workspace": args.workspace}),
+                "forget": ("memory.forget", lambda: {"id": args.id}),
+                "export": ("memory.export", lambda: {}),
+            }[args.memory_command]
+            value = backend.call(method, params())
+            if args.memory_command == "list" and not as_json:
+                for item in value["memories"]:
+                    out.write(f"{item['id']:5}  {item['kind']:11}  {item['text']}\n")
+            else:
+                _print_json(value, out)
+            return 0
+        method = {"summary": "system.summary", "devices": "devices.list", "apps": "apps.list", "models": "models.recommend"}[args.command]
+        value = backend.call(method)
+        if args.command == "models" and not as_json:
+            for item in value.get("recommendations", []):
+                out.write(f"{item['model']:28} runs on {item['runsOn']:7} approx {item['approxMemory'] / 1024 ** 3:.1f} GB  — " + "; ".join(item["reasons"]) + "\n")
+            for item in value.get("wontFit", []):
+                out.write(f"won't fit: {item['model']}: {item['reason']}\n")
+            for note in value.get("notes", []):
+                out.write(f"Note: {note}\n")
+            for server in value.get("servers", []):
+                out.write(f"Running: {server['server']} at {server['endpoint']} with {', '.join(server['models']) or 'no models'}\n")
+        else:
+            _print_json(value, out)
+        return 0
+    except rpc.RpcError as error:
+        sys.stderr.write(f"hannah-os: {error.message} ({error.code})\n")
+        return 2
+    except Exception as error:
+        from .intelligence.link import BrokerUnavailable
+        if isinstance(error, BrokerUnavailable):
+            sys.stderr.write(f"hannah-os: {error}\n")
+            return 2
+        raise
+
+
+if __name__ == "__main__":
+    sys.exit(main())
