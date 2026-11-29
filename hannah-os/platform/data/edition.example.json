@@ -1,0 +1,9 @@
+{
+  "edition": "desktop",
+  "image_based": true,
+  "version": "26.04.1",
+  "base": "ubuntu-26.04",
+  "channel": "stable",
+  "installed_at": 1764400000,
+  "installed_to": "/dev/nvme0n1"
+}

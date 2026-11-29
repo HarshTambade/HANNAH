@@ -1,0 +1,7 @@
+22 1 259:2 / / ro,relatime shared:1 - ext4 /dev/nvme0n1p2 ro
+23 22 259:2 /usr /usr ro,relatime shared:2 - ext4 /dev/nvme0n1p2 ro
+24 22 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+25 22 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+30 22 259:4 / /var rw,relatime shared:5 - ext4 /dev/nvme0n1p4 rw
+31 22 0:41 / /etc rw,relatime shared:6 - overlay overlay rw,lowerdir=/usr/share/factory/etc,upperdir=/var/lib/hannah/etc-overlay/upper,workdir=/var/lib/hannah/etc-overlay/work
+32 22 259:1 / /efi rw,relatime shared:8 - vfat /dev/nvme0n1p1 rw,fmask=0077,dmask=0077

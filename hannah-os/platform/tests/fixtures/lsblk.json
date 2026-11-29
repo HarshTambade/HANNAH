@@ -1,0 +1,170 @@
+{
+   "blockdevices": [
+      {
+         "name": "loop0",
+         "path": "/dev/loop0",
+         "size": 2147483648,
+         "type": "loop",
+         "tran": null,
+         "rm": false,
+         "ro": true,
+         "mountpoints": [
+             "/run/hannah-live/root"
+         ],
+         "model": null,
+         "serial": null
+      },{
+         "name": "sda",
+         "path": "/dev/sda",
+         "size": 64023257088,
+         "type": "disk",
+         "tran": "usb",
+         "rm": true,
+         "ro": false,
+         "mountpoints": [
+             null
+         ],
+         "model": "SanDisk Extreme  ",
+         "serial": "4C530001230714117513",
+         "children": [
+            {
+               "name": "sda1",
+               "path": "/dev/sda1",
+               "size": 536870912,
+               "type": "part",
+               "tran": null,
+               "rm": true,
+               "ro": false,
+               "mountpoints": [
+                   "/efi"
+               ],
+               "model": null,
+               "serial": null
+            },{
+               "name": "sda2",
+               "path": "/dev/sda2",
+               "size": 4294967296,
+               "type": "part",
+               "tran": null,
+               "rm": true,
+               "ro": false,
+               "mountpoints": [
+                   "/usr"
+               ],
+               "model": null,
+               "serial": null
+            }
+         ]
+      },{
+         "name": "sdb",
+         "path": "/dev/sdb",
+         "size": 16008609792,
+         "type": "disk",
+         "tran": "usb",
+         "rm": true,
+         "ro": false,
+         "mountpoints": [
+             null
+         ],
+         "model": "Cruzer Blade",
+         "serial": "4C530399920122110395"
+      },{
+         "name": "sr0",
+         "path": "/dev/sr0",
+         "size": 1073741312,
+         "type": "rom",
+         "tran": "sata",
+         "rm": true,
+         "ro": false,
+         "mountpoints": [
+             null
+         ],
+         "model": "HL-DT-ST DVDRAM GP65NB60",
+         "serial": "KZ5H1A23456"
+      },{
+         "name": "zram0",
+         "path": "/dev/zram0",
+         "size": 8589934592,
+         "type": "disk",
+         "tran": null,
+         "rm": false,
+         "ro": false,
+         "mountpoints": [
+             "[SWAP]"
+         ],
+         "model": null,
+         "serial": null
+      },{
+         "name": "nvme0n1",
+         "path": "/dev/nvme0n1",
+         "size": 512110190592,
+         "type": "disk",
+         "tran": "nvme",
+         "rm": false,
+         "ro": false,
+         "mountpoints": [
+             null
+         ],
+         "model": "Samsung SSD 980 PRO 500GB",
+         "serial": "S5GXNX0T123456A",
+         "children": [
+            {
+               "name": "nvme0n1p1",
+               "path": "/dev/nvme0n1p1",
+               "size": 512110190592,
+               "type": "part",
+               "tran": "nvme",
+               "rm": false,
+               "ro": false,
+               "mountpoints": [
+                   null
+               ],
+               "model": null,
+               "serial": null
+            }
+         ]
+      },{
+         "name": "nvme1n1",
+         "path": "/dev/nvme1n1",
+         "size": 1000204886016,
+         "type": "disk",
+         "tran": "nvme",
+         "rm": false,
+         "ro": false,
+         "mountpoints": [
+             null
+         ],
+         "model": "WD_BLACK SN850X 1000GB",
+         "serial": "23170D800123",
+         "children": [
+            {
+               "name": "nvme1n1p1",
+               "path": "/dev/nvme1n1p1",
+               "size": 1000203837440,
+               "type": "part",
+               "tran": "nvme",
+               "rm": false,
+               "ro": false,
+               "mountpoints": [
+                   "/media/data"
+               ],
+               "model": null,
+               "serial": null
+            }
+         ]
+      },{
+         "name": "sdc",
+         "path": "/dev/sdc",
+         "size": 256060514304,
+         "type": "disk",
+         "tran": "sata",
+         "rm": false,
+         "ro": true,
+         "mountpoints": [
+             null
+         ],
+         "model": "WriteProtected SSD",
+         "serial": "WP123"
+      }
+   ]
+}
