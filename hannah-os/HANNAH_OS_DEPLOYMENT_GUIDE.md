@@ -50,11 +50,11 @@ Each built-in device adapter runs in a child process, and discovery commands use
 
 | Profile | Base | For |
 |---|---|---|
-| HANNAH OS Desktop/Edge | Ubuntu Server 24.04 LTS | A mini PC or single-board computer as the household's hub |
-| HANNAH OS Robotics | Ubuntu Server 24.04 LTS, ROS 2 Jazzy | A robot's own computer |
-| HANNAH OS IoT Gateway | Ubuntu Core 24 | A small unattended box that only runs the hub |
-| HANNAH OS Industrial Edge | Ubuntu Core 24 | A gateway on a plant network |
-| HANNAH OS Developer Edition | Ubuntu Server 24.04 LTS | Building and testing integrations |
+| HANNAH OS Desktop/Edge | Ubuntu 26.04 LTS | A mini PC or single-board computer as the household's hub |
+| HANNAH OS Robotics | Ubuntu 26.04 LTS, ROS 2 Lyrical Luth | A robot's own computer |
+| HANNAH OS IoT Gateway | Ubuntu 26.04 LTS image, or Ubuntu Core 26 | A small unattended box that only runs the hub |
+| HANNAH OS Industrial Edge | Ubuntu 26.04 LTS image, or Ubuntu Core 26 | A gateway on a plant network |
+| HANNAH OS Developer Edition | Ubuntu 26.04 LTS | Building and testing integrations |
 
 ```sh
 python3 hannah-os/tools/image_manifest.py --check         # the description is consistent
@@ -63,9 +63,9 @@ python3 hannah-os/tools/image_manifest.py iot-gateway     # what would go into t
 
 What a build would use, when there is a Linux machine to build on:
 
-- Ubuntu Server profiles: a stock image for the board, with `hannah-os/images/first-boot/user-data.yaml` as its cloud-init user data and the runtime and the unit file copied in.
-- Ubuntu Core profiles: `snapcraft` in `hannah-os/images/snap`, then `ubuntu-image` with a model that includes the snap.
-- A Yocto build is not described. It is the case for one specific board, when there is one.
+- Each profile maps to an edition in `hannah-os/images/editions.json`, built as a disk image with mkosi by `hannah-os/images/build.sh --edition <desktop|developer|robot|iot|industrial> --board <uefi-x86-64|uefi-arm64|rpi>` (`--dry-run` assembles the project on any system and builds nothing). The output is `hannah-os-<edition>_<version>.raw`; `hannah-os/images/scripts/qemu-smoke.sh` is the boot check. The decisions are in `hannah-os/adr/`.
+- Ubuntu Core 26 form of IoT and Industrial: `snapcraft` in `hannah-os/images/snap`, then `ubuntu-image` with a model from `hannah-os/images/ubuntu-core` (`hannah-os/adr/0003-ubuntu-core-26.md`). A signed model needs a brand account, which does not exist.
+- Yocto: only for one specific board with a vendor BSP; `hannah-os/images/yocto/meta-hannah` is a starting layer, not built (`hannah-os/adr/0004-yocto.md`).
 
 No board is listed as supported. A board is added to `validatedHardware` only with a record of booting it; a test fails otherwise.
 

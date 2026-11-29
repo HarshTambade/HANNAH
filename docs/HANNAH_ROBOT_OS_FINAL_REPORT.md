@@ -27,8 +27,8 @@ Implementation root: `robot-os/`. Required tracking docs are at the repository r
 | Item | Decision / status |
 |---|---|
 | Custom kernel | **Not built.** No new kernel written, by design. |
-| Dev/Robotics base | Ubuntu Server 24.04 LTS (ROS 2 Jazzy target), profile definitions only. |
-| Unattended/industrial base | Ubuntu Core 24 evaluated; profile scaffold only. |
+| Dev/Robotics base | Ubuntu 26.04 LTS with ROS 2 Lyrical Luth (moved from Debian 13, `hannah-os/adr/0005-robot-os-moves-to-ubuntu-26.04.md`); defined, not built or booted. |
+| Unattended/industrial base | Ubuntu Core 26 as a second form for the IoT and Industrial editions (`hannah-os/adr/0003-ubuntu-core-26.md`); not built. |
 | Yocto/OpenEmbedded | Deferred until a specific board family is validated. |
 | Init/service manager | systemd units written (`robot-os/systemd/`); not started on a Linux host here. |
 | Image manifests | 5 profiles in `robot-os/image-profiles/profiles.json`, validated. |

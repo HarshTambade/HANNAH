@@ -15,7 +15,7 @@ Rule: Never mark planned/mocked/untested features as VERIFIED. Physical commissi
 | # | Requirement | Status | Verification level | Evidence | Notes |
 |---|---|---|---|---|---|
 | 1.1 | Define service boundaries and safety boundary | IMPLEMENTED | design/code | architecture, safety gateway, motor manager | Runtime IPC/orchestration still partial |
-| 1.2 | OS foundation selection and target profiles | IMPLEMENTED | design/static | architecture, `robot-os/image-profiles/profiles.json` | Ubuntu Server 24.04 dev; Core/Yocto evaluated |
+| 1.2 | OS foundation selection and target profiles | IMPLEMENTED | design/static | architecture, `robot-os/image-profiles/profiles.json` | Ubuntu 26.04 LTS (robot edition of HANNAH OS); Core 26/Yocto per ADR; not built |
 | 1.3 | Boot sequence and READY conditions | VERIFIED (unit) | unit/smoke | `services/health.py`, `ready` CLI, `test_ready_marker.py` | READY marker only with required service statuses; boot integration not validated on Linux |
 
 ## Phase 2 — Linux Foundation

@@ -40,8 +40,8 @@
 
 | Option | Evaluation | Decision |
 |---|---|---|
-| Ubuntu Server 24.04 LTS | Best for dev/ROS2 Jazzy compatibility, broad hardware support, systemd, apt, debugging | **Selected for Desktop/Edge, Robotics dev, Developer profiles** |
-| Ubuntu Core 24 | Immutable/transactional updates, snap confinement, secure boot on supported hardware; more packaging work | **Selected target for IoT Gateway/Industrial unattended profiles; image build blocked until Linux build host/snapcraft available** |
+| Ubuntu 26.04 LTS | ROS 2 Lyrical Luth Tier 1 (amd64, arm64), broad hardware support, systemd, apt, debugging. Replaced Debian 13 for the Robot OS image (`hannah-os/adr/0005-robot-os-moves-to-ubuntu-26.04.md`) | **Selected for Desktop, Developer and Robot editions; the image is defined, not built or booted** |
+| Ubuntu Core 26 | Immutable/transactional updates, snap confinement, secure boot on supported hardware; more packaging work | **Second form for the IoT and Industrial editions (`hannah-os/adr/0003-ubuntu-core-26.md`); not built; a signed model is blocked on a brand account** |
 | Yocto/OpenEmbedded | Maximum control for board-specific embedded images; high maintenance | **Deferred for specific board-family products after validated target exists** |
 
 Version choices are based on project knowledge as of 2026-11-22/23 and must be re-checked against upstream release pages before first image build.

@@ -14,13 +14,13 @@ Status: INITIAL/UNVALIDATED. No physical hardware has been validated in this ses
 
 | Profile | Arch | Base OS | Status | Evidence | Notes |
 |---|---|---|---|---|---|
-| robotos-dev-x86_64 | amd64 | Ubuntu Server 24.04 LTS | EXPERIMENTAL | build definitions only | No image build/boot run |
-| robotos-dev-arm64 | arm64 | Ubuntu Server 24.04 LTS | EXPERIMENTAL | build definitions only | No image build/boot run |
-| robotos-rpi5-arm64 | arm64 | Ubuntu Server 24.04 LTS / Core eval | NOT_SUPPORTED | — | Requires board validation |
-| robotos-rpi5-arm64 | arm64 | Ubuntu Server 24.04 LTS eval | NOT_SUPPORTED | profile entry added | Requires board/BSP validation and boot test |
-| robotos-industrial-x86_64 | amd64 | Ubuntu Core 24 eval | NOT_SUPPORTED | profile entry added | Requires transactional update validation on target |
+| robotos-dev-x86_64 | amd64 | Ubuntu 26.04 LTS | EXPERIMENTAL | build definitions only | No image build/boot run |
+| robotos-dev-arm64 | arm64 | Ubuntu 26.04 LTS | EXPERIMENTAL | build definitions only | No image build/boot run |
+| robotos-rpi5-arm64 | arm64 | Ubuntu 26.04 LTS (linux-raspi) | NOT_SUPPORTED | — | Requires board validation |
+| robotos-rpi5-arm64 | arm64 | Ubuntu 26.04 LTS eval | NOT_SUPPORTED | profile entry added | Requires board/BSP validation and boot test |
+| robotos-industrial-x86_64 | amd64 | Ubuntu 26.04 LTS, real-time kernel | NOT_SUPPORTED | profile entry added | Requires transactional update validation on target |
 | robotos-jetson-orin-arm64 | arm64 | Ubuntu/NVIDIA L4T-based eval | NOT_SUPPORTED | profile entry added | Requires Jetson-specific BSP validation |
-| robotos-industrial-x86_64 | amd64 | Ubuntu Core 24 eval | NOT_SUPPORTED | — | Requires transactional update validation |
+| robotos-industrial-x86_64 | amd64 | Ubuntu 26.04 LTS, real-time kernel | NOT_SUPPORTED | — | Requires transactional update validation |
 
 ## Motor controllers
 

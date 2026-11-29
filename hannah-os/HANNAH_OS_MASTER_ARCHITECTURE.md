@@ -90,31 +90,31 @@ Two older pieces are left as they are: `client/src/services/HardwareAdapter.ts` 
 
 ## 5. The operating-system foundation
 
-HANNAH does not write a kernel. A HANNAH OS image would be an established Linux system with HANNAH Edge installed, enabled and locked down. Three foundations were evaluated on paper; **none has been built**.
+HANNAH does not write a kernel. A HANNAH OS image is an established Linux system with HANNAH installed, enabled and locked down. Three foundations were evaluated, and the decisions are recorded in [`adr/`](./adr/) (0001 foundation, 0002 image builder, 0003 Ubuntu Core 26, 0004 Yocto, 0005 Robot OS, 0009 editions). The images are defined in [`images/`](./images/); **none has been built or booted**.
 
 | | Ubuntu Server LTS | Ubuntu Core | Yocto / OpenEmbedded |
 |---|---|---|---|
 | What it is | A general Linux distribution with standard packages | A minimal, immutable system made of confined snaps | A toolkit for building a tailored Linux image for one hardware target |
 | Hardware and drivers | Widest support on PCs and common ARM boards | The boards Canonical or a vendor provides images for | Whatever the board's vendor supplies a layer for; widest for embedded silicon |
-| ROS 2 | The platform ROS 2 Jazzy is built for (24.04) | Through snaps; more work to package | Through a community layer; the most work |
-| Updates | Package updates; no rollback by itself | Transactional, with automatic rollback when a new revision fails | Whatever update system is added to the image |
+| ROS 2 | ROS 2 Lyrical Luth is Tier 1 on 26.04 (amd64, arm64) | Through snaps; more work to package | Through a community layer; the most work |
+| Updates | Package updates; no rollback by itself (HANNAH's mkosi images add A/B root slots with systemd-sysupdate and boot counting) | Transactional, with automatic rollback when a new revision fails | Whatever update system is added to the image |
 | Security posture | A normal system to harden | Read-only base, confined applications; secure boot and disk encryption on supported hardware | As built |
 | Effort to maintain | Low | Medium: everything is a snap | High: HANNAH would own a distribution |
-| Good for | Development, robots, a household hub | An unattended gateway that must update itself safely | A product on one board family, later |
+| Good for | Desktops, development, robots, a household hub | An unattended gateway that must update itself safely | A product on one board family with a vendor BSP, later |
 
-The choice per image profile (`hannah-os/images/profiles.json`):
+The choice per edition (`hannah-os/images/editions.json`; `hannah-os/images/profiles.json` keeps the five original profile ids and maps each to an edition):
 
-| Profile | Base | Why |
+| Edition | Base | Why |
 |---|---|---|
-| Desktop/Edge | Ubuntu Server 24.04 LTS | Works on the most hardware; easiest to debug |
-| Robotics | Ubuntu Server 24.04 LTS | ROS 2 Jazzy's supported platform |
-| IoT Gateway | Ubuntu Core 24 | Unattended; transactional updates and rollback come with the base |
-| Industrial Edge | Ubuntu Core 24 | As the gateway. A Yocto image is the case for one specific board, when there is one |
-| Developer Edition | Ubuntu Server 24.04 LTS | As Desktop/Edge, with build tools and the simulators |
+| Desktop | Ubuntu 26.04 LTS ("resolute", Linux 7.0), GNOME 50 | Works on the most hardware; easiest to debug |
+| Developer | Ubuntu 26.04 LTS | As Desktop, with build tools, ROS 2 Lyrical and the simulators |
+| Robot (HANNAH Robot OS) | Ubuntu 26.04 LTS, ROS 2 Lyrical ros-base + Nav2 | ROS 2 Lyrical's Tier 1 platform; moved from Debian 13 (ADR 0005). Ubuntu's real-time kernel is optional and its availability outside Ubuntu Pro is unverified |
+| IoT | Ubuntu 26.04 LTS image; Ubuntu Core 26 as a second form | Unattended; the Core form brings transactional snap updates and rollback for operators who want them |
+| Industrial | Ubuntu 26.04 LTS image; Ubuntu Core 26 as a second form | As IoT. A Yocto image is the case for one specific board with a vendor BSP, when there is one (`images/yocto/meta-hannah` is a starting layer, not built) |
 
-All five carry the same core, byte for byte (a test checks this). Development happens on an ordinary computer: a custom embedded distribution now would make everything slower and prove nothing yet.
+Every edition is built by one tool, `images/build.sh --edition <id> --board <uefi-x86-64|uefi-arm64|rpi>`, with mkosi: unified kernel images, systemd-boot with boot counting, and A/B root slots updated by systemd-sysupdate. All five carry the same core, byte for byte (a test checks this). The Ubuntu Core 26 form also needs a HANNAH brand account to sign its model, which does not exist. Development happens on an ordinary computer: a custom embedded distribution now would make everything slower and prove nothing yet.
 
-Version choices were made on 2026-11-22 from general knowledge of these projects, not from a build. They must be re-checked against the projects' own pages when the first image is built.
+Version choices were made on 2026-11-29 from general knowledge of these projects, not from a build (pinned in `images/mkosi/VERSIONS`). They must be re-checked against the projects' own pages when the first image is built.
 
 ## 6. Decisions
 

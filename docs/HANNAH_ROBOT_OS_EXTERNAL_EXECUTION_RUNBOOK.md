@@ -14,7 +14,7 @@ This runbook is for the owner/operator who has the build environment, keys, revi
 
 ## RB2 — Linux build host, image build and boot
 
-**Owner provides:** a Linux build host or self-hosted CI runner with mkosi (the version in `robot-os/images/mkosi/VERSIONS`), `qemu-system-x86_64` and OVMF (and `qemu-system-aarch64` with AAVMF for ARM profiles), root/sudo, and enough disk space.
+**Owner provides:** a Linux build host or self-hosted CI runner with mkosi (the version in `hannah-os/images/mkosi/VERSIONS`), `qemu-system-x86_64` and OVMF (and `qemu-system-aarch64` with AAVMF for ARM profiles), root/sudo, and enough disk space.
 
 ### Steps
 
@@ -30,7 +30,7 @@ ls -lh /tmp/hannah-image/output/
 Boot the image headless; it passes only when the serial console reports READY:
 
 ```bash
-robot-os/images/scripts/qemu-smoke.sh /tmp/hannah-image/output/hannah-robot-os_*.raw --arch x86_64 --log RB2-serial-console.log
+robot-os/images/scripts/qemu-smoke.sh /tmp/hannah-image/output/hannah-os-robot_*.raw --arch x86_64 --log RB2-serial-console.log
 ```
 
 CI equivalent: `.github/workflows/robot-os-image-ci.yml` on an Ubuntu runner.
