@@ -14,9 +14,11 @@ from typing import Any, Callable, Dict, Optional
 
 from .. import api, rpc, service
 from ..memory import KINDS, Memory, SecretRejected
+from ..memory_sync import SyncError
 from . import config as configuration
 from .link import BrokerLink
 from .pipeline import Intelligence
+from .voice import VoiceError
 
 log = logging.getLogger("hannah_os.intelligence")
 
@@ -50,24 +52,61 @@ def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, 
         if kind not in KINDS:
             raise rpc.RpcError("bad-request", f"kind must be one of {', '.join(KINDS)}")
         try:
-            return need_memory().remember(_string(p, "text"), kind, p.get("workspace") or "default", source="user")
+            stored = need_memory().remember(_string(p, "text"), kind, p.get("workspace") or "default", source="user")
         except SecretRejected as error:
             raise rpc.RpcError("invalid-params", str(error))
         except ValueError as error:
             raise rpc.RpcError("bad-request", str(error))
+        intelligence.memory_changed()
+        return stored
 
     def forget(p):
         if not isinstance(p.get("id"), int) or isinstance(p.get("id"), bool):
             raise rpc.RpcError("bad-request", "id must be a memory's number.")
-        return {"forgotten": need_memory().forget(p["id"])}
+        forgotten = need_memory().forget(p["id"])
+        if forgotten:
+            intelligence.memory_changed()
+        return {"forgotten": forgotten}
+
+    def sync(p):
+        need_memory()
+        storage = intelligence.storage
+        try:
+            result = storage.sync()
+        except SyncError as error:
+            raise rpc.RpcError("failed", str(error))
+        except OSError as error:
+            raise rpc.RpcError("failed", f"The memory copy couldn't be written: {error.strerror or error}.")
+        return {**result, "status": storage.status()}
 
     def approve(p):
         steps = p.get("steps")
         return intelligence.approve(_string(p, "plan_id"), _string(p, "plan_hash"), steps)
 
+    def ask(p):
+        notify = p.get("notify", False)
+        if not isinstance(notify, bool):
+            raise rpc.RpcError("bad-request", "notify must be true or false.")
+        return intelligence.ask(_string(p, "text"), p.get("workspace") or "default", _string(p, "cwd", required=False),
+                                agent=_string(p, "agent", required=False), workflow=_string(p, "workflow", required=False),
+                                notify=notify)
+
+    def voice(fn):
+        def call(p):
+            try:
+                return fn(p)
+            except VoiceError as error:
+                raise rpc.RpcError(error.code, str(error))
+        return call
+
     table = {
         "intelligence.hello": lambda p: intelligence.hello(),
-        "intelligence.ask": lambda p: intelligence.ask(_string(p, "text"), p.get("workspace") or "default", _string(p, "cwd", required=False)),
+        "intelligence.ask": ask,
+        "intelligence.run_scheduled": lambda p: intelligence.run_scheduled(_string(p, "name")),
+        "intelligence.transcribe": voice(lambda p: intelligence.voice.transcribe(
+            _string(p, "path", required=False), _string(p, "audio", required=False), _string(p, "language", required=False))),
+        "intelligence.speak": voice(lambda p: intelligence.voice.speak(_string(p, "text"), _string(p, "output", required=False))),
+        "memory.sync": sync,
         "intelligence.approve": approve,
         "intelligence.cancel": lambda p: intelligence.cancel(_string(p, "plan_id")),
         "intelligence.plans": lambda p: {"plans": intelligence.plans(int(p.get("limit") or 20))},

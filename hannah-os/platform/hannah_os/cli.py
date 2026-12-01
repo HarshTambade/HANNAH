@@ -2,7 +2,9 @@
 
     hannah-os ask "is my computer overheating"   plan, approve on the terminal, report
     hannah-os plans | status | summary | devices | apps | catalog | models
-    hannah-os memory list|remember|forget|export
+    hannah-os memory list|remember|forget|export|sync
+    hannah-os voice transcribe FILE | speak TEXT --output FILE
+    hannah-os ask --scheduled NAME                what a scheduled request's timer runs
     hannah-os audit [--verify]
 
 Talks to the user's Intelligence Service when it's running. When it isn't,
@@ -100,10 +102,25 @@ def render_plan(plan: dict) -> str:
     return "\n".join(lines)
 
 
+def cmd_scheduled(backend: Backend, args, out) -> int:
+    """What a scheduled request's systemd user timer runs (intelligence/schedule.py); never asks anything."""
+    final = backend.call("intelligence.run_scheduled", {"name": args.scheduled})
+    if args.json:
+        _print_json(final, out)
+    else:
+        out.write((final.get("report") or "") + "\n")
+    return 0 if final.get("status") == "done" else 1
+
+
 def cmd_ask(backend: Backend, args, out, ask: Callable[[str], str]) -> int:
     params = {"text": " ".join(args.text), "cwd": os.getcwd()}
     if args.workspace:
         params["workspace"] = args.workspace
+    for key in ("agent", "workflow"):
+        if getattr(args, key, None):
+            params[key] = getattr(args, key)
+    if getattr(args, "notify", False):
+        params["notify"] = True
     plan = backend.call("intelligence.ask", params)
     if args.json:
         _print_json(plan, out)
@@ -186,6 +203,19 @@ def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] =
     p_ask.add_argument("--json", action="store_true", dest="ask_json")
     p_ask.add_argument("--yes", "-y", action="store_true", help="approve without asking (polkit still asks for passwords)")
     p_ask.add_argument("--workspace")
+    p_ask.add_argument("--notify", action="store_true", help="show a desktop notification when it finishes")
+    who = p_ask.add_mutually_exclusive_group()
+    who.add_argument("--agent", help="make the request for one of your agents (only its assigned skills may run)")
+    who.add_argument("--workflow", help="make the request for one of your workflows (only its assigned skills may run)")
+    p_ask.add_argument("--scheduled", metavar="NAME", help="run a scheduled request (what its systemd user timer runs)")
+    p_voice = sub.add_parser("voice", help="offline speech to text and text to speech")
+    vsub = p_voice.add_subparsers(dest="voice_command", required=True)
+    p_tr = vsub.add_parser("transcribe")
+    p_tr.add_argument("file", help="a 16 kHz WAV file")
+    p_tr.add_argument("--language")
+    p_sp = vsub.add_parser("speak")
+    p_sp.add_argument("text", nargs="+")
+    p_sp.add_argument("--output", required=True, help="the WAV file to write")
     p_plans = sub.add_parser("plans", help="recent plans and reports")
     p_plans.add_argument("--limit", type=int, default=10)
     for name, text in (("status", "the services' state"), ("summary", "the system's state"), ("devices", "connected hardware"),
@@ -204,6 +234,7 @@ def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] =
     p_forget = msub.add_parser("forget")
     p_forget.add_argument("id", type=int)
     msub.add_parser("export")
+    msub.add_parser("sync", help="update the private copy or the encrypted server copy (memory.storage)")
     p_audit = sub.add_parser("audit", help="the broker's audit log")
     p_audit.add_argument("--verify", action="store_true")
     p_audit.add_argument("--limit", type=int, default=30)
@@ -235,6 +266,19 @@ def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] =
         if args.command == "ask" and args.gui:  # the app takes it from here; no service needed
             return open_in_app(request_text(args.text, args.intent), opener)
         backend = backend or Backend()
+        if args.command == "ask" and args.scheduled:
+            return cmd_scheduled(backend, args, out)
+        if args.command == "voice":
+            if args.voice_command == "transcribe":
+                params = {"path": os.path.abspath(args.file)}
+                if args.language:
+                    params["language"] = args.language
+                value = backend.call("intelligence.transcribe", params)
+                out.write((json.dumps(value, indent=2) if as_json else value.get("text", "")) + "\n")
+            else:
+                value = backend.call("intelligence.speak", {"text": " ".join(args.text), "output": os.path.abspath(args.output)})
+                out.write((json.dumps(value, indent=2) if as_json else f"Wrote {value.get('path')}") + "\n")
+            return 0
         if args.command == "ask":
             text = request_text(args.text, args.intent)
             if not text:
@@ -267,6 +311,7 @@ def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] =
                 "remember": ("memory.remember", lambda: {"kind": args.kind, "text": " ".join(args.text), "workspace": args.workspace}),
                 "forget": ("memory.forget", lambda: {"id": args.id}),
                 "export": ("memory.export", lambda: {}),
+                "sync": ("memory.sync", lambda: {}),
             }[args.memory_command]
             value = backend.call(method, params())
             if args.memory_command == "list" and not as_json:
