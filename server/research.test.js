@@ -5,7 +5,7 @@
 // checked exactly. (Live runs against real providers are in docs/testing.)
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { authority, checkCitations, methodology, normalizeUrl, passagesOf, researchToDocument, runResearch } = require("./research/engine");
+const { authority, checkCitations, methodology, normalizeUrl, passagesOf, researchToDocument, robotsMatch, runResearch } = require("./research/engine");
 const { createProviders, providersFor } = require("./research/providers");
 const { createDocument } = require("./documents");
 
@@ -276,4 +276,20 @@ test("addresses, source kinds and passages", () => {
   const passages = passagesOf(`${"A sentence about one thing. ".repeat(40)}\n\n${"Another paragraph about something else entirely. ".repeat(10)}`);
   assert.ok(passages.length >= 3);
   assert.ok(passages.every((passage) => passage.length <= 1100));
+});
+
+test("robots.txt rules match by wildcard in one pass, so a site's rule can't stall the server", () => {
+  assert.equal(robotsMatch("/members/", "/members/rust"), true);
+  assert.equal(robotsMatch("/members/", "/blog"), false);
+  assert.equal(robotsMatch("/*.pdf$", "/files/a.pdf"), true);
+  assert.equal(robotsMatch("/*.pdf$", "/files/a.pdf?x=1"), false);
+  assert.equal(robotsMatch("/a*b*c", "/axxbyyc/z"), true);
+  assert.equal(robotsMatch("/a*b*c", "/axxcyyb"), false);
+  assert.equal(robotsMatch("/page$", "/page"), true);
+  assert.equal(robotsMatch("/page$", "/pages"), false);
+  assert.equal(robotsMatch("/*", "/"), true);
+  // As a regular expression (/a.*a.*…b) this backtracks for far longer than any test runs.
+  const started = Date.now();
+  assert.equal(robotsMatch(`/${"a*".repeat(30)}b`, `/${"a".repeat(2000)}`), false);
+  assert.ok(Date.now() - started < 1000);
 });
