@@ -248,8 +248,21 @@ def describe(action: str, result: Any) -> str:
     if action == "service.logs":
         lines = log_lines(result)
         return "Last log lines:\n" + "\n".join(f"  {line[:300]}" for line in lines[-5:]) if lines else "The log is empty."
-    if action in ("bluetooth.devices", "wifi.scan", "users.list", "devices.list", "apps.list", "apps.search", "skills.list"):
-        found = items(result, ("devices", "networks", "users", "apps", "results", "skills", "items"))
+    if action == "sessions.list":
+        found = [s for s in items(result, ("sessions", "items")) if isinstance(s, dict)]
+        if not found:
+            return "Nobody is signed in."
+        return f"{len(found)} session(s): " + ", ".join(
+            f"{s.get('user')} (session {s.get('session')}{', ' + str(s.get('tty') or s.get('seat')) if s.get('tty') or s.get('seat') else ''}"
+            f"{', ' + str(s.get('state')) if s.get('state') else ''})" for s in found[:8]) + "."
+    if action == "display.list" and isinstance(result, dict):
+        shown = [f"{d.get('connector')} ({d.get('preferredMode') or 'no modes'})" for d in result.get("displays") or [] if isinstance(d, dict)]
+        lights = [f"{b.get('name')} at {b.get('percent')}%" for b in result.get("backlights") or [] if isinstance(b, dict)]
+        text = ("Connected displays: " + ", ".join(shown) + ".") if shown else (result.get("reason") or "No display is connected.")
+        return text + (" Brightness: " + ", ".join(lights) + "." if lights else "")
+    if action in ("bluetooth.devices", "wifi.scan", "users.list", "devices.list", "apps.list", "apps.search", "skills.list",
+                  "network.connections", "containers.list"):
+        found = items(result, ("devices", "networks", "users", "apps", "results", "skills", "connections", "containers", "items"))
         if found:
             names = [str(_first(x, ("name", "ssid", "alias", "username", "id", "title")) or x) if isinstance(x, dict) else str(x) for x in found[:8]]
             return f"{len(found)} found: " + ", ".join(names) + ("…" if len(found) > 8 else "") + "."

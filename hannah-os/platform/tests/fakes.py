@@ -47,6 +47,11 @@ _IDS = [
     "hostname.set", "power.reboot", "power.poweroff", "users.create", "apps.install", "apps.remove", "apps.update",
     "devenv.prepare", "updates.apply", "recovery.rollback", "users.delete", "recovery.factory_reset",
     "gpio.set", "serial.write", "robot.mission.start", "robot.move",
+    "network.connections", "display.list", "sessions.list", "security.events", "containers.list",
+    "sessions.lock", "containers.create_toolbox", "containers.start", "containers.stop",
+    "network.up", "network.down", "network.set_dns", "network.set_static_ip", "network.set_dhcp", "network.hotspot",
+    "sessions.terminate", "users.set_groups", "containers.remove",
+    "bluetooth.power", "bluetooth.pair", "bluetooth.remove", "display.brightness",
 ]
 
 

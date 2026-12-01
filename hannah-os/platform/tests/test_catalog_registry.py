@@ -13,17 +13,22 @@ TYPES = {"string", "integer", "number", "boolean", "array", "object", "null"}
 EXPECTED = {
     Risk.READ: {"system.summary", "process.top", "service.status", "service.failed", "service.logs", "thermal.status",
                 "network.status", "wifi.scan", "bluetooth.devices", "audio.status", "power.status", "users.list",
-                "disk.usage", "devices.list", "time.status"},
+                "disk.usage", "devices.list", "time.status", "network.connections", "display.list", "sessions.list",
+                "security.events", "containers.list"},
     Risk.USER: {"process.stop", "bluetooth.connect", "bluetooth.disconnect", "audio.set_volume", "power.suspend",
-                "files.mkdir", "files.move", "files.organize"},
+                "files.mkdir", "files.move", "files.organize", "sessions.lock", "containers.create_toolbox",
+                "containers.start", "containers.stop"},
     Risk.PRIVILEGED: {"process.stop_any", "service.restart", "service.start", "service.stop", "wifi.connect",
-                      "wifi.disconnect", "hostname.set", "power.reboot", "power.poweroff", "users.create"},
-    Risk.DESTRUCTIVE: {"users.delete"},
-    Risk.HARDWARE: {"gpio.set", "serial.write"},
+                      "wifi.disconnect", "hostname.set", "power.reboot", "power.poweroff", "users.create",
+                      "network.up", "network.down", "network.set_dns", "network.set_static_ip", "network.set_dhcp",
+                      "network.hotspot", "sessions.terminate", "users.set_groups"},
+    Risk.DESTRUCTIVE: {"users.delete", "containers.remove"},
+    Risk.HARDWARE: {"gpio.set", "serial.write", "bluetooth.power", "bluetooth.pair", "bluetooth.remove", "display.brightness"},
     Risk.SAFETY_CRITICAL: {"robot.mission.start", "robot.move"},
 }
 CALLER_RUN = {"service.logs", "audio.status", "process.stop", "bluetooth.connect", "bluetooth.disconnect",
-              "audio.set_volume", "power.suspend", "files.mkdir", "files.move", "files.organize"}
+              "audio.set_volume", "power.suspend", "files.mkdir", "files.move", "files.organize", "sessions.lock",
+              "containers.list", "containers.create_toolbox", "containers.start", "containers.stop", "containers.remove"}
 MINE = set().union(*EXPECTED.values())
 
 
