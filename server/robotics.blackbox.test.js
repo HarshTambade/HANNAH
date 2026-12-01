@@ -419,3 +419,23 @@ test("the model-written narrative is accepted only when every sentence cites the
   assert.equal(bad.text, null);
   assert.equal(bad.rejectedText, "A wheel broke.");
 });
+
+test("a black-box upload carries the client certificate's device, like a sync, so an mTLS-only account accepts it", async () => {
+  const express = require("express");
+  const { createBlackBoxDeviceRouter } = require("./robotics/blackbox_router");
+  const seen = [];
+  const robotics = { authenticate: async (_db, signed) => { seen.push(signed); return { row: { id: signed.robotId } }; } };
+  const blackbox = { ingest: async () => ({ accepted: 0 }) };
+  const app = express();
+  app.use((_req, res, next) => { res.locals.device = { deviceId: "rb_0123456789abcdef01" }; next(); });
+  app.use("/api", createBlackBoxDeviceRouter({ robotics, blackbox }));
+  const listener = app.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  try {
+    const response = await fetch(`http://127.0.0.1:${listener.address().port}/api/robots/device/blackbox`, { method: "POST", headers: { "Content-Type": "application/json", "x-hannah-robot": "rb_0123456789abcdef01" }, body: "{}" });
+    assert.equal(response.status, 200);
+    assert.equal(seen[0].clientDevice, "rb_0123456789abcdef01");
+  } finally {
+    listener.close();
+  }
+});
