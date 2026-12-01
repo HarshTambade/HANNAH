@@ -82,3 +82,50 @@ def wifi_networks(text: str) -> List[dict]:
                     "security": security if security and security != "--" else None})
     out.sort(key=lambda item: item["signal"] or 0, reverse=True)
     return out
+
+
+CONNECTION_FIELDS = ("NAME", "UUID", "TYPE", "DEVICE", "AUTOCONNECT", "ACTIVE", "STATE")
+
+
+def connections(text: str) -> List[dict]:
+    """`nmcli -t -f NAME,UUID,TYPE,DEVICE,AUTOCONNECT,ACTIVE,STATE connection show`: every saved profile."""
+    out = []
+    for row in parse_terse(text, CONNECTION_FIELDS):
+        out.append({"name": row["name"], "uuid": row["uuid"], "type": row["type"], "device": row["device"] or None,
+                    "autoconnect": row["autoconnect"] == "yes", "active": row["active"] == "yes",
+                    "state": row["state"] or None})
+    return out
+
+
+def properties(text: str) -> dict:
+    """`nmcli -t -f ipv4.method,ipv4.dns,... connection show id NAME`: one 'key:value' line per property.
+
+    The value is everything after the first ':' (escaped colons are unescaped);
+    list properties come comma-separated, or as key[1], key[2] lines, and
+    as_list() reads either. nmcli shows an empty value as '' or '--'.
+    """
+    out: dict = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        value = value.replace("\\:", ":").replace("\\\\", "\\").strip()
+        if value == "--":
+            value = ""
+        base = key.split("[", 1)[0].strip().lower()
+        if "[" in key:
+            found = out.setdefault(base, [])
+            if isinstance(found, list) and value:
+                found.append(value)
+        else:
+            out[base] = value
+    return out
+
+
+def as_list(value) -> List[str]:
+    """A list property as properties() returned it: a list already, or comma-separated text."""
+    if isinstance(value, list):
+        return [item for item in value if item]
+    return [item.strip() for item in str(value or "").split(",") if item.strip()]

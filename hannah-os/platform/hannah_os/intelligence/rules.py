@@ -8,6 +8,7 @@ says what it needs to know instead of guessing.
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from dataclasses import dataclass
@@ -117,6 +118,33 @@ def overheating(text, _m, ctx):
     return Draft(understood="Check whether the computer is overheating.", capabilities=["thermal", "system"], answer=words)
 
 
+# --- security events (before service failures, so "what failed logins" lands here) ----
+
+@rule(r"\b(failed|wrong|bad)\s+(log ?ins?|sign[- ]?ins?|passwords?|ssh)\b|\bsecurity\s+(events?|problems?|issues?|log|report|check)\b|"
+      r"\bbreak(ing)?[- ]?in\b|\bbrute[- ]?force\b|\bintru(der|sion)s?\b|\bbeen hacked\b|\bfirewall\b|\bblocked\b.*\b(connections?|packets?|traffic)\b")
+def security(text, _m, ctx):
+    hours = 168 if re.search(r"\b(week|7 days)\b", text, re.I) else 24
+    result = ctx.probe.read("security.events", {"hours": hours}, f"Summarizes failed sign-ins, refused requests and firewall drops of the last {hours} hours.")
+    if result is None:
+        return Draft(understood="Check for security events.", capabilities=["security"],
+                     answer=f"I couldn't read the security events: {ctx.probe.failure('security.events')}")
+    logins = result.get("failedLogins") or {}
+    broker = result.get("broker") or {}
+    firewall = result.get("firewall") or {}
+    parts = [f"In the last {hours} hours: {logins.get('total', 0)} failed sign-in(s)"
+             + (" (" + ", ".join(f"{source} {count}" for source, count in (logins.get("bySource") or {}).items()) + ")" if logins.get("total") else "")
+             + f", {broker.get('denials', 0)} request(s) HANNAH refused"]
+    if firewall.get("available"):
+        parts.append(f"{firewall.get('packets', 0)} packet(s) dropped by the firewall")
+    answer = "; ".join(parts) + "."
+    chain = broker.get("chain") or {}
+    if chain:
+        answer += " HANNAH's audit log is intact." if chain.get("ok") else f" HANNAH's audit log was altered at record {chain.get('brokenAt')}."
+    for concern in result.get("concerns") or []:
+        answer += f" {concern}"
+    return Draft(understood="Check for security events.", capabilities=["security"], answer=answer)
+
+
 # --- robot missions: never run here -------------------------------------------
 
 @rule(r"\brobots?\b.*\b(mission|move|drive|go|start|stop|halt|run|navigate|launch)\b|\b(mission|move|drive|start|stop|halt|run|launch)\b.*\brobots?\b")
@@ -204,7 +232,8 @@ def reboot(text, _m, ctx):
 
 @rule(r"\b(shut ?down|power ?off|turn off)\b.*\b(computer|pc|laptop|machine|system|this)?\b")
 def poweroff(text, _m, ctx):
-    if re.search(r"\b(wi-?fi|bluetooth|volume|sound)\b", text, re.I):
+    if re.search(r"\b(wi-?fi|bluetooth|volume|sound|vpn|connection|profile|hotspot|screen|display|brightness|containers?|toolbox)\b",
+                 text, re.I):
         return None
     return Draft(understood="Turn this computer off.", capabilities=["power"],
                  steps=[Step("power.poweroff", {}, "Shuts the computer down; unsaved work in open apps is lost.")])
@@ -233,6 +262,309 @@ def service_control(text, m, ctx):
 
 def _device_name(device: dict) -> str:
     return str(device.get("name") or device.get("alias") or device.get("address") or "?")
+
+
+_BT_THINGS = r"(bluetooth|headphones?|headset|earbuds|speaker|airpods|keyboard|mouse|controller)"
+
+
+@rule(r"\b(turn|switch)\s+(on|off)\s+(?:the\s+)?bluetooth\b|\b(turn|switch)\s+(?:the\s+)?bluetooth\s+(on|off)\b|"
+      r"\b(enable|disable)\s+(?:the\s+)?bluetooth\b|^\s*bluetooth\s+(on|off)\s*$")
+def bluetooth_power(text, _m, ctx):
+    state = "off" if re.search(r"\b(off|disable)\b", text, re.I) else "on"
+    return Draft(understood=f"Turn Bluetooth {state}.", capabilities=["bluetooth"],
+                 steps=[Step("bluetooth.power", {"state": state},
+                             "Powers the Bluetooth radio on." if state == "on" else "Powers the Bluetooth radio off; connected devices drop.")])
+
+
+def _bt_known(ctx) -> Optional[list]:
+    devices = ctx.probe.read("bluetooth.devices", {}, "Lists the Bluetooth devices this computer knows.")
+    if devices is None:
+        return None
+    known = [d for d in explain.items(devices, ("devices", "items")) if isinstance(d, dict) and (d.get("address") or d.get("mac"))]
+    for device in known:
+        device.setdefault("address", device.get("mac"))
+    return known
+
+
+def _bt_named(text: str, known: list) -> list:
+    words = set(re.findall(r"[a-z0-9]{3,}", text.lower())) - {
+        "pair", "unpair", "forget", "remove", "bluetooth", "device", "please", "the", "and", "new", "old", "with", "this"}
+    return [d for d in known if words & set(re.findall(r"[a-z0-9]{3,}", _device_name(d).lower()))]
+
+
+@rule(r"\b(forget|unpair|remove)\b.*\b" + _BT_THINGS + r"\b|\bpair\b(?!ed)")
+def bluetooth_pairing(text, _m, ctx):
+    forget = bool(re.search(r"\b(forget|unpair|remove)\b", text, re.I))
+    understood = "Forget a Bluetooth device." if forget else "Pair a Bluetooth device."
+    known = _bt_known(ctx)
+    if known is None:
+        return Draft(understood=understood, capabilities=["bluetooth"],
+                     answer=f"I couldn't read the Bluetooth devices: {ctx.probe.failure('bluetooth.devices')}")
+    address = re.search(r"\b([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\b", text)
+    named = [d for d in known if address and d["address"].upper() == address.group(1).upper()] or _bt_named(text, known)
+    if forget:
+        pool = [d for d in named if d.get("paired") is not False]
+    else:
+        pool = named or [d for d in known if not d.get("paired")]
+    if not forget and address and not pool:
+        pool = [{"address": address.group(1).upper(), "name": None, "paired": False}]
+    listing = ", ".join(f"{_device_name(d)} ({d['address']})" for d in known[:8]) or "none"
+    if len(pool) != 1:
+        why = "more than one device matches" if pool else ("no device by that name is paired" if forget else
+                                                            "no device waiting to pair was found (put it in pairing mode first)")
+        return Draft(understood=understood, capabilities=["bluetooth"],
+                     notes=[f"I didn't pick a device because {why}. Known devices: {listing}. Ask again with the device's name or address."])
+    device = pool[0]
+    if not forget and device.get("paired"):
+        return Draft(understood=understood, capabilities=["bluetooth"],
+                     answer=f"{_device_name(device)} is already paired; ask to connect it instead.")
+    if forget:
+        return Draft(understood=f"Forget {_device_name(device)}.", capabilities=["bluetooth"],
+                     steps=[Step("bluetooth.remove", {"address": device["address"]},
+                                 f"Removes the pairing with {_device_name(device)} ({device['address']}); it has to be paired again to reconnect.")])
+    return Draft(understood=f"Pair {_device_name(device)}.", capabilities=["bluetooth"],
+                 steps=[Step("bluetooth.pair", {"address": device["address"]},
+                             f"Pairs with and trusts {_device_name(device)} ({device['address']}); it must be in pairing mode.")],
+                 notes=["Devices that ask for a PIN or passkey have to be paired in Settings."])
+
+
+# --- hotspot, network profiles, DNS and addressing -----------------------------
+
+@rule(r"\bhotspot\b|\b(share|tether)\b.*\b(internet|connection|wi-?fi)\b")
+def hotspot(text, _m, ctx):
+    if re.search(r"\b(stop|turn off|disable|end|switch off)\b", text, re.I):
+        return Draft(understood="Stop the Wi-Fi hotspot.", capabilities=["network"],
+                     steps=[Step("network.hotspot", {"state": "stop"}, "Turns the hotspot off; the Wi-Fi can join networks again.")])
+    params = {"state": "start"}
+    name = re.search(r"\b(?:called|named)\s+[\"“']?([^\"”'\s-][^\"”']{0,31}?)[\"”']?\s*$", text, re.I)
+    if name:
+        params["ssid"] = name.group(1).strip()
+    return Draft(understood="Start a Wi-Fi hotspot" + (f" called {params['ssid']}." if "ssid" in params else "."), capabilities=["network"],
+                 steps=[Step("network.hotspot", params, "Shares this computer's connection over Wi-Fi; NetworkManager picks the password.")],
+                 notes=["While the hotspot runs, this computer's Wi-Fi isn't connected to any other network. "
+                        "See the password with 'nmcli device wifi show-password'."])
+
+
+def _quoted_or_called(text: str) -> Optional[str]:
+    found = re.search(r"[\"“']([^\"”']{1,100})[\"”']", text) or \
+        re.search(r"\b(?:called|named|profile|on)\s+([A-Za-z0-9][\w.-]{0,99})\b(?!\s*(?:profile|connection))", text)
+    return found.group(1).strip() if found else None
+
+
+def _profile_target(text: str, ctx, want_active: Optional[bool], kinds: Optional[tuple] = None):
+    """(profile name, None) or (None, Draft-note text) for a request about a saved connection."""
+    result = ctx.probe.read("network.connections", {}, "Lists the saved network connections.")
+    if result is None:
+        return None, f"I couldn't list the saved connections: {ctx.probe.failure('network.connections')}"
+    profiles = [p for p in explain.items(result, ("connections", "items")) if isinstance(p, dict) and p.get("name")
+                and p.get("type") not in ("loopback",)]
+    named = _quoted_or_called(text)
+    if named:
+        exact = [p for p in profiles if p["name"].lower() == named.lower()]
+        if exact:
+            return exact[0]["name"], None
+    lower = text.lower()
+    by_word = [p for p in profiles if re.search(r"\b" + re.escape(p["name"].lower()) + r"\b", lower)]
+    if len(by_word) == 1:
+        return by_word[0]["name"], None
+    pool = profiles
+    if kinds:
+        pool = [p for p in pool if any(kind in str(p.get("type")) for kind in kinds)]
+    if want_active is not None:
+        pool = [p for p in pool if bool(p.get("active")) == want_active]
+    if len(pool) == 1:
+        return pool[0]["name"], None
+    listing = ", ".join(f"{p['name']} ({p.get('type')}{', active' if p.get('active') else ''})" for p in profiles[:8]) or "none"
+    return None, f"Which connection? Saved connections: {listing}. Ask again with its name in quotes."
+
+
+@rule(r"\b(bring up|bring down|activate|deactivate|turn on|turn off|connect|disconnect)\b.*\b(vpn|connection|profile|ethernet|wired)\b")
+def network_profile(text, _m, ctx):
+    down = bool(re.search(r"\b(bring down|deactivate|turn off|disconnect)\b", text, re.I))
+    kinds = ("vpn", "wireguard") if re.search(r"\bvpn\b", text, re.I) else ("ethernet",) if re.search(r"\b(ethernet|wired)\b", text, re.I) else None
+    profile, why = _profile_target(text, ctx, want_active=down, kinds=kinds)
+    understood = "Turn off a network connection." if down else "Turn on a network connection."
+    if profile is None:
+        return Draft(understood=understood, capabilities=["network"], notes=[why])
+    action = "network.down" if down else "network.up"
+    return Draft(understood=f"{'Turn off' if down else 'Turn on'} the connection {profile}.", capabilities=["network"],
+                 steps=[Step(action, {"profile": profile}, f"{'Deactivates' if down else 'Activates'} the saved connection {profile}.")])
+
+
+_IP = r"\b(\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7})\b"
+
+
+@rule(r"\bdns\b")
+def dns(text, _m, ctx):
+    servers = []
+    for raw in re.findall(_IP, text):
+        try:
+            ipaddress.ip_address(raw)
+        except ValueError:
+            continue
+        if raw not in servers:
+            servers.append(raw)
+    automatic = re.search(r"\b(automatic|default|reset|back to|dhcp|router's|provider's)\b", text, re.I)
+    if not servers and not automatic:
+        return Draft(understood="Change the DNS servers.", capabilities=["network"],
+                     notes=["Which DNS servers? Ask again with their addresses, for example “use 1.1.1.1 and 9.9.9.9 as DNS”."])
+    profile, why = _profile_target(text, ctx, want_active=True)
+    if profile is None:
+        return Draft(understood="Change the DNS servers.", capabilities=["network"], notes=[why])
+    servers = servers[:4]
+    return Draft(understood=(f"Use {', '.join(servers)} for DNS on {profile}." if servers else f"Use the network's own DNS on {profile}."),
+                 capabilities=["network"],
+                 steps=[Step("network.set_dns", {"profile": profile, "servers": servers, "apply": True},
+                             f"Saves the DNS servers on {profile} and reconnects it so they take effect (a brief drop).")])
+
+
+@rule(r"\b(static|fixed|manual)\s+(ip|address|ipv4)\b|\bdhcp\b|\b(automatic|dynamic)\s+(ip|address)\b")
+def addressing(text, _m, ctx):
+    to_dhcp = bool(re.search(r"\bdhcp\b|\b(automatic|dynamic)\s+(ip|address)\b", text, re.I)) and \
+        not re.search(r"\b(static|fixed|manual)\b", text, re.I)
+    profile, why = _profile_target(text, ctx, want_active=True)
+    understood = "Get the IPv4 address automatically." if to_dhcp else "Give this computer a fixed IPv4 address."
+    if profile is None:
+        return Draft(understood=understood, capabilities=["network"], notes=[why])
+    if to_dhcp:
+        return Draft(understood=f"Switch {profile} to DHCP.", capabilities=["network"],
+                     steps=[Step("network.set_dhcp", {"profile": profile, "apply": True},
+                                 f"Sets {profile} to get its address automatically and reconnects it.")])
+    address = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\b", text)
+    if not address:
+        return Draft(understood=understood, capabilities=["network"],
+                     notes=["Which address? Ask again with it and its prefix length, for example “static IP 192.168.1.50/24 gateway 192.168.1.1”."])
+    params = {"profile": profile, "address": address.group(1), "apply": True}
+    gateway = re.search(r"\b(?:gateway|router)\s+(?:is\s+)?(\d{1,3}(?:\.\d{1,3}){3})\b", text, re.I)
+    if gateway:
+        params["gateway"] = gateway.group(1)
+    return Draft(understood=f"Give {profile} the fixed address {params['address']}.", capabilities=["network"],
+                 steps=[Step("network.set_static_ip", params, f"Sets {profile} to {params['address']}"
+                             + (f" via {params['gateway']}" if gateway else "") + " and reconnects it.")],
+                 notes=[] if gateway else ["No gateway was given, so this computer won't reach other networks over this connection."])
+
+
+# --- displays and brightness -----------------------------------------------------
+
+@rule(r"\bbrightness\b|\b(brighter|dimmer|darker)\b|\bdim\b")
+def brightness(text, _m, ctx):
+    lower = text.lower()
+    number = re.search(r"\b(\d{1,3})\s*(%|percent)?", lower)
+    if number:
+        percent = max(1, min(100, int(number.group(1))))
+    else:
+        result = ctx.probe.read("display.list", {}, "Reads the current screen brightness.")
+        lights = explain.items(result, ("backlights",)) if result is not None else []
+        current = next((light.get("percent") for light in lights if isinstance(light, dict) and light.get("percent") is not None), None)
+        up = re.search(r"\b(brighter|up|raise|increase|more)\b", lower)
+        down = re.search(r"\b(dim|dimmer|darker|down|lower|decrease|less)\b", lower)
+        if current is None:
+            reason = ctx.probe.failure("display.list") or ("This computer has no backlight HANNAH can set." if result is not None else None)
+            return Draft(understood="Change the screen brightness.", capabilities=["display"],
+                         answer=reason or "I couldn't read the brightness.")
+        if not up and not down:
+            return Draft(understood="Show the screen brightness.", capabilities=["display"], answer=f"The screen is at {current}% brightness.")
+        percent = int(max(5, min(100, current + (20 if up else -20))))
+    return Draft(understood=f"Set the screen brightness to {percent}%.", capabilities=["display"],
+                 steps=[Step("display.brightness", {"percent": percent}, f"Sets the built-in screen's backlight to {percent}%.")])
+
+
+# --- sessions and groups ---------------------------------------------------------
+
+@rule(r"\block\b.*\b(screen|computer|pc|laptop|session|desktop|this)\b|^\s*lock( it| up)?\s*$")
+def lock(text, _m, ctx):
+    return Draft(understood="Lock your screen.", capabilities=["sessions"],
+                 steps=[Step("sessions.lock", {}, "Locks your session; your apps keep running and your password unlocks it.")])
+
+
+@rule(r"\b(sign|log|kick)\s+(\w+\s+)?(out|off)\b|\b(end|terminate)\b.*\bsession\b")
+def end_session(text, _m, ctx):
+    result = ctx.probe.read("sessions.list", {}, "Lists who is signed in.")
+    if result is None:
+        return Draft(understood="Sign someone out.", capabilities=["sessions"],
+                     answer=f"I couldn't list the sessions: {ctx.probe.failure('sessions.list')}")
+    sessions = [s for s in explain.items(result, ("sessions", "items")) if isinstance(s, dict) and s.get("session")]
+    number = re.search(r"\bsession\s+([A-Za-z0-9]+)\b", text, re.I)
+    words = set(re.findall(r"[a-z_][a-z0-9_-]*", text.lower()))
+    pool = [s for s in sessions if number and s["session"] == number.group(1)] or \
+        [s for s in sessions if str(s.get("user", "")).lower() in words]
+    if len(pool) != 1:
+        listing = ", ".join(f"{s.get('user')} (session {s['session']})" for s in sessions[:8]) or "nobody"
+        return Draft(understood="Sign someone out.", capabilities=["sessions"],
+                     notes=[f"Whose session? Signed in: {listing}. Ask again with their name or the session number."])
+    session = pool[0]
+    return Draft(understood=f"Sign {session.get('user')} out (session {session['session']}).", capabilities=["sessions"],
+                 steps=[Step("sessions.terminate", {"session": session["session"]},
+                             f"Ends {session.get('user')}'s session {session['session']}; their unsaved work is lost.")])
+
+
+_GROUP_WORDS = {"serial": "dialout", "serial ports": "dialout", "arduino": "dialout", "camera": "video", "cameras": "video",
+                "logs": "adm", "printers": "lpadmin", "printer": "lpadmin", "administrator": "sudo", "admin": "sudo"}
+
+
+@rule(r"\b(add|put)\s+([a-z_][a-z0-9_-]{0,31})\s+(?:to|in|into)\s+(?:the\s+)?(.+?)\s+groups?\b|"
+      r"\b(remove|take)\s+([a-z_][a-z0-9_-]{0,31})\s+(?:out\s+)?(?:of|from)\s+(?:the\s+)?(.+?)\s+groups?\b|"
+      r"\bmake\s+([a-z_][a-z0-9_-]{0,31})\s+an?\s+(administrator|admin)\b|\blet\s+([a-z_][a-z0-9_-]{0,31})\s+use\s+(?:the\s+)?(.+)$")
+def groups(text, m, ctx):
+    entry = ctx.probe.catalog.get("users.set_groups")
+    allowed = []
+    if entry is not None:
+        allowed = ((entry.params.get("properties") or {}).get("add") or {}).get("items", {}).get("enum") or []
+    remove = bool(m.group(4))
+    username = m.group(2) or m.group(5) or m.group(7) or m.group(9)
+    if username in ("me", "us", "them", "him", "her", "it", "my", "the", "this"):
+        return None  # "let me use the printer" names nobody; the planner can't guess whose account
+    phrase = (m.group(3) or m.group(6) or m.group(8) or m.group(10) or "").lower()
+    found = [g for g in allowed if re.search(r"\b" + re.escape(g) + r"\b", phrase)]
+    for word, group in _GROUP_WORDS.items():
+        if re.search(r"\b" + re.escape(word) + r"\b", phrase) and group in allowed and group not in found:
+            found.append(group)
+    if not found:
+        return Draft(understood=f"Change {username}'s groups.", capabilities=["users"],
+                     notes=[f"HANNAH only manages these groups: {', '.join(allowed) or 'none'}. Ask again naming one of them."])
+    key = "remove" if remove else "add"
+    return Draft(understood=f"{'Remove' if remove else 'Add'} {username} {'from' if remove else 'to'} {', '.join(found)}.",
+                 capabilities=["users"],
+                 steps=[Step("users.set_groups", {"username": username, key: found},
+                             f"{'Removes' if remove else 'Adds'} {username} {'from' if remove else 'to'} {', '.join(found)}; it applies from their next sign-in.")])
+
+
+# --- containers ------------------------------------------------------------------
+
+@rule(r"\b(start|stop|remove|delete|create|make|new)\b.*\b(containers?|toolbox(es)?|distrobox(es)?)\b")
+def containers(text, _m, ctx):
+    verb = re.search(r"\b(start|stop|remove|delete|create|make|new)\b", text, re.I).group(1).lower()
+    name = re.search(r"\b(?:called|named)\s+[\"“']?([A-Za-z0-9][A-Za-z0-9_.-]{0,127})", text, re.I)
+    if verb in ("create", "make", "new"):
+        image = re.search(r"\b([a-z0-9][a-z0-9.-]*\.[a-z]{2,}/[a-z0-9._/-]+(?::[A-Za-z0-9._-]+)?)\b", text)
+        if not name or not image:
+            return Draft(understood="Create a toolbox container.", capabilities=["containers"],
+                         notes=["Give the toolbox a name and the image from the allowed list, for example "
+                                "“create a toolbox called dev from registry.fedoraproject.org/fedora-toolbox:43”."])
+        return Draft(understood=f"Create the toolbox {name.group(1)}.", capabilities=["containers"],
+                     steps=[Step("containers.create_toolbox", {"name": name.group(1), "image": image.group(1)},
+                                 f"Creates the toolbox {name.group(1)} from {image.group(1)} as you.")])
+    listing = ctx.probe.read("containers.list", {}, "Lists your containers.")
+    if listing is None:
+        return Draft(understood="Manage a container.", capabilities=["containers"],
+                     answer=f"I couldn't list your containers: {ctx.probe.failure('containers.list')}")
+    known = [c for c in explain.items(listing, ("containers", "items")) if isinstance(c, dict) and c.get("name")]
+    words = set(re.findall(r"[A-Za-z0-9_.-]+", text.lower()))
+    pool = [c for c in known if name and c["name"] == name.group(1)] or [c for c in known if c["name"].lower() in words]
+    action = {"start": "containers.start", "stop": "containers.stop", "remove": "containers.remove", "delete": "containers.remove"}[verb]
+    if len(pool) != 1:
+        listing_text = ", ".join(f"{c['name']} ({c.get('state')})" for c in known[:8]) or "none"
+        return Draft(understood="Manage a container.", capabilities=["containers"],
+                     notes=[f"Which container? Yours: {listing_text}. Ask again with its name."])
+    target = pool[0]["name"]
+    why = {"containers.start": f"Starts {target}.", "containers.stop": f"Stops {target}.",
+           "containers.remove": f"Deletes {target} and everything changed inside it; your home folder is untouched."}[action]
+    params = {"name": target}
+    if action == "containers.remove" and pool[0].get("state") == "running":
+        params["force"] = True
+        why += " It is running, so it is stopped first."
+    return Draft(understood=f"{verb.capitalize()} the container {target}.", capabilities=["containers"],
+                 steps=[Step(action, params, why)])
 
 
 @rule(r"\b(connect|pair|disconnect|unpair)\b.*\b(bluetooth|headphones?|headset|earbuds|speaker|airpods|keyboard|mouse|controller)\b|"
@@ -306,6 +638,11 @@ def files(text, _m, ctx):
 @rule(r"\bwi-?fi\b|\bwireless\b|\b(join|connect to) (the )?network\b")
 def wifi(text, _m, ctx):
     lower = text.lower()
+    if re.search(r"\b(saved|known|remembered|profiles?)\b", lower):
+        result = ctx.probe.read("network.connections", {}, "Lists the saved network connections.")
+        return Draft(understood="List the saved network connections.", capabilities=["network"],
+                     answer=explain.describe("network.connections", result) if result is not None
+                     else f"I couldn't list them: {ctx.probe.failure('network.connections')}")
     if re.search(r"\b(disconnect|turn off|leave)\b", lower):
         return Draft(understood="Disconnect from Wi-Fi.", capabilities=["wifi"], steps=[Step("wifi.disconnect", {}, "Leaves the current Wi-Fi network.")])
     if re.search(r"\b(connect|join)\b", lower):
@@ -462,7 +799,12 @@ _STATUS = [
     (r"\b(disk|storage|space)\b", "disk.usage", "Show disk usage.", "disk"),
     (r"\bbattery|power status|charging\b", "power.status", "Show the battery and power state.", "power"),
     (r"\b(devices|hardware|usb|serial ports?|gpio)\b", "devices.list", "List the connected hardware.", "devices"),
+    (r"\b(logged|signed) (in|on)\b|\b(login )?sessions\b", "sessions.list", "List who is signed in.", "sessions"),
     (r"\b(users|accounts)\b", "users.list", "List the user accounts.", "users"),
+    (r"\b(containers?|toolbox(es)?|distrobox(es)?)\b", "containers.list", "List your containers.", "containers"),
+    (r"\b(monitors?|displays?|screens?|resolutions?)\b", "display.list", "List the displays.", "display"),
+    (r"\b(saved|known) (networks|connections)\b|\bnetwork (profiles|connections)\b", "network.connections",
+     "List the saved network connections.", "network"),
     (r"\b(network|internet|ip address|online)\b", "network.status", "Show the network status.", "network"),
     (r"\b(rollback|recovery|restore point|snapshot)\b", "recovery.status", "Show the recovery state.", "recovery"),
     (r"\b(skills)\b", "skills.list", "List installed HANNAH skills.", "skills"),

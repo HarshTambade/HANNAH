@@ -146,3 +146,98 @@ action(
     reversible=False,
     examples=("Delete the guest account", "Remove the user sam and their files"),
 )
+
+
+# ---- group membership, from a fixed list --------------------------------------------------------
+
+GROUP_ALLOWLIST = ("sudo", "adm", "dialout", "video", "audio", "plugdev", "docker", "lpadmin")
+GROUP_MEANING = {"sudo": "administrator", "adm": "read system logs", "dialout": "serial ports", "video": "cameras and GPU",
+                 "audio": "sound devices", "plugdev": "removable devices", "docker": "Docker, root-equivalent",
+                 "lpadmin": "manage printers"}
+GROUP_LIST = {"type": "array", "items": {"type": "string", "enum": list(GROUP_ALLOWLIST)}, "maxItems": len(GROUP_ALLOWLIST)}
+
+
+def _members(groups, name: str, entry: dict) -> set:
+    return {g["name"] for g in groups if name in g["members"] or g["gid"] == entry["gid"]}
+
+
+def _set_groups_check(params):
+    name = params["username"]
+    add, remove = params.get("add") or [], params.get("remove") or []
+    if not add and not remove:
+        return ["Say which groups to add the person to or remove them from."]
+    errors = []
+    for label, items in (("add", add), ("remove", remove)):
+        if len(set(items)) != len(items):
+            errors.append(f"A group is listed twice in {label}.")
+    both = sorted(set(add) & set(remove))
+    if both:
+        errors.append(f"{', '.join(both)} can't be both added and removed.")
+    people, groups, admin_gids, admin_members = _accounts()
+    entry = next((e for e in people if e["name"] == name), None)
+    if entry is None:
+        return errors + [f"There is no account called {name!r}."]
+    if not FIRST_UID <= entry["uid"] <= LAST_UID:
+        return errors + [f"{name!r} is a system account (uid {entry['uid']}); HANNAH only changes people's groups."]
+    present = {g["name"]: g for g in groups}
+    for group in add + remove:
+        if group not in present:
+            errors.append(f"There is no {group!r} group on this computer" + (" (Docker isn't installed)." if group == "docker" else "."))
+        elif group in remove and present[group]["gid"] == entry["gid"]:
+            errors.append(f"{group} is {name}'s primary group, so they can't be removed from it.")
+    if "sudo" in remove and _is_admin(entry, admin_gids, admin_members):
+        if entry["uid"] == caller(params)["uid"]:
+            errors.append("You can't remove your own administrator rights; another administrator has to.")
+        others = [e for e in people if e["name"] != name and FIRST_UID <= e["uid"] <= LAST_UID
+                  and _is_admin(e, admin_gids, admin_members)]
+        if not others:
+            errors.append(f"{name!r} is the last administrator; make someone else an administrator first.")
+    return errors
+
+
+def _set_groups_argv(params):
+    name = params["username"]
+    people, groups, _, _ = _accounts()
+    entry = next(e for e in people if e["name"] == name)
+    current = _members(groups, name, entry)
+    commands = []
+    to_add = [g for g in params.get("add") or [] if g not in current]
+    if to_add:
+        commands.append(["usermod", "--append", "--groups", ",".join(to_add), name])
+    for group in params.get("remove") or []:
+        if group in current:
+            commands.append(["gpasswd", "--delete", name, group])
+    return commands
+
+
+def _set_groups_verify(params, _parsed):
+    name = params["username"]
+    people, groups, _, _ = _accounts()
+    entry = next((e for e in people if e["name"] == name), None)
+    if entry is None:
+        return verified(False, f"{name} is no longer in /etc/passwd.")
+    current = _members(groups, name, entry)
+    missing = [g for g in params.get("add") or [] if g not in current]
+    still = [g for g in params.get("remove") or [] if g in current]
+    managed = sorted(g for g in current if g in GROUP_ALLOWLIST)
+    detail = f"{name} is in: {', '.join(managed) or 'none of the managed groups'}."
+    if missing:
+        detail += f" Not added: {', '.join(missing)}."
+    if still:
+        detail += f" Still in: {', '.join(still)}."
+    detail += " Group changes apply from their next sign-in."
+    return verified(not missing and not still, detail, {"groups": managed, "missing": missing, "notRemoved": still})
+
+
+action(
+    id="users.set_groups", title="Change a person's groups",
+    description="Add a person to, or remove them from, groups on a fixed list: "
+                + ", ".join(f"{g} ({GROUP_MEANING[g]})" for g in GROUP_ALLOWLIST)
+                + ". Other groups are never touched. /etc/group is read back to confirm.",
+    risk=Risk.PRIVILEGED,
+    params=obj({"username": USERNAME, "add": GROUP_LIST, "remove": GROUP_LIST}, ("username",)),
+    needs=("usermod", "gpasswd"), category="users", extra_check=_set_groups_check,
+    build=_set_groups_argv, verify=_set_groups_verify,
+    examples=("Let priya use serial ports", "Add sam to the dialout and video groups", "Make guest an administrator",
+              "Remove alex from the docker group"),
+)
