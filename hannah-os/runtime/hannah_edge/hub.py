@@ -394,7 +394,8 @@ class Hub:
         update = self._updater.status()
         if update.get("current") == __version__ and update.get("pending"):
             self._updater.confirm()
-        received = set(answer.get("received") or [])
+        received = answer.get("received")
+        received = {key for key in received if isinstance(key, str)} if isinstance(received, list) else set()
         with self._lock:
             restart_acknowledged = bool(self._restart_after_update and any(
                 item.get("kind") == "result"
@@ -406,7 +407,8 @@ class Hub:
         config = answer.get("config")
         if isinstance(config, dict) and not self.apply_config(config.get("payload"), config.get("signature")):
             self._log(event="config-rejected", message="The server sent a configuration this hub can't accept (wrong signature, hub or version).")
-        for item in answer.get("commands") or []:
+        commands = answer.get("commands")
+        for item in commands if isinstance(commands, list) else []:
             if isinstance(item, dict):
                 self.handle(item.get("payload"), item.get("signature"))
         if restart_acknowledged:

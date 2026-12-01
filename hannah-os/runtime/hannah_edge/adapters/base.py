@@ -110,7 +110,11 @@ def decode(point: dict, raw, mapping: dict | None = None):
             return False, None
         if number != number or number in (float("inf"), float("-inf")):
             return False, None
-        number = number * mapping.get("scale", 1) + mapping.get("offset", 0)
+        try:
+            # A JSON integer can have hundreds of digits; scaling it by a float overflows.
+            number = number * mapping.get("scale", 1) + mapping.get("offset", 0)
+        except OverflowError:
+            return False, None
         return True, round(number, 6)
     if kind == "enum":
         text = raw if isinstance(raw, str) else str(raw)

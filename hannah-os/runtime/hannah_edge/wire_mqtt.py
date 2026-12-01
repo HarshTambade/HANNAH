@@ -112,8 +112,9 @@ def disconnect() -> bytes:
 class Reader:
     """Feed it bytes as they arrive; it yields whole packets as (kind, flags, body)."""
 
-    def __init__(self):
+    def __init__(self, max_packet: int = MAX_PACKET):
         self._buffer = bytearray()
+        self._max_packet = max_packet
 
     def feed(self, data: bytes) -> list:
         self._buffer += data
@@ -133,6 +134,8 @@ class Reader:
                 shift += 7
                 if shift > 21:
                     raise WireError("malformed remaining length")
+            if size > self._max_packet:
+                raise WireError("the packet is larger than this reader accepts")
             if len(self._buffer) < index + size:
                 return out
             first = self._buffer[0]
@@ -162,7 +165,11 @@ def parse_connect(body: bytes) -> dict:
     out = {"clientId": client_id, "keepalive": keepalive, "clean": bool(flags & 0x02), "will": None, "username": None, "password": None}
     if flags & 0x04:
         topic, at = _take_text(body, at)
+        if at + 2 > len(body):
+            raise WireError("truncated packet")
         size = struct.unpack(">H", body[at:at + 2])[0]
+        if at + 2 + size > len(body):
+            raise WireError("truncated packet")
         out["will"] = {"topic": topic, "payload": body[at + 2:at + 2 + size], "qos": (flags >> 3) & 3, "retain": bool(flags & 0x20)}
         at += 2 + size
     if flags & 0x80:
@@ -187,7 +194,7 @@ def parse_publish(flags: int, body: bytes) -> dict:
 
 
 def parse_subscribe(body: bytes) -> dict:
-    packet_id = struct.unpack(">H", body[:2])[0]
+    packet_id = packet_id_of(body)
     filters, at = [], 2
     while at < len(body):
         topic, at = _take_text(body, at)
@@ -201,7 +208,7 @@ def parse_subscribe(body: bytes) -> dict:
 
 
 def parse_unsubscribe(body: bytes) -> dict:
-    packet_id = struct.unpack(">H", body[:2])[0]
+    packet_id = packet_id_of(body)
     filters, at = [], 2
     while at < len(body):
         topic, at = _take_text(body, at)
