@@ -13,6 +13,7 @@
  *
  * File contents are data. Nothing in a file is treated as an instruction.
  */
+const zlib = require("node:zlib");
 const JSZip = require("jszip");
 
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -86,7 +87,31 @@ async function openZip(buffer) {
   if (total > MAX_UNZIPPED) throw fail("This file unpacks to more than HANNAH will read.", "too-large");
   return zip;
 }
-const part = async (zip, name) => (zip.file(name) ? zip.file(name).async("string") : "");
+/**
+ * One file inside the package, as text. Unpacked here with a cap at the size
+ * the package declares for it: JSZip compares that size only after unpacking
+ * everything, so a small upload that understates it (a zip bomb) would fill
+ * the server's memory before being refused.
+ */
+async function part(zip, name) {
+  const entry = zip.file(name);
+  if (!entry) return "";
+  const data = entry._data;
+  const magic = data?.compression?.magic;
+  if (!data?.compressedContent || (magic !== "\x00\x00" && magic !== "\x08\x00")) return entry.async("string");
+  const raw = Buffer.from(data.compressedContent);
+  const declared = Number(data.uncompressedSize) || 0;
+  let bytes = raw;
+  if (magic === "\x08\x00") {
+    try {
+      bytes = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, declared) });
+    } catch (error) {
+      throw error?.code === "ERR_BUFFER_TOO_LARGE" ? fail("This file unpacks to more than it says it does, so it isn't read.", "too-large") : fail("This file is damaged or isn't the format its name says.");
+    }
+  }
+  if (bytes.length !== declared) throw fail("This file is damaged or isn't the format its name says.");
+  return bytes.toString("utf8");
+}
 
 async function readDocx(buffer) {
   const zip = await openZip(buffer);
