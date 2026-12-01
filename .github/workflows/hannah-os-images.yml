@@ -137,8 +137,8 @@ jobs:
           if [ -n "${DESKTOP_APP_DEB:-}" ]; then args+=(--desktop-app-deb "$DESKTOP_APP_DEB"); fi
           # One retry: the Ubuntu mirrors briefly answer 404 for packages while an archive update is published.
           if ! sudo env "PATH=$PATH" hannah-os/images/build.sh "${args[@]}"; then
-            echo "::warning::Image build failed; retrying once in 60 s (mirror updates cause transient 404s)."
-            sleep 60
+            echo "::warning::Image build failed; retrying once in 120 s (archive outages and mirror updates are usually brief)."
+            sleep 120
             sudo rm -rf "$RUNNER_TEMP/image"
             sudo env "PATH=$PATH" hannah-os/images/build.sh "${args[@]}"
           fi
