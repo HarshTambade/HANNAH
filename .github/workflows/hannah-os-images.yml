@@ -135,7 +135,13 @@ jobs:
         run: |
           args=(--edition "${{ matrix.edition }}" --board "${{ matrix.board }}" --image-check --out "$RUNNER_TEMP/image")
           if [ -n "${DESKTOP_APP_DEB:-}" ]; then args+=(--desktop-app-deb "$DESKTOP_APP_DEB"); fi
-          sudo env "PATH=$PATH" hannah-os/images/build.sh "${args[@]}"
+          # One retry: the Ubuntu mirrors briefly answer 404 for packages while an archive update is published.
+          if ! sudo env "PATH=$PATH" hannah-os/images/build.sh "${args[@]}"; then
+            echo "::warning::Image build failed; retrying once in 60 s (mirror updates cause transient 404s)."
+            sleep 60
+            sudo rm -rf "$RUNNER_TEMP/image"
+            sudo env "PATH=$PATH" hannah-os/images/build.sh "${args[@]}"
+          fi
       - name: Boot in QEMU (OVMF) and wait for the image check
         if: matrix.board == 'uefi-x86-64'
         run: |
