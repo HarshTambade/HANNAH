@@ -53,6 +53,7 @@ INTELLIGENCE_METHODS = {
 ERROR_CODES = {
     "bad-request": "The message isn't a valid request.",
     "unknown-method": "No such method.",
+    "busy": "The caller already holds as many connections as one account may.",
     "unknown-action": "The action isn't in the allowlist.",
     "invalid-params": "The parameters don't match the action's schema.",
     "unavailable": "The action can't run on this system (a tool or device is missing).",

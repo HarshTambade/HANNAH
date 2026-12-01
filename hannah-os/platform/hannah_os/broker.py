@@ -49,6 +49,7 @@ audit_log = logging.getLogger("hannah_os.broker.audit")
 
 ADMIN_GROUPS = ("sudo", "hannah-admin")
 MAX_OUTPUT = 4 << 20  # characters kept from a command's stdout or stderr
+MAX_AUDIT_PARAMS = 16 << 10  # JSON characters of a rejected request's params kept in its audit record
 RUN_KEYS = {"action", "params", "confirmed", "plan_hash", "request_id"}
 AUDIT_PARAMS = obj({"limit": {"type": "integer", "minimum": 1, "maximum": 1000},
                     "since_seq": {"type": "integer", "minimum": 0}})
@@ -232,9 +233,15 @@ class Broker:
 
     def _record(self, peer: PeerCredentials, who: Identity, action_id: str, act: Optional[Action], params: Any,
                 request: dict, decision: str, status: str, started: float, **extra) -> dict:
+        recorded = redact(act.params, params) if act is not None else None
+        size = len(json.dumps(recorded, default=str)) if status == "invalid-params" else 0
+        if size > MAX_AUDIT_PARAMS:
+            # Params that failed the schema are whatever the caller sent (up to a 1 MiB line); valid ones are
+            # bounded by the schema. For the invalid ones the audit log keeps their size, not them.
+            recorded = {"[omitted]": f"{size} bytes of parameters"}
         record = self.audit.append(
             "run", uid=peer.uid, gid=peer.gid, pid=peer.pid, user=who.user, action=action_id,
-            params=redact(act.params, params) if act is not None else None,
+            params=recorded,
             plan_hash=request.get("plan_hash"), request_id=request.get("request_id"),
             decision=decision, status=status, duration_ms=int((time.monotonic() - started) * 1000), **extra)
         audit_log.info(json.dumps(record, sort_keys=True, default=str))
