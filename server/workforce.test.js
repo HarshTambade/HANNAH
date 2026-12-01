@@ -409,6 +409,26 @@ test("approvals: risky work waits, a decision is durable and org deny wins", asy
   await state.alice.put("/workforce/teams/" + state.teamId + "/policy", { rules: [] });
 });
 
+test("a developer key can't approve a teammate's request or loosen the approval rules", async () => {
+  const { gate } = require("./workforce/approvals");
+  const key = await state.alice.post("/account/api-keys", { name: "agent" });
+  assert.equal(key.status, 201, JSON.stringify(key.body));
+  const withKey = async (method, path, body) => {
+    const response = await realFetch(`${baseUrl}/api${path}`, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${key.body.key}` }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  const asked = await gate(db, state.aliceId, { bot: { ...state.aliceBot, autonomy: "approval", team_id: null }, action: "file.write", target: "plan.md", title: "Write plan.md" });
+  assert.equal(asked.outcome, "ask");
+  const selfApproved = await withKey("POST", `/workforce/approvals/${asked.approval.id}/decide`, { decision: "allow" });
+  assert.equal(selfApproved.status, 401);
+  assert.equal(selfApproved.body.reason, "signin-required");
+  assert.equal((await state.alice.get(`/workforce/approvals/${asked.approval.id}`)).body.approval.status, "pending");
+  assert.equal((await withKey("PUT", "/workforce/policies", { rules: [{ action: "file.write", effect: "allow" }] })).status, 401);
+  assert.equal((await withKey("PUT", `/workforce/teams/${state.teamId}/policy`, { rules: [{ action: "file.write", effect: "allow" }] })).status, 401);
+  assert.deepEqual((await state.alice.get("/workforce/policies")).body.rules, []);
+  assert.equal((await state.alice.post(`/workforce/approvals/${asked.approval.id}/decide`, { decision: "deny" })).status, 200, "the person still decides from the app");
+});
+
 test("the Secure Vault stores values, never returns them, and revokes", async () => {
   const created = await state.alice.post("/workforce/secrets", {
     name: "Expenses login", application: "expenses.example.com", kind: "password", value: "correct-horse-battery-staple",

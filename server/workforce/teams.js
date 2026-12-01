@@ -136,7 +136,7 @@ function createTeamsRouter() {
     if (!updated.rowCount) await db.query("INSERT INTO hannah_org_policies (team_id, rules, updated_at) VALUES ($1, $2, $3)", [teamId, JSON.stringify(rules), at]);
     await recordEvent(db, account.id, "team.policy_updated", { detail: { teamId, rules: rules.length } });
     res.json({ policy: rules });
-  }));
+  }, { requireSession: true }));
 
   router.post("/workforce/teams/:id/bots/:botId/publish", withAccount(async (req, res, db, account) => {
     const teamId = requireId(req.params.id, "team");
