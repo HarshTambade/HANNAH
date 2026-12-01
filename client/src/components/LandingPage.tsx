@@ -173,7 +173,7 @@ function HannahOSSection({ pageLink, onOpen, hasSession }: { pageLink: PageLink;
       <div className="landing-hero-grid pointer-events-none absolute inset-0" aria-hidden="true" />
       <section id="os" tabIndex={-1} className="relative mx-auto max-w-7xl px-5 py-14 outline-none sm:px-8 sm:py-20 lg:px-12 lg:py-24">
         <SectionHeading level={1} invert kicker="HANNAH OS" title="An AI-native operating system, built on Linux.">HANNAH built into the operating system, from your desktop to a robot's computer. Ask your computer in plain words: HANNAH looks first, shows you a plan, and changes nothing until you approve. The system checks every step again and verifies it.</SectionHeading>
-        <p className="mt-5 flex flex-wrap items-center gap-2 text-[13px] text-slate-300"><StatusChip status={hannahOS.status} /> Built on Ubuntu 26.04 LTS. Tested in software; the images haven't been built or booted yet.</p>
+        <p className="mt-5 flex flex-wrap items-center gap-2 text-[13px] text-slate-300"><StatusChip status={hannahOS.status} /> Built on Ubuntu 26.04 LTS. Tested in software and in CI; no image has been released to install yet.</p>
         <div className="mt-8 flex flex-col gap-3 sm:flex-row">
           <button type="button" onClick={onOpen} className="group inline-flex min-h-[3.25rem] items-center justify-center gap-3 rounded-2xl bg-white px-6 text-sm font-semibold text-ink transition hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300">
             {hasSession ? "Open HANNAH" : "Talk to HANNAH"} <ArrowRight size={15} className="transition group-hover:translate-x-0.5" />

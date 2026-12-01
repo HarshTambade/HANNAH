@@ -85,7 +85,7 @@ describe("landing HANNAH OS content", () => {
     expect(HANNAH_OS.status).toBe("beta");
     const limits = HANNAH_OS.limits.join(" ");
     expect(limits).toMatch(/Nothing has run on a physical robot/);
-    expect(limits).toMatch(/haven't been built or booted/);
+    expect(limits).toMatch(/no image has been released/);
     expect(limits).toMatch(/not safety-certified/);
     expect(FAQS.find((item) => item.q === "What is HANNAH OS?")?.a).toMatch(/no physical robot has been connected/);
   });

@@ -110,7 +110,7 @@ export const CAPABILITIES = [
   {
     icon: "Cpu",
     title: "HANNAH OS, an AI-native operating system (beta)",
-    description: "HANNAH as a Linux operating system in five editions, from a desktop to a robot's computer: ask your computer in plain words, approve the plan, and every step is checked by the system and verified. Tested in software; the images haven't been built or booted yet.",
+    description: "HANNAH as a Linux operating system in five editions, from a desktop to a robot's computer: ask your computer in plain words, approve the plan, and every step is checked by the system and verified. Tested in software and in CI; no image has been released to install yet.",
   },
 ] as const;
 
@@ -242,7 +242,7 @@ export const ROBOTICS = {
   also: ["Plans: several steps under one approval that lists every step", "Fleet: HANNAH picks the nearest ready robot and says why", "Commissioning: a physical robot can't move until a person completes eleven checks", "Figures from real records: outcomes, durations, command latency", "HANNAH Robot OS: motor drivers for ODrive, Dynamixel and VESC behind the robot's own speed limits, a latched software stop shared by every service, and a Linux disk image with safe A/B updates"],
   limits: [
     "Tested with HANNAH's built-in simulators: a mobile robot and an arm.",
-    "Motor drivers (ODrive, Dynamixel, VESC) are tested against each protocol's byte format and simulated connections, not on a real motor. The Robot OS disk image is defined but hasn't been built or booted yet.",
+    "Motor drivers (ODrive, Dynamixel, VESC) are tested against each protocol's byte format and simulated connections, not on a real motor. CI builds the Robot OS disk image and boots it in QEMU to its READY check; it hasn't run on a robot's own computer, and no image has been released.",
     "The ROS 2 and Gazebo files are written and have not been run yet. No physical robot has been connected.",
     "HANNAH is not safety-certified, and Stop is a software request, not an emergency stop.",
   ],
@@ -289,7 +289,7 @@ export const HANNAH_OS = {
       title: "Desktop",
       for: "Your own computer",
       text: "GNOME on Ubuntu 26.04 with HANNAH built in: press Super+Space anywhere and ask, or right-click files and ask about them.",
-      points: ["Ask your computer to do things: install an app, connect a Bluetooth device, find what's using memory", "The This computer screen shows the plan, the risk of each step and what was checked", "Apps from Ubuntu, Flatpak and snap; signed HANNAH skills in a sandbox"],
+      points: ["Ask your computer to do things: install an app, pair a Bluetooth device, switch networks, find what's using memory", "The This computer screen shows the plan, the risk of each step and what was checked; a notification tells you when it needs you or is done", "Apps from Ubuntu, Flatpak and snap, toolbox containers, and signed HANNAH skills in a sandbox that can't approve their own changes", "Offline voice and scheduled checks such as “check disk space every morning”"],
     },
     {
       id: "developer",
@@ -303,7 +303,7 @@ export const HANNAH_OS = {
       title: "Robot",
       for: "A robot's own computer",
       text: "HANNAH Robot OS: Ubuntu 26.04 with ROS 2 Lyrical, the motor controller, sensors, the onboard Safety Gateway and the runtime that takes missions you approved in HANNAH.",
-      points: ["Motor drivers for ODrive, Dynamixel and VESC, always inside the robot's own speed limits", "A latched software stop shared by every service; only a person can reset it", "For x86-64 and arm64 computers and the Raspberry Pi 4 and 5"],
+      points: ["Motor drivers for ODrive, Dynamixel and VESC, always inside the robot's own speed limits", "A ROS 2 bridge: /cmd_vel goes through the onboard Safety Gateway, with a watchdog and a latched e-stop", "GPS, ultrasonic, depth, force/torque and pressure sensors; an obstacle too close stops or slows the robot", "Signed firmware and configuration updates, applied only while the robot is stopped", "An on-robot assistant that can only pick from the robot's approved missions", "For x86-64 and arm64 computers and the Raspberry Pi 4 and 5"],
     },
     {
       id: "iot",
@@ -329,11 +329,14 @@ export const HANNAH_OS = {
     "Prepare this computer for ROS development",
     "Create a project folder and organize these files",
     "Start my approved robot mission",
+    "Pair my Bluetooth speaker",
+    "Check disk space every morning",
+    "Lock my screen",
   ],
   request: [
     ["You ask", "With Super+Space, the This computer screen, chat or the hannah-os command."],
     ["HANNAH looks first", "Your own Intelligence Service inspects the system with read-only actions. A question like “is it overheating?” is answered here."],
-    ["A plan you can read", "Every step is one of 54 allowlisted actions, with its risk. A model can only choose from that list."],
+    ["A plan you can read", "Every step is one of 83 allowlisted actions, with its risk. A model can only choose from that list."],
     ["You approve", "Nothing changes before you say yes to exactly the steps you saw."],
     ["Checked again, by the system", "A separate broker re-checks each step, and the system's own password dialog appears for anything that changes the computer for everyone."],
     ["Run, then verified", "No shell, no root for the AI. Each step is read back from the system before it counts as done, and recorded in an audit log."],
@@ -358,6 +361,8 @@ export const HANNAH_OS = {
     ["Device graph", "How robots, machines, sensors, rooms, maps and workflows relate, with the history of each link. A question like “which robot watches the machine with this sensor?” is answered from live state."],
     ["Predictive maintenance", "Learns each component's normal range and flags drift, spikes and trends with the measurements behind them. A finding says whether it is a measured anomaly, a suspected cause or a confirmed fault, and never names a failure date."],
     ["Self-diagnostics and recovery", "Finds what is failing across the server, AI providers, robots and devices. Low-risk fixes run on their own and are checked; others wait for your approval. Stops, motors and power are never recovered automatically."],
+    ["Traffic between robots", "Robots on the same map reserve the path segments and zones they are about to use. A conflicting robot waits its turn, a reservation ends when its time runs out or its robot goes offline, and a deadlock is broken by making one robot yield. It grants permission to proceed; it never drives a robot."],
+    ["Robot packages", "Signed packages installed onto a robot as a command the robot checks again with its own keys, and a signed revocation list: a revoked publisher or package is refused at install and reported if already installed."],
     ["Updates and rollback", "OS, runtime, driver and configuration updates, signed and rolled out in stages, with a known-good version to roll back to. Flashing firmware is a separate step that needs the exact hardware and your explicit approval."],
   ],
   modes: [
@@ -370,8 +375,8 @@ export const HANNAH_OS = {
   ],
   chain: ["Who is asking", "The account allows it", "The robot may be commanded", "A valid command for this robot", "The robot is ready", "The operating mode allows it", "Inside the safety limits and profile", "Approved as required", "Sent to the robot"],
   limits: [
-    "Built and tested in software, on a Mac and with HANNAH's simulators. Nothing has run on a physical robot yet, and the system services haven't run on Linux yet.",
-    "The disk images for all five editions are defined but haven't been built or booted, so there is no HANNAH OS image to install yet.",
+    "Built and tested in software, on a Mac, on Linux in CI and with HANNAH's simulators. Nothing has run on a physical robot yet, and the system services haven't run as an installed system.",
+    "CI builds the images for all five editions, and the Robot OS image boots in QEMU. The other editions haven't been built or booted to a passing check yet, and no image has been released, so there is no HANNAH OS image to install yet.",
     "Motor drivers are tested against each protocol's byte format and simulated connections, not on a real motor. The ROS 2 and DDS security setup has not been run.",
     "Secure Boot and production signing keys don't exist yet, and an Ubuntu Core 26 image needs a signed model from a brand account.",
     "HANNAH OS is not safety-certified. A robot's physical emergency stop stays separate and always comes first.",
@@ -390,7 +395,7 @@ export const ROADMAP = [
 export const FAQS = [
   {
     q: "What is HANNAH OS?",
-    a: "HANNAH OS is HANNAH as a Linux-based operating system, built on Ubuntu 26.04 LTS, in five editions: Desktop, Developer, Robot, IoT and Industrial. You ask your computer in plain words; HANNAH looks first, proposes a plan of allowlisted steps, and changes nothing until you approve. A separate system broker checks every step again, the system's own password dialog appears for system changes, and every step is verified and recorded. No AI gets a shell or administrator rights, and robot motion always goes through the robot's own safety chain. It is experimental: the images haven't been built or booted, the services haven't run on Linux yet, no physical robot has been connected, and it is not safety-certified.",
+    a: "HANNAH OS is HANNAH as a Linux-based operating system, built on Ubuntu 26.04 LTS, in five editions: Desktop, Developer, Robot, IoT and Industrial. You ask your computer in plain words; HANNAH looks first, proposes a plan of allowlisted steps, and changes nothing until you approve. A separate system broker checks every step again, the system's own password dialog appears for system changes, and every step is verified and recorded. No AI gets a shell or administrator rights, and robot motion always goes through the robot's own safety chain. It is experimental: CI builds the images and boots the Robot OS image in QEMU, but no image has been released, the services haven't run as an installed system, no physical robot has been connected, and it is not safety-certified.",
   },
   {
     q: "Can HANNAH control my lights, plugs and sensors?",
