@@ -297,6 +297,11 @@ test("skills: draft, dry-run test, approval and a masked learned workflow", asyn
   const approved = await state.alice.post(`/workforce/skills/${state.skill.id}/status`, { status: "approved" });
   assert.equal(approved.status, 200);
 
+  // Matching a request to approved skills (the route isn't taken for a skill id).
+  const matched = await state.alice.get("/workforce/skills/match?q=search%20the%20example%20site");
+  assert.equal(matched.status, 200, JSON.stringify(matched.body));
+  assert.ok(matched.body.matches.some((item) => item.skill.id === state.skill.id));
+
   const noConsent = await state.alice.post("/workforce/teach", { title: "Pay a bill" });
   assert.equal(noConsent.status, 400);
   assert.equal(noConsent.body.reason, "consent-required");

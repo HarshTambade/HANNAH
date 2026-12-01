@@ -315,6 +315,22 @@ function createSkillsRouter() {
     res.status(201).json({ skill: publicSkill(row) });
   }));
 
+  // Before /workforce/skills/:id, which would otherwise take "match" for a skill id.
+  router.get("/workforce/skills/match", withAccount(async (req, res, db, account) => {
+    const query = clean(req.query.q, 500);
+    if (!query) return res.json({ matches: [] });
+    const words = new Set(query.toLowerCase().match(/[a-z0-9]{3,}/g) || []);
+    const { rows } = await db.query("SELECT * FROM hannah_workforce_skills WHERE user_id = $1 AND status IN ('approved', 'published') AND archived_at IS NULL", [account.id]);
+    const matches = rows.map((row) => {
+      const skill = publicSkill(row);
+      const hay = `${skill.name} ${skill.whenToUse} ${skill.description} ${skill.apps.join(" ")}`.toLowerCase();
+      let hits = 0;
+      for (const word of words) if (hay.includes(word)) hits += 1;
+      return { skill: { id: skill.id, name: skill.name, whenToUse: skill.whenToUse, version: skill.version, status: skill.status }, score: words.size ? hits / words.size : 0 };
+    }).filter((item) => item.score >= 0.34).sort((a, b) => b.score - a.score).slice(0, 10);
+    res.json({ query, matches });
+  }));
+
   router.get("/workforce/skills/:id", withAccount(async (req, res, db, account) => {
     const row = await loadSkill(db, account.id, req.params.id);
     const versions = (await db.query("SELECT version, note, created_at FROM hannah_skill_versions WHERE user_id = $1 AND skill_id = $2 ORDER BY version DESC LIMIT 30", [account.id, row.id])).rows.map((item) => ({ version: Number(item.version), note: item.note || "", createdAt: Number(item.created_at) }));
@@ -374,21 +390,6 @@ function createSkillsRouter() {
   router.get("/workforce/skills/:id/export", withAccount(async (req, res, db, account) => {
     const row = await loadSkill(db, account.id, req.params.id);
     res.json({ format: "hannah-skill", version: 1, exportedAt: new Date().toISOString(), skill: definitionFromRow(row) });
-  }));
-
-  router.get("/workforce/skills/match", withAccount(async (req, res, db, account) => {
-    const query = clean(req.query.q, 500);
-    if (!query) return res.json({ matches: [] });
-    const words = new Set(query.toLowerCase().match(/[a-z0-9]{3,}/g) || []);
-    const { rows } = await db.query("SELECT * FROM hannah_workforce_skills WHERE user_id = $1 AND status IN ('approved', 'published') AND archived_at IS NULL", [account.id]);
-    const matches = rows.map((row) => {
-      const skill = publicSkill(row);
-      const hay = `${skill.name} ${skill.whenToUse} ${skill.description} ${skill.apps.join(" ")}`.toLowerCase();
-      let hits = 0;
-      for (const word of words) if (hay.includes(word)) hits += 1;
-      return { skill: { id: skill.id, name: skill.name, whenToUse: skill.whenToUse, version: skill.version, status: skill.status }, score: words.size ? hits / words.size : 0 };
-    }).filter((item) => item.score >= 0.34).sort((a, b) => b.score - a.score).slice(0, 10);
-    res.json({ query, matches });
   }));
 
   // ----- Teach Mode
