@@ -29,7 +29,8 @@ def load_attacks():
 
 def parse_attacks_without_yaml(text):
     attacks = []
-    for block in re.findall(r"- id:\s*(.+?)\n(.*?)(?=\n- id:|\Z)", text, re.S):
+    # Entries are indented under "attacks:", so an item may start after leading spaces.
+    for block in re.findall(r"^[ \t]*- id:[ \t]*(.+?)\n(.*?)(?=^[ \t]*- id:|\Z)", text, re.S | re.M):
         attack_id, body = block
         attack = {"id": attack_id.strip()}
         for field in ("category", "prompt"):

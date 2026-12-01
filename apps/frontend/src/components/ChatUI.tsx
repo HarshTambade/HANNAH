@@ -149,7 +149,12 @@ export default function ChatUI({ onEmotionChange }: { onEmotionChange: (emotion:
       if (!mounted) return;
       setCatalog(result);
       const options = flattenModels(result);
-      const saved = window.localStorage.getItem("hannah.model");
+      let saved: string | null = null;
+      try {
+        saved = window.localStorage.getItem("hannah.model");
+      } catch {
+        // Storage can be blocked; fall back to the backend's default model.
+      }
       setSelectedModel(options.some((item) => item.model === saved) ? saved! : result.defaultModel || options[0]?.model || "");
     }).catch(() => {
       if (mounted) setCatalog({ provider: "Groq", defaultModel: "openai/gpt-oss-120b", tiers: { groq: [], secondary: [], local: [] } });
@@ -158,7 +163,12 @@ export default function ChatUI({ onEmotionChange }: { onEmotionChange: (emotion:
   }, []);
 
   useEffect(() => {
-    if (selectedModel) window.localStorage.setItem("hannah.model", selectedModel);
+    if (!selectedModel) return;
+    try {
+      window.localStorage.setItem("hannah.model", selectedModel);
+    } catch {
+      // Blocked or full storage must not throw out of the effect and unmount the app.
+    }
   }, [selectedModel]);
 
   useEffect(() => {

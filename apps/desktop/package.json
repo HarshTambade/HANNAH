@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "electron .",
     "start": "electron .",
-    "package": "electron-builder"
+    "package": "electron-builder",
+    "test": "node --test static-server.test.js"
   },
   "devDependencies": {
     "electron": "^45.3.2",
@@ -16,7 +17,7 @@
   "build": {
     "appId": "ai.projecthannah.companion",
     "productName": "HANNAH",
-    "files": ["main.js", "preload.js"],
+    "files": ["main.js", "preload.js", "static-server.js"],
     "extraResources": [
       { "from": "../frontend/dist", "to": "frontend/dist" },
       { "from": "../../backend", "to": "backend", "filter": ["**/*"] }
