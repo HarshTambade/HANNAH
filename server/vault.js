@@ -103,7 +103,9 @@ function seal(key, plaintext, aad) {
 function open(key, sealed, aad) {
   const [version, iv, tag, body] = String(sealed).split(".");
   if (version !== "v1" || !iv || !tag || !body) throw new Error("Unrecognized vault record.");
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
+  // The full 16-byte tag only: without authTagLength, Node accepts a tag cut to 4 bytes,
+  // which leaves far fewer bits for an attacker to guess when forging a record.
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"), { authTagLength: 16 });
   decipher.setAAD(Buffer.from(aad));
   decipher.setAuthTag(Buffer.from(tag, "base64url"));
   return Buffer.concat([decipher.update(Buffer.from(body, "base64url")), decipher.final()]);
