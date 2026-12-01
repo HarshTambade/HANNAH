@@ -244,3 +244,19 @@ test("a visitor key sees only Groq in the model catalog", async () => {
   assert.equal(body.byok, true);
   assert.deepEqual(body.providers.map((provider) => provider.id), ["groq"]);
 });
+
+test("the per-credential limiter stays bounded when every request brings a new made-up key", () => {
+  const { createRateLimiter } = require("./api-security");
+  const limiter = createRateLimiter({ limit: 5, windowMs: 60_000, maxBuckets: 100 });
+  const call = (tokenId) => {
+    let status = 200;
+    const res = { locals: { hannahApiTokenId: tokenId }, setHeader() {}, status(code) { status = code; return { json() {} }; } };
+    limiter({}, res, () => {});
+    return status;
+  };
+  // Every bucket is still inside its window, so dropping only expired ones never helped.
+  for (let index = 0; index < 1_000; index += 1) call(`byok:${index}`);
+  assert.ok(limiter.bucketCount() <= 100, `kept ${limiter.bucketCount()} buckets`);
+  // A credential still in the map keeps its count.
+  for (let index = 0; index < 5; index += 1) assert.equal(call("byok:999"), index < 4 ? 200 : 429);
+});

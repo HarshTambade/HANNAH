@@ -222,8 +222,11 @@ function setSpendStore(store) {
 async function hydrateSpend(credentialId) {
   if (!spendStore || !credentialId) return;
   try {
-    const usd = await spendStore.load(credentialId, dayKey());
-    spend.set(credentialId, { day: dayKey(), usd: Number(usd) || 0 });
+    const usd = Number(await spendStore.load(credentialId, dayKey())) || 0;
+    // Nothing spent today reads the same as no entry. Keeping one for every
+    // credential ever seen let made-up visitor keys grow this map without end.
+    if (usd > 0) spend.set(credentialId, { day: dayKey(), usd });
+    else spend.delete(credentialId);
   } catch (error) {
     console.error(`Spend lookup failed (${error?.code || error?.name || "error"}); using this instance's total.`);
   }
@@ -400,6 +403,8 @@ module.exports = {
   budgetStatus,
   hydrateSpend,
   setSpendStore,
+  /** How many credentials have spend kept in memory (tests). */
+  spendTracked: () => spend.size,
   classifyRequest,
   complete,
   completeWithFallback,

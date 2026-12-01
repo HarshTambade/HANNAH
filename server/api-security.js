@@ -162,11 +162,10 @@ function positiveInteger(value, fallback, maximum) {
   return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= maximum ? parsed : fallback;
 }
 
-function createRateLimiter({ limit, windowMs }) {
+function createRateLimiter({ limit, windowMs, maxBuckets = 10_000 }) {
   const buckets = new Map();
-  const maxBuckets = 10_000;
 
-  return function rateLimitByApiToken(_req, res, next) {
+  function rateLimitByApiToken(_req, res, next) {
     const tokenId = res.locals.hannahApiTokenId;
     if (!tokenId) return res.status(401).json({ error: "A valid HANNAH API bearer token is required." });
 
@@ -174,12 +173,20 @@ function createRateLimiter({ limit, windowMs }) {
     let bucket = buckets.get(tokenId);
     if (!bucket || now >= bucket.resetAt) {
       bucket = { count: 0, resetAt: now + windowMs };
+      buckets.delete(tokenId);
       buckets.set(tokenId, bucket);
     }
 
+    // A visitor's Groq key is only shape-checked, so new credentials cost nothing:
+    // without a cap the map grew without bound and every request rescanned it.
+    // Drop expired buckets, then the oldest (a Map keeps insertion order).
     if (buckets.size > maxBuckets) {
       for (const [key, item] of buckets) {
         if (now >= item.resetAt) buckets.delete(key);
+      }
+      for (const key of buckets.keys()) {
+        if (buckets.size <= maxBuckets * 0.9) break;
+        if (key !== tokenId) buckets.delete(key);
       }
     }
 
@@ -195,7 +202,9 @@ function createRateLimiter({ limit, windowMs }) {
     bucket.count += 1;
     res.setHeader("RateLimit-Remaining", String(Math.max(0, limit - bucket.count)));
     return next();
-  };
+  }
+  rateLimitByApiToken.bucketCount = () => buckets.size;
+  return rateLimitByApiToken;
 }
 
 const net = require("node:net");
