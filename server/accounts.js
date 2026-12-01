@@ -36,6 +36,15 @@ function accountsUseServerKeys() {
   return String(process.env.HANNAH_ACCOUNTS_USE_SERVER_KEYS || "").trim().toLowerCase() === "true";
 }
 
+/**
+ * Local model runtimes (Ollama, LM Studio, llama.cpp, vLLM) run on the
+ * operator's own hardware, so signed-in accounts may use them only when the
+ * operator opts in with HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS=true.
+ */
+function accountsMayUseLocalModels() {
+  return String(process.env.HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS || "").trim().toLowerCase() === "true";
+}
+
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
 async function hashPassword(password) {
@@ -555,4 +564,4 @@ function createSyncBlobStore() {
   };
 }
 
-module.exports = { accountAuth, accountsUseServerKeys, createAccountRouter, createSpendStore, createSyncBlobStore, hashPassword, loadAccountKeys, parseCookies, verifyPassword, SYNC_NAMESPACES };
+module.exports = { accountAuth, accountsMayUseLocalModels, accountsUseServerKeys, createAccountRouter, createSpendStore, createSyncBlobStore, hashPassword, loadAccountKeys, parseCookies, verifyPassword, SYNC_NAMESPACES };

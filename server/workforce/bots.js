@@ -14,7 +14,7 @@ const {
   BOT_STATUSES, asArray, asObject, canUseBot, clean, cleanMultiline, fail, id, membership,
   parse, readBody, recordEvent, requireId, sha256, withAccount,
 } = require("./common");
-const { normalizeLimits } = require("./usage");
+const { botLimits, normalizeLimits } = require("./usage");
 
 const AUTONOMY = new Set(["observe", "suggest", "approval", "scoped", "autonomous"]);
 const VISIBILITY = new Set(["private", "team"]);
@@ -217,6 +217,53 @@ function configFromRow(row) {
   });
 }
 
+/** Autonomy levels from least to most independent (see approvals.js gate). */
+const AUTONOMY_RANK = { observe: 0, suggest: 1, approval: 2, scoped: 3, autonomous: 4 };
+const OFF_VALUES = new Set([false, null, "", "none", "never", "off", "ask"]);
+
+const addedItems = (next, previous) => {
+  const before = new Set((Array.isArray(previous) ? previous : []).map(String));
+  return (Array.isArray(next) ? next : []).map(String).filter((item) => !before.has(item));
+};
+
+/**
+ * What a configuration change would let the teammate do that it couldn't
+ * before: higher autonomy, more tools, apps, permissions, computers, files or
+ * memory scopes, or higher usage limits. Narrowing any of these isn't listed.
+ */
+function widenedFields(next, previous) {
+  const widened = [];
+  if ((AUTONOMY_RANK[next.autonomy] ?? 0) > (AUTONOMY_RANK[previous.autonomy] ?? 0)) widened.push("autonomy");
+  if (addedItems(next.tools, previous.tools).length) widened.push("tools");
+  if (addedItems(next.apps, previous.apps).length) widened.push("apps");
+  const before = previous.permissions || {};
+  for (const [key, value] of Object.entries(next.permissions || {})) {
+    if (OFF_VALUES.has(value) || (Array.isArray(value) && !value.length)) continue;
+    const old = before[key];
+    const wider = Array.isArray(value) && Array.isArray(old) ? addedItems(value, old).length > 0 : JSON.stringify(value) !== JSON.stringify(old);
+    if (wider) {
+      widened.push("permissions");
+      break;
+    }
+  }
+  const computerBefore = previous.computerAccess || {};
+  if (next.computerAccess?.enabled && (!computerBefore.enabled || addedItems(next.computerAccess.computerIds, computerBefore.computerIds).length)) widened.push("computerAccess");
+  if (addedItems(next.fileAccess?.read, previous.fileAccess?.read).length || addedItems(next.fileAccess?.write, previous.fileAccess?.write).length) widened.push("fileAccess");
+  if (addedItems(next.memoryConfig?.scopes, previous.memoryConfig?.scopes).length) widened.push("memoryConfig");
+  const limitsBefore = botLimits({ limits: previous.limits });
+  const limitsAfter = botLimits({ limits: next.limits });
+  if (Object.keys(limitsAfter).some((key) => limitsAfter[key] > limitsBefore[key])) widened.push("limits");
+  return widened;
+}
+
+/** A developer key (hk_…) may narrow a teammate but not widen it: widening needs a signed-in person. */
+function assertMayWiden(account, next, previous) {
+  if (account.via === "session") return;
+  const fields = widenedFields(next, previous);
+  if (!fields.length) return;
+  throw fail(403, `Raising a teammate's autonomy or access (${fields.join(", ")}) needs a signed-in person in the HANNAH app, not an API key. Lowering it with a key is fine.`, "session-required", { details: { fields } });
+}
+
 async function loadBot(db, userId, botId) {
   const bot = await canUseBot(db, userId, botId);
   if (!bot) throw fail(404, "That teammate doesn't exist.", "not-found");
@@ -324,6 +371,7 @@ function createBotsRouter() {
     if (row.user_id !== account.id) throw fail(403, "Only the owner can change this teammate.", "forbidden");
     const body = readBody(req);
     const config = normalizeConfig(body, configFromRow(row));
+    assertMayWiden(account, config, configFromRow(row));
     if (config.visibility === "team" && !row.team_id) throw fail(400, "Choose a team before making this teammate a team bot.", "invalid");
     const at = Date.now();
     const nextVersion = Number(row.version) + 1;
@@ -416,6 +464,8 @@ function createBotsRouter() {
     const { rows } = await db.query("SELECT config FROM hannah_bot_versions WHERE user_id = $1 AND bot_id = $2 AND version = $3", [account.id, row.id, version]);
     if (!rows[0]) throw fail(404, "That version doesn't exist.", "not-found");
     const config = normalizeConfig(parse(rows[0].config, {}), configFromRow(row));
+    // Restoring an older version is an edit too: a key can't use it to widen access.
+    assertMayWiden(account, config, configFromRow(row));
     const at = Date.now();
     const nextVersion = Number(row.version) + 1;
     await db.query(

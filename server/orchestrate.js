@@ -117,7 +117,7 @@ function createOrchestrateHandler({ getRequestProvider, preferredProviderId, tim
     try {
       target = getRequestProvider(req, typeof body.provider === "string" && body.provider ? body.provider : preferredProviderId(req, res));
     } catch (error) {
-      return res.status(error.status || 400).json({ error: error.message });
+      return res.status(error.status || 400).json({ error: error.message, ...(error.reason ? { reason: error.reason } : {}) });
     }
     const credentialId = res.locals.hannahApiTokenId;
     await gateway.hydrateSpend(credentialId);

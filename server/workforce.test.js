@@ -429,6 +429,57 @@ test("a developer key can't approve a teammate's request or loosen the approval 
   assert.equal((await state.alice.post(`/workforce/approvals/${asked.approval.id}/decide`, { decision: "deny" })).status, 200, "the person still decides from the app");
 });
 
+test("a developer key can edit a teammate and lower its access, but raising autonomy or access needs a session", async () => {
+  const key = await state.alice.post("/account/api-keys", { name: "bot editor" });
+  assert.equal(key.status, 201, JSON.stringify(key.body));
+  const withKey = async (method, path, body) => {
+    const response = await realFetch(`${baseUrl}/api${path}`, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${key.body.key}` }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  const created = await state.alice.post("/workforce/bots", {
+    name: "Key target", role: "Testing", autonomy: "approval", tools: ["memory"], apps: [], permissions: { email: "draft" },
+    fileAccess: { read: ["docs"], write: [] }, memoryConfig: { scopes: ["user", "bot"] }, limits: { tasksPerDay: 10, messagesPerDay: 20 },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const path = `/workforce/bots/${created.body.bot.id}`;
+
+  const harmless = await withKey("PUT", path, { description: "Edited by a script", personality: "Terse." });
+  assert.equal(harmless.status, 200, JSON.stringify(harmless.body));
+  assert.equal(harmless.body.bot.description, "Edited by a script");
+
+  for (const [field, change] of [
+    ["autonomy", { autonomy: "autonomous" }],
+    ["tools", { tools: ["memory", "terminal"] }],
+    ["apps", { apps: ["gmail"] }],
+    ["permissions", { permissions: { email: "send" } }],
+    ["fileAccess", { fileAccess: { read: ["docs"], write: ["docs"] } }],
+    ["memoryConfig", { memoryConfig: { scopes: ["user", "bot", "team"] } }],
+    ["limits", { limits: { tasksPerDay: 50, messagesPerDay: 20 } }],
+  ]) {
+    const refused = await withKey("PUT", path, change);
+    assert.equal(refused.status, 403, `${field}: ${JSON.stringify(refused.body)}`);
+    assert.equal(refused.body.reason, "session-required");
+    assert.ok(refused.body.details.fields.includes(field), field);
+  }
+  const unchanged = (await state.alice.get(path)).body.bot;
+  assert.equal(unchanged.autonomy, "approval");
+  assert.deepEqual(unchanged.tools, ["memory"]);
+
+  const lowered = await withKey("PUT", path, { autonomy: "suggest", tools: [], permissions: { email: false }, fileAccess: { read: [], write: [] }, limits: { tasksPerDay: 5, messagesPerDay: 10 } });
+  assert.equal(lowered.status, 200, JSON.stringify(lowered.body));
+  assert.equal(lowered.body.bot.autonomy, "suggest");
+
+  // Restoring the earlier, wider version is a raise too.
+  const restoreWithKey = await withKey("POST", `${path}/versions/1/restore`, {});
+  assert.equal(restoreWithKey.status, 403, JSON.stringify(restoreWithKey.body));
+  assert.equal(restoreWithKey.body.reason, "session-required");
+
+  const raised = await state.alice.put(path, { autonomy: "scoped", tools: ["memory", "terminal"], limits: { tasksPerDay: 50 } });
+  assert.equal(raised.status, 200, JSON.stringify(raised.body));
+  assert.equal(raised.body.bot.autonomy, "scoped");
+  assert.equal((await state.alice.delete(path)).status, 200);
+});
+
 test("the Secure Vault stores values, never returns them, and revokes", async () => {
   const created = await state.alice.post("/workforce/secrets", {
     name: "Expenses login", application: "expenses.example.com", kind: "password", value: "correct-horse-battery-staple",

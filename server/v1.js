@@ -154,7 +154,7 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
       try {
         target = getRequestProvider(req, ref.providerId);
       } catch (error) {
-        return openAiError(res, error.status || 400, error.message, "provider_unavailable");
+        return openAiError(res, error.status || 400, error.message, error.reason || "provider_unavailable");
       }
       if (modelRouter.privacyBlocks(policy, target.provider)) {
         return openAiError(res, 403, `${policy.mode === "offline" ? "Offline" : "Private"} routing is on, so HANNAH won't send this to ${target.provider.label}, a hosted provider.`, "privacy_blocked", "permission_error");

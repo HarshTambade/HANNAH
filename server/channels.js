@@ -280,12 +280,15 @@ function createChannelsRouter({ runtime, publicBaseUrl, fetchImpl } = {}) {
   const json = express.json({ limit: "256kb" });
   const core = createChannelsCore({ runtime, publicBaseUrl, fetchImpl });
 
-  const withAccount = (handler) => async (req, res) => {
+  // Reading may use a developer key (hk_…); connecting, changing and removing a
+  // channel needs a signed-in session, like webhooks, shares and connections.
+  const withAccount = (handler, { session = false } = {}) => async (req, res) => {
     try {
       if (!databaseConfigured()) throw fail(503, "Chat channels need the account database. Set up the database first (Settings → Account).", "database-required");
       if (!vaultConfigured()) throw fail(503, "Chat channels need the server's vault key to keep the bot's credentials safe.", "vault-required");
       const account = res.locals.hannahAccount;
       if (!account) throw fail(401, "Sign in to connect a chat app.", "sign-in");
+      if (session && account.via !== "session") throw fail(403, "Manage chat channels from the HANNAH app while signed in, not with an API key.", "session-required");
       await handler(req, res, await getDatabase(), account);
     } catch (error) {
       const status = error.status || 500;
@@ -305,7 +308,7 @@ function createChannelsRouter({ runtime, publicBaseUrl, fetchImpl } = {}) {
 
   router.post("/channels/:kind", json, (req, res, next) => (Object.hasOwn(DRIVERS, req.params.kind) ? next() : next("route")), withAccount(async (req, res, db, account) => {
     res.status(201).json(await core.connect(req, db, account, String(req.params.kind)));
-  }));
+  }, { session: true }));
 
   router.post("/channels/:id/pairing", withAccount(async (req, res, db, account) => {
     const row = await own(db, account, req.params.id);
@@ -313,7 +316,7 @@ function createChannelsRouter({ runtime, publicBaseUrl, fetchImpl } = {}) {
     const at = now();
     await db.query("UPDATE hannah_channels SET pairing_code_hash = $1, pairing_expires_at = $2, paired_chat_id = NULL, paired_name = NULL, history = NULL, updated_at = $3 WHERE id = $4", [sha256(code), at + PAIRING_MS, at, row.id]);
     res.json({ pairing: { code, link: DRIVERS[row.kind]?.pairingLink?.(parse(row.config, {}), code) || (row.kind === "telegram" ? `https://t.me/${row.name.slice(1)}?start=${code}` : null), expiresAt: at + PAIRING_MS } });
-  }));
+  }, { session: true }));
 
   router.post("/channels/:id/approve", json, withAccount(async (req, res, db, account) => {
     const row = await own(db, account, req.params.id);
@@ -326,7 +329,7 @@ function createChannelsRouter({ runtime, publicBaseUrl, fetchImpl } = {}) {
     allowed.push({ id: person.id, name: person.name, approvedAt: now() });
     await db.query("UPDATE hannah_channels SET allowed = $1, pending = $2, updated_at = $3 WHERE id = $4", [JSON.stringify(allowed), JSON.stringify(pending.filter((item) => item.id !== senderId)), now(), row.id]);
     res.json({ channel: core.publicChannel({ ...row, allowed: JSON.stringify(allowed), pending: JSON.stringify(pending.filter((item) => item.id !== senderId)) }) });
-  }));
+  }, { session: true }));
 
   router.post("/channels/:id/deny", json, withAccount(async (req, res, db, account) => {
     const row = await own(db, account, req.params.id);
@@ -337,7 +340,7 @@ function createChannelsRouter({ runtime, publicBaseUrl, fetchImpl } = {}) {
     if (!Array.isArray(histories)) delete histories[senderId];
     await db.query("UPDATE hannah_channels SET allowed = $1, pending = $2, history = $3, updated_at = $4 WHERE id = $5", [JSON.stringify(allowed), JSON.stringify(pending), JSON.stringify(histories), now(), row.id]);
     res.json({ channel: core.publicChannel({ ...row, allowed: JSON.stringify(allowed), pending: JSON.stringify(pending) }) });
-  }));
+  }, { session: true }));
 
   router.delete("/channels/:id", withAccount(async (req, res, db, account) => {
     const row = await own(db, account, req.params.id);
@@ -345,7 +348,7 @@ function createChannelsRouter({ runtime, publicBaseUrl, fetchImpl } = {}) {
     await driver?.disconnect?.({ secrets: core.secretsOf(row), config: parse(row.config, {}), call: (url, options) => callJson(fetchImpl || fetch, url, options) }).catch(() => {});
     await db.query("DELETE FROM hannah_channels WHERE id = $1", [row.id]);
     res.json({ removed: true });
-  }));
+  }, { session: true }));
 
   // Telegram's webhook (secret header; JSON is fine). Always 200 for updates it sent, 401 otherwise.
   router.post("/hooks/telegram/:id", json, async (req, res) => {

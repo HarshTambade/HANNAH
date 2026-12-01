@@ -348,3 +348,60 @@ test("sign-in attempts are counted across server instances that share a database
     second.server.close();
   }
 });
+
+test("local models are for the operator and keyless requests; accounts need HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS", async () => {
+  // A fake LM Studio (an OpenAI-compatible local runtime) on this machine.
+  const local = require("node:http").createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    res.setHeader("Content-Type", "application/json");
+    if (req.url.endsWith("/models")) return res.end(JSON.stringify({ data: [{ id: "local-model" }] }));
+    res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "{\"reply\":\"local reply\",\"emotion\":\"neutral\"}" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+  });
+  local.listen(0, "127.0.0.1");
+  await once(local, "listening");
+  const saved = { base: process.env.LMSTUDIO_BASE_URL, serverKeys: process.env.HANNAH_ACCOUNTS_USE_SERVER_KEYS, mayUse: process.env.HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS };
+  process.env.LMSTUDIO_BASE_URL = `http://127.0.0.1:${local.address().port}/v1`;
+  const { cookie } = await register("local-models@example.com");
+  const key = (await fetch(`${baseUrl}/api/account/api-keys`, { method: "POST", headers: { ...json, Cookie: cookie }, body: JSON.stringify({ name: "local" }) }).then((r) => r.json())).key;
+  const message = { messages: [{ role: "user", content: "hi" }] };
+  const agent = (headers) => fetch(`${baseUrl}/api/agent`, { method: "POST", headers: { ...json, ...headers }, body: JSON.stringify({ ...message, provider: "lmstudio", model: "local-model", tools: tool }) });
+  const chat = (headers) => fetch(`${baseUrl}/api/chat`, { method: "POST", headers: { ...json, ...headers }, body: JSON.stringify({ ...message, mode: "ollama" }) });
+  const v1 = (headers) => fetch(`${baseUrl}/v1/chat/completions`, { method: "POST", headers: { ...json, "x-hannah-provider": "lmstudio", ...headers }, body: JSON.stringify({ ...message, model: "lmstudio/local-model" }) });
+  try {
+    delete process.env.HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS;
+    for (const serverKeys of ["", "true"]) {
+      process.env.HANNAH_ACCOUNTS_USE_SERVER_KEYS = serverKeys;
+      for (const [name, call] of [["agent (session)", () => agent({ Cookie: cookie })], ["chat mode ollama (session)", () => chat({ Cookie: cookie })], ["agent (hk_ key)", () => agent({ Authorization: `Bearer ${key}` })]]) {
+        const response = await call();
+        const body = await response.json();
+        assert.equal(response.status, 403, `${name}, server keys "${serverKeys}": ${JSON.stringify(body)}`);
+        assert.equal(body.reason, "local-models-operator-only");
+        assert.match(body.error, /HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS=true/);
+      }
+      const refusedV1 = await v1({ Authorization: `Bearer ${key}` });
+      assert.equal(refusedV1.status, 403);
+      assert.equal((await refusedV1.json()).error.code, "local-models-operator-only");
+      const listed = await fetch(`${baseUrl}/api/providers`, { headers: { Cookie: cookie } }).then((r) => r.json());
+      assert.equal(listed.providers.some((provider) => provider.local), false, "accounts aren't offered local runtimes");
+    }
+    process.env.HANNAH_ACCOUNTS_USE_SERVER_KEYS = "";
+
+    // The operator still reaches local models.
+    const operatorAgent = await agent({ Authorization: operator.Authorization });
+    assert.equal(operatorAgent.status, 200, JSON.stringify(await operatorAgent.clone().json()));
+    const operatorV1 = await v1({ Authorization: operator.Authorization });
+    assert.equal(operatorV1.status, 200);
+
+    // The operator can open local models to accounts.
+    process.env.HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS = "true";
+    const allowed = await agent({ Cookie: cookie });
+    assert.equal(allowed.status, 200, JSON.stringify(await allowed.clone().json()));
+    assert.equal((await v1({ Authorization: `Bearer ${key}` })).status, 200);
+  } finally {
+    for (const [name, value] of [["LMSTUDIO_BASE_URL", saved.base], ["HANNAH_ACCOUNTS_USE_SERVER_KEYS", saved.serverKeys], ["HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS", saved.mayUse]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    local.close();
+  }
+});

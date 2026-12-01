@@ -736,6 +736,7 @@ Never put a secret in a `VITE_*` variable: Vite embeds those values in the publi
 | `HANNAH_DEVICE_MTLS_PORT`, `HANNAH_DEVICE_MTLS_KEY`, `HANNAH_DEVICE_MTLS_CERT` | — | An optional listener where robots and devices connect with their account-issued client certificates. Not available on Vercel, where TLS ends before the app. |
 | `WORKFORCE_WORKER`, `WORKFORCE_WORKER_INTERVAL_MS`, `WORKFORCE_TICK_TASKS` | on, `60000`, `2` | The built-in worker that runs routines and queued tasks (`off` turns it off), how often it runs, and tasks per tick. |
 | `HANNAH_ACCOUNTS_USE_SERVER_KEYS` | `false` | `true` lets signed-in users use the server's provider keys, which you pay for. By default each user brings their own keys. |
+| `HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS` | `false` | `true` lets signed-in accounts use this server's local model runtimes (Ollama, LM Studio, llama.cpp, vLLM). By default only the operator (`HANNAH_API_TOKEN`) and requests without an account may; accounts get a 403 with reason `local-models-operator-only`. |
 | `OPENAI_TTS_MODEL`, `GROQ_STT_MODEL` | `gpt-4o-mini-tts`, `whisper-large-v3-turbo` | Models for the hosted voice engines. |
 | `HANNAH_MCP_SERVERS` | — | JSON list of outside MCP servers HANNAH can use as a client, for example `[{"id":"docs","name":"Team docs","url":"https://…/mcp","headers":{"Authorization":"Bearer …"}}]`. |
 | `HANNAH_PUBLIC_URL` | request host | Public base URL used in the A2A agent card. |

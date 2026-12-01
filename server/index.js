@@ -24,7 +24,7 @@ const {
 } = require("./feedback");
 const { createContentReportHandler } = require("./content-reports");
 const { createSyncHandler, createSyncFetchHandler } = require("./cloud-sync");
-const { accountAuth, accountsUseServerKeys, createAccountRouter, createSpendStore, createSyncBlobStore } = require("./accounts");
+const { accountAuth, accountsMayUseLocalModels, accountsUseServerKeys, createAccountRouter, createSpendStore, createSyncBlobStore } = require("./accounts");
 const { createShareRouter, createSharePageRouter } = require("./shares");
 const { appendProjectInstructions, normalizeProjectContext } = require("./projects");
 const { createRememberedKeyRouter, rememberedKeyMiddleware } = require("./remembered-key");
@@ -144,8 +144,21 @@ function hostedProvider(provider) {
   }
 }
 
+/** True when this caller is a signed-in account the operator hasn't let use local model runtimes. */
+function localModelsBlocked(res) {
+  return Boolean(res?.locals?.hannahAccount) && !accountsMayUseLocalModels();
+}
+
 function getRequestProviderApiKey(req, provider) {
   const account = req.res?.locals?.hannahAccount;
+  // Local runtimes run on the operator's own hardware: the operator and
+  // requests without an account may use them; accounts only when the operator opts in.
+  if (provider.local && localModelsBlocked(req.res)) {
+    const error = new Error(`${provider.label} runs on this server's own hardware and is for its operator. The operator can let signed-in accounts use local models by setting HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS=true.`);
+    error.status = 403;
+    error.reason = "local-models-operator-only";
+    throw error;
+  }
   const vaultKey = account?.keys?.get(provider.id);
   if (vaultKey) {
     // A user's stored key only goes to that provider's own hosted HTTPS API.
@@ -190,12 +203,16 @@ function getRequestProviderApiKey(req, provider) {
 /**
  * Providers this caller may use, or null for every configured provider (operator).
  * Visitors with a Groq key get Groq; accounts get the providers they saved keys
- * for, plus the server's when HANNAH_ACCOUNTS_USE_SERVER_KEYS=true.
+ * for, plus the server's when HANNAH_ACCOUNTS_USE_SERVER_KEYS=true. Local runtimes
+ * are left out for accounts unless HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS=true.
  */
 function allowedProviderIds(req, res) {
   const account = res.locals.hannahAccount;
   if (account) {
-    if (accountsUseServerKeys()) return null;
+    if (accountsUseServerKeys()) {
+      if (!localModelsBlocked(res)) return null;
+      return new Set(listProviders().filter((provider) => provider.configured && !provider.local).map((provider) => provider.id));
+    }
     const ids = new Set(account.keys.keys());
     if (req.get("x-groq-api-key")) ids.add("groq");
     return ids;
@@ -1052,7 +1069,7 @@ app.post("/api/agent", async (req, res) => {
     try {
       resolved = getRequestProvider(req, providerId);
     } catch (error) {
-      return res.status(error.status || 400).json({ error: error.message });
+      return res.status(error.status || 400).json({ error: error.message, ...(error.reason ? { reason: error.reason } : {}) });
     }
     // Private and Offline modes never send a request to a hosted provider, even a pinned one.
     if (router.privacyBlocks(policy, resolved.provider)) {
@@ -1261,7 +1278,7 @@ app.post("/api/chat", async (req, res) => {
   try {
     ({ provider, apiKey: requestApiKey } = getRequestProvider(req, providerId));
   } catch (error) {
-    return res.status(error.status || 400).json({ error: error.message });
+    return res.status(error.status || 400).json({ error: error.message, ...(error.reason ? { reason: error.reason } : {}) });
   }
   if (typeof model === "string" && (model.length > 200 || /[\r\n]/.test(model))) {
     return res.status(400).json({ error: "The selected model identifier is invalid." });

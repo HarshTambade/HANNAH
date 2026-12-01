@@ -133,7 +133,8 @@ Then a model writes a summary, decisions, risks and action items from the transc
 | `HANNAH_WORKFORCE_DIR` | `~/.hannah/workforce` | Where cloud computer workspaces and artifacts live. |
 | `HANNAH_WORKFORCE_EXTENDED_COMMANDS` | off | Lets the cloud terminal run node, git, npm and similar. Only with a working sandbox or inside a container. |
 | `HANNAH_WORKFORCE_SANDBOX` | auto | The terminal's sandbox driver: `auto`, `off`, `sandbox-exec` or `bwrap`. Naming one makes it required (section 4). |
-| `HANNAH_ACCOUNTS_USE_SERVER_KEYS` | off | When on, accounts may use the server's provider keys and an operator-configured local runtime (for example `OLLAMA_BASE_URL`). When off, a teammate answers only with the account's own key. |
+| `HANNAH_ACCOUNTS_USE_SERVER_KEYS` | off | When on, accounts may use the server's provider keys. When off, a teammate answers only with the account's own key. |
+| `HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS` | off | When on, accounts may also use an operator-configured local runtime (for example `OLLAMA_BASE_URL`). When off, local runtimes are for the operator only. |
 
 ## 11. Not built, and why
 

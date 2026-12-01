@@ -145,3 +145,28 @@ test("channels need a signed-in account", async () => {
   const response = await realFetch(`${base}/channels`, { headers: { Authorization: `Bearer ${process.env.HANNAH_API_TOKEN}` } });
   assert.equal(response.status, 401);
 });
+
+test("a developer key can list channels but only a signed-in session can connect, change or remove one", async () => {
+  const created = await api("POST", "/account/api-keys", { name: "bot script" });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const withKey = async (method, path, body) => {
+    const response = await realFetch(`${base}${path}`, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${created.body.key}` }, body: body ? JSON.stringify(body) : undefined });
+    return { status: response.status, body: await response.json() };
+  };
+  const refused = await withKey("POST", "/channels/telegram", { botToken: BOT });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.reason, "session-required");
+  const connected = await api("POST", "/channels/telegram", { botToken: BOT });
+  assert.equal(connected.status, 201, JSON.stringify(connected.body));
+  const id = connected.body.channel.id;
+  const listed = await withKey("GET", "/channels");
+  assert.equal(listed.status, 200);
+  assert.ok(listed.body.channels.some((channel) => channel.id === id), "reading with a key still works");
+  for (const [method, path, body] of [["POST", `/channels/${id}/pairing`], ["POST", `/channels/${id}/approve`, { senderId: "1" }], ["POST", `/channels/${id}/deny`, { senderId: "1" }], ["DELETE", `/channels/${id}`]]) {
+    const response = await withKey(method, path, body);
+    assert.equal(response.status, 403, `${method} ${path}`);
+    assert.equal(response.body.reason, "session-required");
+  }
+  assert.equal((await api("POST", `/channels/${id}/pairing`)).status, 200);
+  assert.equal((await api("DELETE", `/channels/${id}`)).status, 200);
+});
