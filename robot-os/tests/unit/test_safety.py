@@ -48,3 +48,13 @@ def test_denies_unhealthy_required_sensors():
     d = gw.evaluate_motion(cmd)
     assert not d.allowed
     assert "sensors" in d.reason
+
+
+def test_denies_non_finite_speed_or_time():
+    # NaN compares false with every limit, so without this check it would be allowed.
+    nan, inf = float("nan"), float("inf")
+    for fields in ({"linear_x_mps": nan}, {"angular_z_rps": nan}, {"issued_at_ms": nan}, {"ttl_ms": nan}, {"ttl_ms": inf}):
+        gw = make_gateway()
+        cmd = MotorCommand(**{"command_id": "cn", "controller_id": "m1", "linear_x_mps": 0.1, "issued_at_ms": now_ms(), "ttl_ms": 500, "source": "nav", **fields})
+        d = gw.evaluate_motion(cmd)
+        assert not d.allowed, fields

@@ -44,11 +44,14 @@ jobs:
             client/package-lock.json
             server/package-lock.json
       - name: Check that every version field matches (and the tag, on releases)
+        # The tag typed into the dispatch form goes through the environment, never into the script text.
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             node scripts/check-versions.mjs --tag "$GITHUB_REF_NAME"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.release_tag }}" ]; then
-            node scripts/check-versions.mjs --tag "${{ inputs.release_tag }}"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RELEASE_TAG" ]; then
+            node scripts/check-versions.mjs --tag "$INPUT_RELEASE_TAG"
           else
             node scripts/check-versions.mjs
           fi

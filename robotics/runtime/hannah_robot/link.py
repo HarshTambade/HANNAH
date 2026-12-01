@@ -7,6 +7,7 @@ unless it is explicitly allowed for a closed development network.
 """
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import time
@@ -48,14 +49,19 @@ def _post(url: str, body: str, headers: dict, timeout: float) -> dict:
     request = urllib.request.Request(url, data=body.encode("utf-8"), method="POST", headers={"Content-Type": "application/json", "User-Agent": f"hannah-robot/{__version__} ({PROTOCOL})", **headers})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8") or "{}")
+            answer = json.loads(response.read().decode("utf-8") or "{}")
+        if not isinstance(answer, dict):
+            raise LinkError("The server's answer isn't a JSON object.")
+        return answer
     except urllib.error.HTTPError as error:
         try:
             detail = json.loads(error.read().decode("utf-8") or "{}")
-        except ValueError:
+        except (ValueError, OSError, http.client.HTTPException):
+            detail = {}
+        if not isinstance(detail, dict):
             detail = {}
         raise LinkError(detail.get("error") or f"The server answered {error.code}.", error.code, detail.get("reason", "")) from None
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as error:
         raise LinkError(f"The server can't be reached ({type(error).__name__}).") from None
 
 

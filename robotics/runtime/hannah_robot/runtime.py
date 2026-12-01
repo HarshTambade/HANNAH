@@ -137,11 +137,14 @@ class Runtime:
     def link_ok(self, response: dict) -> None:
         with self._lock:
             self._last_link_ok = self.clock()
-            if isinstance(response.get("serverTime"), (int, float)):
-                self._server_offset_ms = int(response["serverTime"] - self.clock() * 1000)
+            server_time = response.get("serverTime")
+            if isinstance(server_time, (int, float)) and not isinstance(server_time, bool) and math.isfinite(server_time):
+                self._server_offset_ms = int(server_time - self.clock() * 1000)
             self._link_ever = True
             self._descriptor_pending = False
-            self._inbox.extend(item for item in response.get("commands", []) if isinstance(item, dict))
+            commands = response.get("commands")
+            if isinstance(commands, list):
+                self._inbox.extend(item for item in commands if isinstance(item, dict))
 
     def link_refused(self, reason: str) -> None:
         """The server no longer accepts this robot (revoked). Hold and stay held."""
@@ -304,7 +307,12 @@ class Runtime:
                 self._report(mission_id, "rejected", reason=f"Refused by the robot's own safety checks: {refusal}.")
                 self._event("command-rejected", "warning", f"{capability} refused: {refusal}.")
                 return
-        timeout = float(command.get("timeoutS") or 60)
+        timeout = command.get("timeoutS") or 60
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+            self._report(mission_id, "rejected", reason="Refused by the robot's own safety checks: the command has no valid time limit.")
+            self._event("command-rejected", "warning", f"{capability} refused: no valid time limit.")
+            return
+        timeout = float(timeout)
         mission = Mission(mission_id, capability, decision.params, decision.max_speed, now + timeout, started=now)
         self._missions[mission_id] = mission
         if len(self._missions) > 60:
@@ -573,7 +581,10 @@ class Runtime:
 
             inbox, self._inbox = self._inbox, []
             for item in inbox:
-                self._take(item)
+                try:
+                    self._take(item)
+                except Exception as error:  # noqa: BLE001 - one bad command must not end the control loop or drop the ones after it
+                    self._event("command-refused", "error", f"A command could not be read and was refused ({type(error).__name__}).")
 
             # The deadman: under manual control, nothing fresh from the operator within the deadman time means stand still.
             teleop = self._teleop
@@ -656,6 +667,9 @@ def run(runtime: Runtime, link: Link, sync_interval: float | None = None, tick_h
                 if error.status == 401 and error.reason in ("revoked", "bad-signature"):
                     runtime.link_refused(error.reason)
                     time.sleep(5.0)
+            except Exception as error:  # noqa: BLE001 - the link thread must outlive one bad exchange, or the robot never reconnects
+                runtime.requeue(body)
+                runtime.log("link-error", status=0, reason=f"{type(error).__name__}: {error}")
             time.sleep(max(0.1, pace["seconds"]))
 
     runtime.tick(0.0)  # so the first exchange already carries a real state
