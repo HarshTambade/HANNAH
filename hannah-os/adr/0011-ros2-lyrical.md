@@ -17,7 +17,8 @@ HANNAH's robot code was first written against Jazzy, and parts still are:
 Lyrical + Gazebo Jetty "evaluated and not chosen" on 2026-11-21),
 `robotics/runtime/hannah_robot/hal/ros2.py` and `ros2_watchdog.py`,
 `robot-os/ros2/README.md`, `robot-os/ros2/Dockerfile.ros2-ci` (`FROM ros:jazzy-ros-base`)
-and the ros2_control template.
+and the ros2_control template. (The CI container moved to `ros:lyrical-ros-base`,
+an official image tag, on 2026-12-01.)
 
 ## Decision
 
@@ -46,8 +47,12 @@ and the ros2_control template.
     publishes zero velocity when the runtime's `/hannah/heartbeat` stops.
   - `hannah-ros2-runtime.service` (from `robot-os/systemd`) runs with
     `ROS_DOMAIN_ID=0` and is skipped unless `/opt/ros/lyrical/setup.bash` and
-    `/opt/hannah-robot-os/scripts/start-ros2.sh` exist. That script is not in
-    the repository, so the unit is skipped on every image today.
+    `/opt/hannah-robot-os/scripts/start-ros2.sh` exist. The script
+    (`robot-os/scripts/start-ros2.sh`, on the image since 2026-12-01) runs
+    `hannah_robot_os.ros2`: `/cmd_vel` through the safety gateway to the
+    motor-controller service, a `/cmd_vel` watchdog and a latching
+    `/hannah/estop`. It takes `/cmd_vel` only when the config's
+    `ros2.cmd_vel` is true, and has not run with ROS 2.
   - `robot-os/ros2/hannah_robot_os_hardware` is an `ament_python` skeleton
     for a ros2_control hardware interface; its logic (`interface.py`) has no
     rclpy import and forwards only velocity and stop commands. It is not built

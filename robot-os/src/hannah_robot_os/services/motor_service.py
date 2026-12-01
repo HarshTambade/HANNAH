@@ -16,6 +16,12 @@ Each tick, after the shared safety state has been mirrored:
   while safe. A fault the controller itself reports (overcurrent,
   overheating, axis error) is never retried: the motors stay off until a
   person clears it and restarts the service.
+
+With a motion inbox (motors/inbox.py, used when the config's ros2.cmd_vel is
+true), apply_motion() takes the ROS 2 runtime's newest request for each
+controller after the tick. A command is checked again by this process's
+safety gateway and by the manager; while unsafe it is thrown away. Each
+controller's status is written back for the ROS 2 runtime to publish.
 """
 from __future__ import annotations
 
@@ -69,6 +75,8 @@ class MotorService:
     # Maintenance features from the controllers' own feedback (read only; never affects control).
     features: MaintenanceFeatureWindow = field(default_factory=MaintenanceFeatureWindow)
     last_maintenance: dict | None = None
+    # The hand-over from the ROS 2 runtime (motors/inbox.MotionInbox), or None.
+    motion: Any = None
 
     def setup(self) -> MotorControllerManager:
         profile = load_profile(self.profile_path) if self.profile_path else None
@@ -123,6 +131,31 @@ class MotorService:
         self._was_safe = safe
         if self.features.due(self.clock()):
             self.last_maintenance = self.features.close(self.clock())
+
+    def apply_motion(self, gateway, safe: bool) -> None:
+        """Apply the ROS 2 runtime's newest request per controller: only what this gateway and the manager allow."""
+        if self.motion is None:
+            return
+        assert self.motors is not None
+        for ctrl in self.controllers:
+            cid = ctrl.controller_id
+            request = self.motion.take(cid)
+            if request is not None and safe:
+                if isinstance(request, dict):
+                    self.motors.stop(cid, reason=f"ros2: {request['reason']}")
+                else:
+                    decision = gateway.evaluate_motion(request, now=self.clock())
+                    if decision.allowed:
+                        try:
+                            self.motors.send_command(request, now=self.clock())
+                        except (ValueError, RuntimeError, KeyError) as error:
+                            self.audit.emit("motor-controller", "ros2_command_refused", severity="warning", controller_id=cid, reason=str(error))
+                    else:
+                        self.motors.stop(cid, reason=f"ros2 command denied: {decision.reason}")
+            try:
+                self.motion.write_status(self.motors.status(cid), now=self.clock())
+            except OSError as error:
+                self.audit.emit("motor-controller", "motion_status_unwritable", severity="warning", error=str(error))
 
     def maintenance(self) -> dict | None:
         """The last closed maintenance window, for the status file and the parent HANNAH."""

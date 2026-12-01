@@ -384,8 +384,14 @@ def test_robot_edition_contains_robot_os_and_ros_lyrical(tmp_path, platform):
         assert files[f"usr/lib/systemd/system/{name}"] == "component:robot-os"
     assert files["usr/lib/systemd/system/hannah-firstboot.service"] == "platform"
     for dest in ["usr/lib/udev/rules.d/70-hannah-motor-controllers.rules", "usr/lib/modules-load.d/hannah-can.conf",
-                 "usr/sbin/hannah-firstboot", "usr/libexec/hannah/boot-ready", "opt/hannah-robot-os/src/hannah_robot_os/__main__.py"]:
+                 "usr/sbin/hannah-firstboot", "usr/libexec/hannah/boot-ready", "opt/hannah-robot-os/src/hannah_robot_os/__main__.py",
+                 "opt/hannah-robot-os/src/hannah_robot_os/ros2/__main__.py"]:
         assert dest in files, dest
+    # hannah-ros2-runtime.service is skipped unless its start script is on the image, executable.
+    unit_text = (REPO / "robot-os/systemd/hannah-ros2-runtime.service").read_text()
+    assert "ConditionPathExists=/opt/hannah-robot-os/scripts/start-ros2.sh" in unit_text
+    assert files["opt/hannah-robot-os/scripts/start-ros2.sh"] == "component:robot-os"
+    assert os.access(tmp_path / "project/mkosi.extra/opt/hannah-robot-os/scripts/start-ros2.sh", os.X_OK)
     # The robot runtime takes approved missions from HANNAH; idle until the robot is enrolled.
     assert files["opt/hannah-robot/hannah_robot/__main__.py"] == "component:robot-runtime"
     unit = (tmp_path / "project/mkosi.extra/usr/lib/systemd/system/hannah-robot.service")

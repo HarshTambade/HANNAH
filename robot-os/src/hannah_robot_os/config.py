@@ -35,6 +35,8 @@ class RobotOSConfig:
     hardware_profile: str = ""
     # Edge Resource Manager: thresholds, approved remote resources, workload overrides, enforce.
     resources: dict[str, Any] = field(default_factory=dict)
+    # ROS 2 runtime (ros2/runtime.py): cmd_vel (off unless true), cmd_vel_timeout_ms, motion_dir, controllers.
+    ros2: dict[str, Any] = field(default_factory=dict)
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> "RobotOSConfig":
@@ -53,6 +55,7 @@ class RobotOSConfig:
             offline_allowed=bool(data.get("offline_allowed", True)),
             hardware_profile=str(data.get("hardware_profile") or ""),
             resources=dict(data["resources"]) if isinstance(data.get("resources"), dict) else {},
+            ros2=dict(data["ros2"]) if isinstance(data.get("ros2"), dict) else {},
         )
 
     @staticmethod
@@ -78,4 +81,5 @@ class RobotOSConfig:
             "offline_allowed": self.offline_allowed,
             "hardware_profile": self.hardware_profile,
             "resources": dict(self.resources),
+            "ros2": dict(self.ros2),
         }

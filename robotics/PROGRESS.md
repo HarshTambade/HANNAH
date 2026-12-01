@@ -11,7 +11,7 @@ Updated 2026-12-01. **Nothing here has run in Gazebo, with ROS 2, or on a physic
 | IMPLEMENTED | 6 | Code exists; it has not been run or has no test that proves it |
 | TESTING | 0 | Tests exist and are not all passing |
 | VERIFIED | 75 | Implemented and its tests pass, at the level named |
-| BLOCKED_EXTERNAL_DEPENDENCY | 22 | Can't go further without something only the owner can provide |
+| BLOCKED_EXTERNAL_DEPENDENCY | 23 | Can't go further without something only the owner can provide |
 
 ## Milestones
 
@@ -46,6 +46,7 @@ Updated 2026-12-01. **Nothing here has run in Gazebo, with ROS 2, or on a physic
 | 2.1 | Environment inspected; ROS 2 Jazzy with Gazebo Harmonic chosen | IMPLEMENTED | — | — | macOS arm64, no Docker, ROS 2, Gazebo or CMake. An install attempt was refused by the session's permission rules. |
 | 2.2a | ROS 2 bridge: topics, tf, Nav2 action, feedback, cancel, timeouts | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Written, never run. Syntax-checked only. Blocked by B1. |
 | 2.2b | ROS 2 bridge: lifecycle management, parameters, reconnection, diagnostics | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Not written. Writing more ROS code that can't be run would only add unverified code. Blocked by B1. |
+| 2.2c | Robot OS ROS 2 runtime: /cmd_vel through the safety gateway to the motor-controller service, cmd_vel watchdog, latching /hannah/estop, safety state topic | BLOCKED_EXTERNAL_DEPENDENCY | unit | `test_ros2_bridge.py` | Decision logic, hand-over and start script tested without ROS (fake clock and motors, simulated controller). The rclpy node has never run: no ROS 2 Lyrical install, no robot. /cmd_vel is off unless the config sets ros2.cmd_vel. Blocked by B1. |
 | 2.3a | Differential-drive robot in HANNAH's built-in simulator | VERIFIED | sim | `test_kinematic.py`, `robotics.sim.test.js` | Kinematic, not a physics engine, and never called Gazebo. |
 | 2.3b | Gazebo robot model: base, wheels, differential drive, lidar | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Written, never run. No ros2_control, camera or IMU on it yet. Blocked by B1. |
 | 2.4 | Worlds with rooms, obstacles, a dock and named places with explicit coordinates | VERIFIED | sim, server | `test_stage2.py`, `robotics.stage2.test.js` | A name is usable only when it is on the robot's destination list; never inferred. |
