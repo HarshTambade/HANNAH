@@ -105,6 +105,23 @@ test("daily budgets are enforced per credential", () => {
   delete process.env.HANNAH_DAILY_BUDGET_USD;
 });
 
+test("loading spend for credentials that spent nothing keeps nothing in memory", async () => {
+  gateway.setSpendStore({ load: async (id) => (id === "hydrate-spender" ? 0.02 : 0), add: async () => {} });
+  process.env.HANNAH_DAILY_BUDGET_USD = "0.01";
+  try {
+    const before = gateway.spendTracked();
+    // Each made-up visitor key is a new credential; none of them spent anything.
+    for (let index = 0; index < 500; index += 1) await gateway.hydrateSpend(`byok:made-up-${index}`);
+    assert.equal(gateway.spendTracked(), before);
+    await gateway.hydrateSpend("hydrate-spender");
+    assert.throws(() => gateway.assertWithinBudget("hydrate-spender"), /budget/);
+    assert.doesNotThrow(() => gateway.assertWithinBudget("byok:made-up-1"));
+  } finally {
+    gateway.setSpendStore(null);
+    delete process.env.HANNAH_DAILY_BUDGET_USD;
+  }
+});
+
 test("/v1/chat/completions answers in OpenAI format", async () => {
   const response = await fetch(`${baseUrl}/v1/chat/completions`, { method: "POST", headers: auth, body: JSON.stringify({ model: "custom/test-model", messages: [{ role: "user", content: "ping" }] }) });
   assert.equal(response.status, 200);

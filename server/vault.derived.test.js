@@ -70,3 +70,20 @@ test("a short value isn't treated as a secret, and a bad HANNAH_VAULT_KEY still 
   withEnv({ SUPABASE_JWT_SECRET: "too-short" }, () => assert.equal(vaultConfigured(), false));
   withEnv({ HANNAH_VAULT_KEY: "not-a-key", SUPABASE_JWT_SECRET: JWT }, () => assert.equal(vaultConfigured(), false, "a mistyped key isn't silently replaced"));
 });
+
+test("a record whose authentication tag was cut short doesn't decrypt", () => {
+  withEnv({ HANNAH_VAULT_KEY: "b".repeat(64) }, () => {
+    const row = encryptSecret("sk-openai", owner);
+    const cut = (sealed, bytes) => {
+      const parts = sealed.split(".");
+      parts[2] = Buffer.from(parts[2], "base64url").subarray(0, bytes).toString("base64url");
+      return parts.join(".");
+    };
+    // A truncated tag is still a prefix of the right one; GCM must insist on all 16 bytes.
+    for (const bytes of [4, 8, 12]) {
+      assert.throws(() => decryptSecret({ ...row, ciphertext: cut(row.ciphertext, bytes) }, owner));
+      assert.throws(() => decryptSecret({ ...row, wrappedKey: cut(row.wrappedKey, bytes) }, owner));
+    }
+    assert.equal(decryptSecret(row, owner).secret, "sk-openai");
+  });
+});
