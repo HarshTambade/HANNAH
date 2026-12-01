@@ -2,15 +2,15 @@
 
 Generated from `PROGRESS.json` by `robotics/tools/progress.py`. Edit the JSON, not this page.
 
-Updated 2026-11-29. **Nothing here has run in Gazebo, with ROS 2, or on a physical robot.** "sim" means HANNAH's own built-in simulators. HANNAH is not safety-certified.
+Updated 2026-12-01. **Nothing here has run in Gazebo, with ROS 2, or on a physical robot.** "sim" means HANNAH's own built-in simulators. HANNAH is not safety-certified.
 
 | Status | Count | Meaning |
 |---|---|---|
-| NOT_STARTED | 4 | Nothing exists |
+| NOT_STARTED | 3 | Nothing exists |
 | IN_PROGRESS | 0 | Being built; not usable yet |
 | IMPLEMENTED | 6 | Code exists; it has not been run or has no test that proves it |
 | TESTING | 0 | Tests exist and are not all passing |
-| VERIFIED | 73 | Implemented and its tests pass, at the level named |
+| VERIFIED | 75 | Implemented and its tests pass, at the level named |
 | BLOCKED_EXTERNAL_DEPENDENCY | 22 | Can't go further without something only the owner can provide |
 
 ## Milestones
@@ -146,7 +146,7 @@ Updated 2026-11-29. **Nothing here has run in Gazebo, with ROS 2, or on a physic
 | # | Requirement | Status | Verified at | Tests | Note |
 |---|---|---|---|---|---|
 | E1 | Device identity, mutual authentication, replay protection, command expiry, rate limits, revocation, key replacement | VERIFIED | server, unit | `robotics.test.js`, `test_protocol.py` |  |
-| E2 | Signed firmware and configuration updates | NOT_STARTED | — | — | Design only, in SECURITY_ARCHITECTURE.md. |
+| E2 | Signed firmware and configuration updates | VERIFIED | unit | `test_device_update.py` | Robot OS: Ed25519-signed firmware and configuration bundles against pinned keys; target hardware id; versions only go up unless a signed rollback names the installed version; apply only in maintenance or safety stop with no motor moving; backup (backup.py), verify, automatic revert, gateway fault when a revert fails; every step audited. Unit-tested with a fake flasher only. The dfu-util flasher is checked against a fake runner, never a device; nothing has been flashed on real hardware (A.9b). |
 | E3 | DDS security (SROS2) on the robot's network | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by B1. |
 | E4 | Independent security review; any safety assessment | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by B5. |
 
@@ -175,11 +175,12 @@ Updated 2026-11-29. **Nothing here has run in Gazebo, with ROS 2, or on a physic
 | A.7 | Teleoperation and rescue mode: step-by-step handoff, exclusive control, short-lived numbered commands, deadman and link watchdogs on the robot | VERIFIED | unit, server, sim, browser | `robotics.autonomy.http.test.js`, `test_modes_teleop.py`, `robot-teleop.spec.ts` | No camera stream; telemetry only. Not run on a physical base. |
 | A.8 | Predictive maintenance: series and baselines, detectors with measured precision and recall, labelled findings, verdicts, tasks and service history | VERIFIED | unit, server | `maintenance.detectors.test.js`, `maintenance.test.js`, `maintenance.pglite.test.js`, `test_battery_report.py` | Detectors measured on synthetic series with injected anomalies. |
 | A.9 | Signed update packages, staged rollout waves, health checks, automatic rollback, gated firmware | VERIFIED | unit, server | `robotops.test.js`, `test_update_package.py`, `test_image_updates.py` | Robot side run as the real dispatcher per command, not on a booted image. |
-| A.9b | A/B update and firmware flashing on real hardware | BLOCKED_EXTERNAL_DEPENDENCY | — | — | No image built or booted; there is deliberately no physical flasher. Blocked by B8, B2. |
+| A.9b | A/B update and firmware flashing on real hardware | BLOCKED_EXTERNAL_DEPENDENCY | — | — | No image built or booted. A dfu-util flasher exists (robot-os updates/flashers.py, for E2) but has only run against a fake runner; nothing has been flashed on a real controller. Blocked by B8, B2. |
 | A.10 | Device intelligence graph: versioned relationship types, history, team scoping without cross-tenant leaks, live-checked context queries | VERIFIED | unit, server | `edge-graph.test.js`, `edge-graph.pglite.test.js`, `graph.devices.test.js` | Workflow links are added by a person; nothing reads them from workflow drafts. |
 | A.11 | Self-diagnostics: checks across OS, runtime, hardware and AI; 13-step incidents; recovery registry with automatic, approval, admin-only and prohibited policies | VERIFIED | unit, server | `diagnostics.test.js`, `diagnostics.pglite.test.js`, `test_remote_recovery.py` | Robot OS service restarts need a polkit or sudoers rule that the image doesn't ship yet. |
 | A.12 | Hardware marketplace: signed packages of 12 kinds, dependency and permission checks, least-privilege installs, revocation and rollback, factual test status (no badges) | VERIFIED | unit, server | `marketplace.hardware.test.js`, `marketplace.hardware.pglite.test.js`, `test_package_policy.py` | Robot OS package policy is not yet wired into a driver loader. |
 | A.13 | Dashboard and no-code integration of every Part A subsystem | VERIFIED | browser | `robotics.spec.ts`, `robot-teleop.spec.ts`, `robot-os.spec.ts` | Each robot's operations are tabs (Overview, Safety & control, Black box, Health & resources, Deploy); every panel has its own error boundary. Not every panel is driven by a browser test. |
+| A.14 | On-robot assistant: plain-language requests mapped offline to the robot's own approved missions, stop and questions; never motion commands | VERIFIED | unit | `test_ai_interpreter.py` | Rule-based, offline. Stop and emergency stop go to the existing stop path and the gateway's Safety Stop at once; missions wait for an operator's approval and the safety gateway; speeds and raw motion are refused. An optional OpenAI-compatible model on localhost may only pick an allowlisted intent; tested with a fake endpoint, not a real model. Not yet wired into a running Robot OS service or the runtime's mission path. |
 
 ## External blockers
 

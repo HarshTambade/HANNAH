@@ -10,6 +10,7 @@ from typing import Any
 from ..common import AuditLog, new_id, now_ms
 from ..safety.gateway import SafetyGateway
 from ..updates import backup as backups
+from ..updates.device_update import DeviceUpdateError
 from ..updates.package import PackageError, verify_package
 from ..updates.state import UpdateState
 from ..updates.recovery import RecoveryManager
@@ -17,7 +18,7 @@ from .bridge import BridgeEnvelope
 from .command_guard import CommandGuard
 from ..services.service_manager import ConfigReloader, ServiceManager, check_restart
 
-ALLOWED_CAPABILITIES = {"update.stage", "update.activate", "update.rollback", "diagnostics.run", "service.restart", "config.reload"}
+ALLOWED_CAPABILITIES = {"update.stage", "update.activate", "update.rollback", "diagnostics.run", "service.restart", "config.reload", "device.stage", "device.apply"}
 
 
 @dataclass
@@ -48,6 +49,11 @@ class RobotOSCommandDispatcher:
     validate_backup: Any = None
     # Health checks a package may ask for after activation, by id. "robot-ready" is always the READY gate.
     health_checks: dict = field(default_factory=dict)
+    # Signed firmware and configuration bundles (updates/device_update.py). Without
+    # an updater, device.stage and device.apply are refused. A firmware image is
+    # taken from `device_payload_dir` on the robot, never from the command.
+    device_updates: Any = None
+    device_payload_dir: Any = None
     _applied: list[str] = field(default_factory=list)
     _results: dict[str, dict] = field(default_factory=dict)
 
@@ -206,6 +212,19 @@ class RobotOSCommandDispatcher:
             ok, why = self.config_reloader.reload()
             if not ok:
                 return self._settle(command, command_id, False, why)
+        elif capability in ("device.stage", "device.apply"):
+            if self.device_updates is None:
+                return self._settle(command, command_id, False, "no device updater on this robot")
+            try:
+                if capability == "device.stage":
+                    extra["device"] = self.device_updates.stage(params.get("bundle"), self.device_payload_dir)
+                else:
+                    outcome = self.device_updates.apply(str(params.get("id", "")), str(params.get("operator", "")))
+                    extra["device"] = outcome
+                    if not outcome.get("ok"):
+                        return self._settle(command, command_id, False, f"device update failed: {outcome.get('reason')}", extra)
+            except DeviceUpdateError as error:
+                return self._settle(command, command_id, False, f"device update refused: {error}")
         # diagnostics.run is a read/report capability; the report is the ack itself.
 
         self._applied.append(command_id)

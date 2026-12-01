@@ -127,6 +127,27 @@ class MotorControllerManager:
             self._forget_motion(controller_id)
         return c.status()
 
+    def controller_ids(self) -> list[str]:
+        return list(self._controllers)
+
+    def moving_controllers(self) -> list[str]:
+        """Controllers that could be moving: enabled, last commanded to move, or reporting wheel speed.
+
+        A controller whose status can't be read counts as moving: "not known
+        to be still" is never taken as "still".
+        """
+        moving = []
+        for controller_id, controller in self._controllers.items():
+            try:
+                st = controller.status()
+            except Exception:  # noqa: BLE001 - unreadable means unknown, and unknown means not still
+                moving.append(controller_id)
+                continue
+            speeds = [value for value in (st.velocity_left_mps, st.velocity_right_mps) if value is not None]
+            if st.enabled or self._last_linear.get(controller_id, 0.0) != 0.0 or any(abs(value) > 1e-6 for value in speeds):
+                moving.append(controller_id)
+        return moving
+
     def _forget_motion(self, controller_id: str) -> None:
         self._last_command_ms.pop(controller_id, None)
         self._last_linear.pop(controller_id, None)
