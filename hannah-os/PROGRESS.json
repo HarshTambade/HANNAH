@@ -769,7 +769,7 @@
    "blockedBy": [
     "H3"
    ],
-   "note": "Z-Wave: an adapter for zwave-js-server's WebSocket API is built (hannah-os/runtime/hannah_edge/adapters/controller_devices.py) and tested only against a fake server; it needs hardware validation with a real controller stick and device. Zigbee and Bluetooth Low Energy are not built. Status left for the owner to change."
+   "note": "Z-Wave: an adapter for zwave-js-server's WebSocket API is built (hannah-os/runtime/hannah_edge/adapters/controller_devices.py) and tested only against a fake server; it needs hardware validation with a real controller stick and device. Zigbee: an adapter that talks to a Zigbee2MQTT bridge over MQTT is built (adapters/zigbee_device.py, zigbee2mqtt.py) and tested only against a fake bridge (tests/test_zigbee.py); pairing stays in Zigbee2MQTT; needs hardware validation. Bluetooth LE: a GATT adapter driving BlueZ through gdbus and bluetoothctl on Linux is built (adapters/ble_device.py, ble.py) and tested only with fake tools (tests/test_ble.py); needs hardware validation on a Linux hub. Status left for the owner to change."
   },
   {
    "id": "9.4",
@@ -783,7 +783,7 @@
    "stage": "9",
    "feature": "Modbus RTU, CAN, raw serial, GPIO/I2C/SPI, CoAP",
    "status": "NOT_STARTED",
-   "note": "Each is listed in the app as not built, with what it needs. CAN is out of scope by design."
+   "note": "Modbus RTU: a stdlib serial (termios) RTU client and adapter are built (hannah-os/runtime/hannah_edge/modbus_rtu.py, adapters/modbus_rtu_device.py), tested only against a simulated slave on a pseudo-terminal (tests/test_modbus_rtu.py); needs hardware validation with a real RS-485 adapter and device. CAN, raw serial, GPIO/I2C/SPI and CoAP are listed in the app as not built, with what each needs. CAN is out of scope by design. Status left for the owner to change."
   },
   {
    "id": "9.6",

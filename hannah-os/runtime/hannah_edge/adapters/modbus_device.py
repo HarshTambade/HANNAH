@@ -22,8 +22,11 @@ class ModbusDevice(DeviceAdapter):
         "security": "A device on this protocol can be written to by anything on its network. HANNAH's checks do not change that",
         "diagnostics": "Reachability, the last exception, time since each point was read",
         "tested": "Against HANNAH's own test server. Not against any physical device or vendor simulator",
-        "notSupported": "Modbus RTU (serial), function codes other than 1-6 and 16, 64-bit values, strings",
+        "notSupported": "Modbus RTU over a serial line (see modbus-rtu), function codes other than 1-6 and 16, 64-bit values, strings",
     }
+
+    # Errors that spoil one answer but leave the connection usable.
+    SOFT_ERRORS = ("exception",)
 
     def __init__(self, device: dict, clock=None, client_id: str = ""):
         super().__init__(device, **({"clock": clock} if clock else {}))
@@ -39,14 +42,17 @@ class ModbusDevice(DeviceAdapter):
 
     def _connect(self) -> None:
         self._set_state("connecting")
-        client = ModbusClient(str(self.settings.get("host", "")), int(self.settings.get("port") or 502), int(self.settings.get("unit") or 1), timeout=2.5)
         try:
+            client = self._make_client()
             client.connect()
-        except ModbusError as error:
-            self._fail(error)
+        except (ModbusError, TypeError, ValueError) as error:
+            self._fail(error if isinstance(error, ModbusError) else ModbusError("A connection setting isn't a number.", "bad-setting"))
             return
         self._client = client
         self._attempts = 0
+
+    def _make_client(self):
+        return ModbusClient(str(self.settings.get("host", "")), int(self.settings.get("port") or 502), int(self.settings.get("unit") or 1), timeout=2.5)
 
     def _fail(self, error: ModbusError) -> None:
         if self._client:
@@ -81,7 +87,7 @@ class ModbusDevice(DeviceAdapter):
             try:
                 self._read_point(point)
             except ModbusError as error:
-                if error.reason == "exception":
+                if error.reason in self.SOFT_ERRORS:
                     problems.append(f"{point.get('name') or point['id']}: {error}")
                     continue
                 self._fail(error)
@@ -119,7 +125,7 @@ class ModbusDevice(DeviceAdapter):
                 self._client.write_registers(int(binding["address"]), modbus.words_of(raw if kind == "float32" else round(raw), kind, binding.get("wordOrder", "big")))
         except (ModbusError, OverflowError, ValueError) as error:
             reason = getattr(error, "reason", "bad-value")
-            if isinstance(error, ModbusError) and reason != "exception":
+            if isinstance(error, ModbusError) and reason not in self.SOFT_ERRORS:
                 self._fail(error)
             raise AdapterError(str(error) if isinstance(error, ModbusError) else "The value doesn't fit the register.", reason) from None
 

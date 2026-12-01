@@ -62,7 +62,7 @@ class Plug(BaseHTTPRequestHandler):
 class Declarations(unittest.TestCase):
     def test_every_adapter_says_what_it_is_and_how_far_it_was_tested(self):
         listed = adapters.about()
-        self.assertEqual([item["name"] for item in listed], ["http", "matter", "modbus-tcp", "mqtt", "opcua", "zwave"])
+        self.assertEqual([item["name"] for item in listed], ["ble", "http", "matter", "modbus-rtu", "modbus-tcp", "mqtt", "opcua", "zigbee", "zwave"])
         for item in listed:
             for field in ABOUT_FIELDS:
                 self.assertTrue(isinstance(item.get(field), str) and len(item[field]) > 3, (item["name"], field))

@@ -248,8 +248,8 @@ class Hub:
 
     def _run_discover(self, command: dict) -> None:
         kind = str(command.get("kind") or "")
-        if kind not in ("serial", "usb", "mdns", "mqtt"):
-            self._result(command, "refused", reason="unknown-kind", message="This hub can look at an MQTT broker's topics, browse one local mDNS service type, list serial ports, or list USB devices.")
+        if kind not in ("serial", "usb", "mdns", "mqtt", "zigbee", "ble"):
+            self._result(command, "refused", reason="unknown-kind", message="This hub can look at an MQTT broker's topics, read a Zigbee2MQTT device list, scan for Bluetooth LE devices, browse one local mDNS service type, list serial ports, or list USB devices.")
             return
         settings = command.get("settings") if isinstance(command.get("settings"), dict) else {}
         try:
@@ -258,7 +258,7 @@ class Hub:
             self._result(command, "refused", reason="bad-request", message="Discovery duration must be a number between 1 and 15 seconds.")
             return
         request = {"kind": kind, "settings": settings, "seconds": seconds, "clientId": f"hannah-{self.hub_id[-6:]}-look-{str(command.get('id') or '')[-6:]}"}
-        timeout = min(25.0, seconds + 10) if kind in ("mdns", "mqtt") else 5.0
+        timeout = min(25.0, seconds + 10) if kind in ("mdns", "mqtt", "zigbee", "ble") else 5.0
         try:
             discovered = discovery.run_isolated(request, timeout=timeout)
         except subprocess.TimeoutExpired:

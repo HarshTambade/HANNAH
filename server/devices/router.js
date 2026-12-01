@@ -29,7 +29,7 @@
  *   GET    /api/devices/:id/history      ?point= &minutes=
  *   GET    /api/hubs · POST /api/hubs { name } (person) · GET /api/hubs/:id
  *   POST   /api/hubs/:id/enrollment (person) · POST /api/hubs/:id/revoke (person) · DELETE /api/hubs/:id (person)
- *   POST   /api/hubs/:id/discover        { kind: "mqtt" | "serial", settings }  look, with your say-so   (person)
+ *   POST   /api/hubs/:id/discover        { kind: "mqtt" | "zigbee" | "ble" | "serial" | "mdns" | "usb", settings }  look, with your say-so   (person)
  *
  * Changing a device is an action (hardware.switch, hardware.set_value), so it
  * goes through the permission manager, approval and the audit history.

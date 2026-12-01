@@ -19,7 +19,9 @@ import threading
 import time
 from pathlib import Path
 
+from .ble import BleError, scan
 from .mqtt import MqttClient, MqttError
+from .zigbee2mqtt import ZigbeeError, list_devices
 
 MAX_TOPICS = 200
 MAX_SERIAL_PORTS = 40
@@ -242,7 +244,19 @@ def discover(request: dict) -> dict:
     if kind == "mqtt":
         topics = mqtt_topics(settings, seconds, str(request.get("clientId") or "hannah-discovery"))
         return {"kind": "mqtt", "seconds": round(seconds, 1), "topics": topics, "note": "Listened only. Nothing was published."}
-    raise DiscoveryError("This hub can look at an MQTT broker's topics, list serial ports, or list USB devices.", "unknown-kind")
+    if kind == "zigbee":
+        try:
+            devices = list_devices(settings, seconds, str(request.get("clientId") or "hannah-discovery"))
+        except ZigbeeError as error:
+            raise DiscoveryError(str(error), error.reason) from None
+        return {"kind": "zigbee", "seconds": round(seconds, 1), "devices": devices, "note": "Read Zigbee2MQTT's device list only. Nothing was published, and pairing stays in Zigbee2MQTT."}
+    if kind == "ble":
+        try:
+            devices = scan(seconds)
+        except BleError as error:
+            raise DiscoveryError(str(error), error.reason) from None
+        return {"kind": "ble", "seconds": round(seconds, 1), "devices": devices, "note": "Listened for advertisements only. Nothing was connected or paired."}
+    raise DiscoveryError("This hub can look at an MQTT broker's topics, read a Zigbee2MQTT device list, scan for Bluetooth LE devices, list serial ports, or list USB devices.", "unknown-kind")
 
 
 def run_isolated(request: dict, timeout: float = 20.0) -> dict:
