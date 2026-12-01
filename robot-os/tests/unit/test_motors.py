@@ -79,3 +79,12 @@ def test_watchdog_timeout_stops_controller():
     mgr.send_command(cmd)
     st = mgr.watchdog_check("c1", now=now_ms() + 1000)
     assert st.velocity_left_mps == 0.0 or st.velocity_right_mps == 0.0
+
+
+def test_reject_non_finite_command():
+    import pytest
+    mgr, ctrl, _ = make_mgr()
+    for fields in ({"linear_x_mps": float("nan")}, {"angular_z_rps": float("nan")}, {"issued_at_ms": float("nan")}):
+        cmd = MotorCommand(**{"command_id": "cn", "controller_id": "c1", "linear_x_mps": 0.1, "issued_at_ms": now_ms(), "ttl_ms": 500, "source": "nav", **fields})
+        with pytest.raises(ValueError, match="finite"):
+            mgr.send_command(cmd)

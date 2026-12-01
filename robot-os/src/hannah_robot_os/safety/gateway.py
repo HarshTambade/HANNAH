@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from ..common import AuditLog, SafetyState, now_ms
@@ -145,6 +146,10 @@ class SafetyGateway:
             return self._deny("required sensors not healthy", SafetyState.SAFE_STOP, now)
         if cmd.source == "ai_raw":
             return self._deny("raw AI commands are not allowed", SafetyState.SAFE_STOP, now)
+        numbers = (cmd.linear_x_mps, cmd.angular_z_rps, cmd.issued_at_ms, cmd.ttl_ms)
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in numbers):
+            # NaN compares false with every limit, so it would pass each check below.
+            return self._deny("command has a speed or time that isn't a finite number", SafetyState.SAFE_STOP, now)
         mode_problem = modes.motion_refusal(self.operating_mode, cmd.source, cmd.linear_x_mps, cmd.angular_z_rps)
         if mode_problem:
             return self._deny(mode_problem, SafetyState.SAFE_STOP, now)

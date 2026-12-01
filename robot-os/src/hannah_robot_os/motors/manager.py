@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from ..common import AuditLog, now_ms
@@ -143,6 +144,9 @@ class MotorControllerManager:
             raise RuntimeError("controller watchdog not ok")
         if not st.enabled:
             raise RuntimeError("controller not enabled")
+        numbers = (cmd.linear_x_mps, cmd.angular_z_rps, cmd.issued_at_ms, cmd.ttl_ms)
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in numbers):
+            raise ValueError("command has a speed or time that isn't a finite number")
         age = now - cmd.issued_at_ms
         if age < 0:
             raise ValueError("command issued in future")
