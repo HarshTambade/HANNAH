@@ -12,13 +12,14 @@ from ..safety.gateway import SafetyGateway
 from ..updates import backup as backups
 from ..updates.device_update import DeviceUpdateError
 from ..updates.package import PackageError, verify_package
+from ..updates.robot_package import RobotPackageStore
 from ..updates.state import UpdateState
 from ..updates.recovery import RecoveryManager
 from .bridge import BridgeEnvelope
 from .command_guard import CommandGuard
 from ..services.service_manager import ConfigReloader, ServiceManager, check_restart
 
-ALLOWED_CAPABILITIES = {"update.stage", "update.activate", "update.rollback", "diagnostics.run", "service.restart", "config.reload", "device.stage", "device.apply"}
+ALLOWED_CAPABILITIES = {"update.stage", "update.activate", "update.rollback", "diagnostics.run", "service.restart", "config.reload", "device.stage", "device.apply", "package.install", "package.revocations"}
 
 
 @dataclass
@@ -54,6 +55,11 @@ class RobotOSCommandDispatcher:
     # taken from `device_payload_dir` on the robot, never from the command.
     device_updates: Any = None
     device_payload_dir: Any = None
+    # Robot packages (updates/robot_package.py): package.install verifies a signed
+    # package here, against the revocation list, and stores it (nothing runs);
+    # package.revocations takes a newer list and reports installed packages it
+    # revokes. Without a store, both are refused.
+    robot_packages: RobotPackageStore | None = None
     _applied: list[str] = field(default_factory=list)
     _results: dict[str, dict] = field(default_factory=dict)
 
@@ -225,6 +231,21 @@ class RobotOSCommandDispatcher:
                         return self._settle(command, command_id, False, f"device update failed: {outcome.get('reason')}", extra)
             except DeviceUpdateError as error:
                 return self._settle(command, command_id, False, f"device update refused: {error}")
+        elif capability in ("package.install", "package.revocations"):
+            if self.robot_packages is None:
+                return self._settle(command, command_id, False, "no package store on this robot")
+            try:
+                if capability == "package.install":
+                    extra["package"] = self.robot_packages.install(params)
+                else:
+                    self.robot_packages.apply_revocations(params.get("revocations"))
+                    extra["revocationsVersion"] = self.robot_packages.revocations.version
+                extra["revokedInstalled"] = self.robot_packages.revoked_installed()
+            except PackageError as error:
+                self.audit.emit("command-dispatcher", "package_refused", severity="warning", command_id=command_id, reason=str(error))
+                return self._settle(command, command_id, False, f"package refused: {error}", {"revokedInstalled": self.robot_packages.revoked_installed()})
+            if extra["revokedInstalled"]:
+                self.audit.emit("command-dispatcher", "revoked_package_installed", severity="warning", command_id=command_id, packages=[item["packageId"] for item in extra["revokedInstalled"]])
         # diagnostics.run is a read/report capability; the report is the ack itself.
 
         self._applied.append(command_id)

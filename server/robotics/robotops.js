@@ -25,6 +25,7 @@ const rollout = require("./rollout");
 const firmware = require("./firmware");
 const defaultSimulator = require("./simulator");
 const { keyIdOf } = require("./packages");
+const { createRobotPackageInstaller } = require("./robot_package_install");
 
 const fail = (status, message, reason, extra = {}) => Object.assign(new Error(message), { status, reason, ...extra });
 const clean = (value, max) => String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
@@ -48,6 +49,8 @@ function createRobotOps({ robotics, robotOSCommands = null, simulator = defaultS
     return rows.map((row) => ({ at: Number(row.at), event: row.event, actor: row.actor, detail: parse(row.detail, {}) }));
   }
   const robotOf = (db, userId, id) => robotics.getRobot(db, userId, id).catch(() => null);
+  // Robot packages sent to a robot, and the revocation list (robot_package_install.js). Uses the keys pinned below.
+  const robotPackages = createRobotPackageInstaller({ robotics, robotOSCommands, listKeys: (db, userId) => listKeys(db, userId), audit: (...args) => audit(...args), now });
 
   // ---------- publisher keys (pinned per account) ----------
   async function listKeys(db, userId) {
@@ -74,6 +77,8 @@ function createRobotOps({ robotics, robotOSCommands = null, simulator = defaultS
     const result = await db.query("UPDATE hannah_robotops_keys SET revoked_at = $1 WHERE user_id = $2 AND key_id = $3 AND revoked_at IS NULL", [now(), userId, String(keyId || "")]);
     if (!Number(result.rowCount)) throw fail(404, "No pinned key with that id.", "not-found");
     await audit(db, userId, "key", keyId, "key-revoked", actor);
+    // The key is on the revocation list now: every robot is sent the new list.
+    await robotPackages.pushRevocations(db, userId).catch(() => null);
     return (await listKeys(db, userId)).find((item) => item.keyId === keyId);
   }
 
@@ -280,6 +285,7 @@ function createRobotOps({ robotics, robotOSCommands = null, simulator = defaultS
   }
   /** What a robot answered: Robot OS acks carry the command id, and may carry its update state and health checks. */
   async function onCommandAck(db, { userId, robotId, commandId, ok, reason = "", health = null }) {
+    await robotPackages.onCommandAck(db, { userId, robotId, commandId, ok, reason }).catch(() => null);
     for (let record of await activeRolloutsFor(db, userId, robotId)) {
       const target = record.targets[robotId];
       const step = Object.entries(target.commands || {}).find(([, id]) => id === commandId)?.[0];
@@ -652,6 +658,7 @@ function createRobotOps({ robotics, robotOSCommands = null, simulator = defaultS
     runSimulation, getRun, listRuns, setBaseline, baselineFor,
     createDeployment, loadSimulation, simulateDeployment, inspectRun, acknowledgeAssumptions, approveStage, observe, rollbackDeployment, getDeployment, listDeployments,
     createFirmwareOp, getFirmwareOp, listFirmwareOps, authorizeFirmware, cancelFirmwareOp,
+    robotPackages,
   };
 }
 
