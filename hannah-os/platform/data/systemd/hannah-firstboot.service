@@ -6,6 +6,8 @@
 [Unit]
 Description=HANNAH OS first-boot setup
 ConditionPathExists=!/var/lib/hannah/firstboot.done
+# An automated CI boot (build.sh --image-check) has no one at the console to answer.
+ConditionKernelCommandLine=!hannah.image_check=1
 After=systemd-user-sessions.service plymouth-quit-wait.service systemd-vconsole-setup.service NetworkManager.service
 Wants=NetworkManager.service
 Before=getty@tty1.service

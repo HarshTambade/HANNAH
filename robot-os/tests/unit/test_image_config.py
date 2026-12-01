@@ -142,7 +142,7 @@ def test_boards():
 
 # --- partitions ------------------------------------------------------------
 
-REPART_KEYS = {"Type", "Label", "Format", "CopyFiles", "ExcludeFiles", "SizeMinBytes", "SizeMaxBytes"}
+REPART_KEYS = {"Type", "Label", "Format", "CopyFiles", "ExcludeFiles", "SizeMinBytes", "SizeMaxBytes", "GrowFileSystem"}
 
 
 @pytest.mark.parametrize("board", BOARDS)
@@ -158,6 +158,8 @@ def test_partition_layout_is_ab_with_separate_var(board):
     root_a, root_b, var = parts[1], parts[2], parts[3]
     assert root_a["Label"] == ["@IMAGE_ID@_@IMAGE_VERSION@"]
     assert root_a["Format"] == ["ext4"] and root_a["CopyFiles"] == ["/"]
+    # Fixed size and mounted read-only: systemd-growfs-root would fail every boot trying to grow it.
+    assert root_a["GrowFileSystem"] == ["no"]
     assert "/var/" in root_a["ExcludeFiles"], "/var lives on its own partition"
     assert root_b["Label"] == ["_empty"] and not root_b["Format"] and not root_b["CopyFiles"]
     assert root_a["SizeMinBytes"] == root_b["SizeMinBytes"] == root_a["SizeMaxBytes"] == root_b["SizeMaxBytes"] == ["@ROOT_SIZE@"]

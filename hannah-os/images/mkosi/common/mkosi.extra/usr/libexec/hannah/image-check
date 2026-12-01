@@ -11,6 +11,15 @@ TARGET="$(systemctl get-default 2>/dev/null || echo multi-user.target)"
 EDITION="$(. /usr/lib/os-release && echo "${VARIANT_ID:-unknown}")"
 VERSION="$(. /usr/lib/os-release && echo "${IMAGE_VERSION:-unknown}")"
 
+# Every failed unit's own log on the console, so a CI run shows why it failed.
+report_failed() {
+    failed="$(systemctl list-units --state=failed --no-legend --plain 2>/dev/null | awk '{print $1}')"
+    for unit in $failed; do
+        echo "HANNAH-IMAGE-CHECK: failed unit ${unit}"
+        journalctl -b --no-pager -o cat -n 25 -u "$unit" 2>/dev/null | sed "s/^/  ${unit}: /"
+    done
+}
+
 echo "HANNAH-IMAGE-CHECK: edition=${EDITION} version=${VERSION} kernel=$(uname -r) target=${TARGET}"
 i=0
 while [ "$i" -lt "$TRIES" ]; do
@@ -19,6 +28,12 @@ while [ "$i" -lt "$TRIES" ]; do
     if [ "$target_state" = "active" ] && [ "$broker_state" = "active" ]; then
         echo "HANNAH-IMAGE-CHECK: ${TARGET} active"
         echo "HANNAH-IMAGE-CHECK: hannah-broker active"
+        report_failed
+        # The firewall is part of the image: an image whose firewall didn't load doesn't pass.
+        if [ "$(systemctl is-failed nftables.service 2>/dev/null)" = "failed" ]; then
+            echo "HANNAH-IMAGE-CHECK: FAIL nftables.service failed, the firewall isn't loaded"
+            exit 1
+        fi
         if /usr/bin/hannah-os catalog >/run/hannah-image-check.out 2>&1; then
             echo "HANNAH-IMAGE-CHECK: hannah-os catalog answered ($(wc -l < /run/hannah-image-check.out) lines)"
             echo "HANNAH-IMAGE-CHECK: PASS edition=${EDITION} version=${VERSION}"
@@ -32,6 +47,7 @@ while [ "$i" -lt "$TRIES" ]; do
     sleep 2
 done
 
+report_failed
 echo "HANNAH-IMAGE-CHECK: FAIL target=${target_state:-unknown} broker=${broker_state:-unknown} after ${TRIES} tries"
 systemctl --no-pager --failed || true
 exit 1
