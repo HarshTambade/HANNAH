@@ -130,7 +130,7 @@ function RoutinePanel({ routine, onClose, refresh, secret: firstSecret = null }:
           <h2 className="text-base font-semibold text-slate-900">{routine.name}</h2>
           <p className="mt-1 text-xs text-slate-500">{routine.description}</p>
         </div>
-        <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={16} /></button>
+        <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={16} aria-hidden="true" /></button>
       </div>
       <div className="mt-3 grid gap-2 sm:grid-cols-3">
         <div><span className={heading}>Mode</span><p className="text-sm text-slate-700">{routine.mode}</p></div>

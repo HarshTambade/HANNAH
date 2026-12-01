@@ -139,6 +139,8 @@ export async function connect(target: Target, { token }: { token?: string } = {}
   const verifier = randomString(48);
   const state = randomString(24);
   const authorize = new URL(registration.authorizationEndpoint);
+  // The endpoint comes from the connector's own metadata: a javascript: (or any non-web) address would run in this page.
+  if (authorize.protocol !== "https:" && authorize.protocol !== "http:") throw new ConnectorError(`${target.name}'s sign-in address isn't a web address.`, "insecure");
   const params: Record<string, string> = {
     response_type: "code",
     client_id: registration.clientId,

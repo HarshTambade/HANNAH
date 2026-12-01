@@ -67,7 +67,7 @@ function ArtifactPanel({ artifact, onClose, refresh }: { artifact: Artifact; onC
     <section className={card} data-testid={`artifact-${artifact.id}`}>
       <div className="flex items-start justify-between gap-3">
         <div><h2 className="text-base font-semibold text-slate-900 flex items-center gap-2"><FileSearch2 size={16} /> {artifact.name}</h2><p className="mt-1 text-xs text-slate-500">{formatBytes(artifact.size)} · v{artifact.version} · {formatTime(artifact.createdAt)} · {artifact.source || "manual"}</p></div>
-        <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={16} /></button>
+        <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={16} aria-hidden="true" /></button>
       </div>
       {loading && <p className="mt-3 text-sm text-slate-500">Loading…</p>}
       {!loading && (TEXTISH.test(artifact.name) || artifact.type.startsWith("text/")) && (

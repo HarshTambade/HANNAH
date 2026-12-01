@@ -38,13 +38,15 @@ export async function replyTo(message: LocalMessage, ask: Ask = defaultAsk) {
 }
 
 let timer: ReturnType<typeof setTimeout> | null = null;
-let running = false;
 
 /** Start checking for messages (desktop app only). Returns a function that stops it. */
 export function startLocalChannelLoop({ ask = defaultAsk, every = POLL_MS } = {}) {
   if (!desktopFilesAvailable() || timer) return () => undefined;
+  // A check still in flight when the loop stops must not schedule the next one.
+  let stopped = false;
+  let running = false;
   const tick = async () => {
-    if (running) return;
+    if (running || stopped) return;
     running = true;
     try {
       const status = await hannahDesktop().localChannelsStatus();
@@ -59,9 +61,9 @@ export function startLocalChannelLoop({ ask = defaultAsk, every = POLL_MS } = {}
       // The desktop app reports problems in Chat apps (lastError); try again next time.
     } finally {
       running = false;
-      timer = setTimeout(() => void tick(), every);
+      if (!stopped) timer = setTimeout(() => void tick(), every);
     }
   };
   timer = setTimeout(() => void tick(), every);
-  return () => { if (timer) clearTimeout(timer); timer = null; };
+  return () => { stopped = true; if (timer) clearTimeout(timer); timer = null; };
 }

@@ -82,7 +82,7 @@ function SkillPanel({ skill, onClose, refresh }: { skill: Skill; onClose: () => 
     <section className={card} data-testid={`skill-${skill.id}`}>
       <div className="flex items-start justify-between gap-3">
         <div><h2 className="text-base font-semibold text-slate-900">{skill.name}</h2><p className="mt-1 text-xs text-slate-500">{skill.description}{skill.whenToUse ? ` · ${skill.whenToUse}` : ""}</p></div>
-        <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={16} /></button>
+        <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={16} aria-hidden="true" /></button>
       </div>
       <div className="mt-3 grid gap-2 sm:grid-cols-3">
         <div><span className={heading}>Status</span><p className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_TONES[skill.status] || ""}`}>{STATUS_LABEL[skill.status] || skill.status}</p></div>
