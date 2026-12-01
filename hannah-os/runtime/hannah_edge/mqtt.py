@@ -16,6 +16,12 @@ from . import wire_mqtt as wire
 from .netpolicy import PolicyError, require_local_or_tls
 
 
+# A broker announces each packet's length before sending it. Without a limit a
+# broker (or anything publishing through it) can make the hub hold up to 256 MiB
+# per connection while it waits for the rest. Device messages are far smaller.
+MAX_INCOMING = 1024 * 1024
+
+
 class MqttError(Exception):
     def __init__(self, message: str, reason: str = "error"):
         super().__init__(message)
@@ -124,7 +130,7 @@ class MqttClient:
         self._await(packet_id, wire.publish(topic, data, 1, retain, packet_id), "the message")
 
     def _read(self) -> None:
-        reader = wire.Reader()
+        reader = wire.Reader(MAX_INCOMING)
         sock = self._socket
         while not self._closing:
             if self._connected and self.keepalive and time.monotonic() - self._last_sent > self.keepalive / 2:
@@ -147,7 +153,10 @@ class MqttClient:
             for kind, flags, body in packets:
                 try:
                     self._handle(kind, flags, body)
-                except (wire.WireError, MqttError):
+                except Exception:
+                    # A malformed packet or a fault in on_message is dropped. It must
+                    # not end this thread silently: that would leave `connected`
+                    # true on a socket nothing reads any more.
                     pass
         was_connected = self._connected
         self._connected = False

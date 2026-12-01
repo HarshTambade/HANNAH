@@ -21,6 +21,9 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
 MAX_LINE = 1 << 20  # 1 MiB per message
+# Each connection holds a thread in the service (the broker runs as root). Without a limit one local
+# account could open connections until the broker can't start a thread for anyone else.
+MAX_CONNECTIONS_PER_UID = 32
 
 
 class RpcError(Exception):
@@ -82,6 +85,15 @@ class _Handler(socketserver.StreamRequestHandler):
             peer = peer_credentials(self.connection)
         except (OSError, RpcError):
             return
+        if not self.server.admit(peer.uid):
+            self._send({"id": None, "error": RpcError("busy", "Too many open connections from your account.").to_json()})
+            return
+        try:
+            self._serve(peer)
+        finally:
+            self.server.release(peer.uid)
+
+    def _serve(self, peer: PeerCredentials) -> None:
         context = Context(peer=peer, server=self.server)
         while True:
             line = self.rfile.readline(MAX_LINE + 1)
@@ -111,6 +123,9 @@ class RpcServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.path = path
         self.handlers = dict(handlers)
         self.on_error = on_error
+        self.max_connections_per_uid = MAX_CONNECTIONS_PER_UID
+        self._open: Dict[int, int] = {}
+        self._open_lock = threading.Lock()
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         if os.path.exists(path):
             os.unlink(path)
@@ -122,6 +137,23 @@ class RpcServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         os.chmod(path, mode)
         if group is not None:
             os.chown(path, -1, group)
+
+    def admit(self, uid: int) -> bool:
+        """Count one more connection for `uid`; False when that account already holds the most it may (root is never limited)."""
+        with self._open_lock:
+            count = self._open.get(uid, 0)
+            if uid != 0 and count >= self.max_connections_per_uid:
+                return False
+            self._open[uid] = count + 1
+            return True
+
+    def release(self, uid: int) -> None:
+        with self._open_lock:
+            count = self._open.get(uid, 0) - 1
+            if count > 0:
+                self._open[uid] = count
+            else:
+                self._open.pop(uid, None)
 
     def dispatch(self, context: Context, line: bytes) -> dict:
         request_id = None

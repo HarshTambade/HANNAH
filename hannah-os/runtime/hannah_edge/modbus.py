@@ -15,6 +15,7 @@ from __future__ import annotations
 import socket
 import struct
 import threading
+import time
 
 from .netpolicy import PolicyError, is_local
 
@@ -96,9 +97,15 @@ class ModbusClient:
                     pass
                 self._socket = None
 
-    def _exact(self, count: int) -> bytes:
+    def _exact(self, count: int, deadline: float) -> bytes:
+        # The timeout bounds the whole answer, not each read: a device that
+        # sends one byte at a time must not hold the hub for minutes.
         out = b""
         while len(out) < count:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise socket.timeout("timed out")
+            self._socket.settimeout(left)
             chunk = self._socket.recv(count - len(out))
             if not chunk:
                 raise OSError("closed")
@@ -111,11 +118,14 @@ class ModbusClient:
                 raise ModbusError("Not connected to the device.", "disconnected")
             self._transaction = self._transaction % 65535 + 1
             try:
+                deadline = time.monotonic() + self.timeout
+                self._socket.settimeout(self.timeout)
                 self._socket.sendall(request(self._transaction, self.unit, function, data))
-                transaction, protocol, length, _unit = struct.unpack(">HHHB", self._exact(7))
+                transaction, protocol, length, _unit = struct.unpack(">HHHB", self._exact(7, deadline))
                 if protocol != 0 or length < 2 or length > 254:
+                    self._drop()
                     raise ModbusError("The answer wasn't Modbus TCP.", "protocol")
-                body = self._exact(length - 1)
+                body = self._exact(length - 1, deadline)
             except socket.timeout:
                 self._drop()
                 raise ModbusError("The device didn't answer in time.", "timeout") from None
@@ -146,6 +156,8 @@ class ModbusClient:
         if not (0 <= address <= 65535) or not (1 <= count <= 125):
             raise ModbusError("address or count out of range", "bad-address")
         answer = self._call(TABLES[table], struct.pack(">HH", address, count))
+        if not answer:
+            raise ModbusError("The answer had the wrong length.", "protocol")
         size, data = answer[0], answer[1:]
         if table in ("coil", "discrete"):
             if size != (count + 7) // 8 or len(data) != size:

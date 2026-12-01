@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import os
+import stat
 
 from ..actions import Risk, action
 from ..schema import obj
-from ..state import disk, sysfs
+from ..state import disk, sysfs, under
 from ..state import system as system_state
 from ..state.systemd import parse_timedatectl
-from .common import stdout, sysroot, verified
+from .common import caller, stdout, sysroot, verified
 
 HOSTNAME = r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 
@@ -44,9 +45,61 @@ action(
 PATH = {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": r"/[^\x00]*"}
 
 
+def _searchable(directory_stat, who: dict) -> bool:
+    if who.get("uid") == 0:
+        return True
+    mode = directory_stat.st_mode
+    if directory_stat.st_uid == who.get("uid"):
+        return bool(mode & stat.S_IXUSR)
+    if directory_stat.st_gid in set(who.get("groups") or []) | {who.get("gid")}:
+        return bool(mode & stat.S_IXGRP)
+    return bool(mode & stat.S_IXOTH)
+
+
+def caller_can_reach(path: str, who: dict, root: str = "/", max_links: int = 40) -> bool:
+    """Whether the caller could look `path` up themselves: every folder on the way (links followed) searchable by them.
+
+    The broker runs as root, so measuring a path without this tells any local
+    user whether a file exists inside another user's private folder. Each
+    directory is checked before anything inside it is looked at.
+    """
+    pending = [part for part in path.split("/") if part and part != "."]
+    current = "/"
+    links = 0
+    while pending:
+        part = pending.pop(0)
+        try:
+            here = os.stat(under(root, current))
+        except OSError:
+            return False
+        # "/" is searchable by everyone (and under a test sysroot it stands for "/", whatever the folder's mode).
+        if not stat.S_ISDIR(here.st_mode) or (current != "/" and not _searchable(here, who)):
+            return False
+        if part == "..":
+            current = os.path.dirname(current.rstrip("/")) or "/"
+            continue
+        candidate = os.path.join(current, part)
+        if os.path.islink(under(root, candidate)):
+            links += 1
+            if links > max_links:
+                return False
+            try:
+                target = os.readlink(under(root, candidate))
+            except OSError:
+                return False
+            if target.startswith("/"):
+                current = "/"
+            pending = [item for item in target.split("/") if item and item != "."] + pending
+            continue
+        current = candidate
+    return os.path.lexists(under(root, current))
+
+
 def _disk(params, _results):
     root = sysroot()
     if params.get("path"):
+        if not caller_can_reach(params["path"], caller(params), root):
+            return {"filesystems": [], "reason": f"{params['path']} can't be measured (it doesn't exist or isn't readable)."}
         measured = disk.usage(os.path.join(root, params["path"].lstrip("/")) if root != "/" else params["path"])
         if measured is None:
             return {"filesystems": [], "reason": f"{params['path']} can't be measured (it doesn't exist or isn't readable)."}
