@@ -474,6 +474,15 @@ test("a developer key can edit a teammate and lower its access, but raising auto
   assert.equal(restoreWithKey.status, 403, JSON.stringify(restoreWithKey.body));
   assert.equal(restoreWithKey.body.reason, "session-required");
 
+  // Creating a teammate that starts wider than a blank one is a raise too; a plain one is fine.
+  const wideNew = await withKey("POST", "/workforce/bots", { name: "Wide from a key", role: "Testing", autonomy: "autonomous", tools: ["terminal"], memoryConfig: { scopes: ["user"] } });
+  assert.equal(wideNew.status, 403, JSON.stringify(wideNew.body));
+  assert.equal(wideNew.body.reason, "session-required");
+  assert.ok(wideNew.body.details.fields.includes("autonomy"));
+  const plainNew = await withKey("POST", "/workforce/bots", { name: "Plain from a key", role: "Testing", memoryConfig: { scopes: ["user"] } });
+  assert.equal(plainNew.status, 201, JSON.stringify(plainNew.body));
+  assert.equal((await state.alice.delete(`/workforce/bots/${plainNew.body.bot.id}`)).status, 200);
+
   const raised = await state.alice.put(path, { autonomy: "scoped", tools: ["memory", "terminal"], limits: { tasksPerDay: 50 } });
   assert.equal(raised.status, 200, JSON.stringify(raised.body));
   assert.equal(raised.body.bot.autonomy, "scoped");

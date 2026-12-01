@@ -342,6 +342,10 @@ function createBotsRouter() {
       ? templateConfig(template, { ...body, visibility: teamId ? "team" : (body.visibility || "private") })
       : normalizeConfig(body);
     if (config.visibility === "team" && !teamId) throw fail(400, "Choose a team for a team teammate.", "invalid");
+    // A key may create a teammate as the template ships it (or a blank default), or narrower; starting it
+    // wider than that is the same as raising it later, and needs a signed-in person.
+    const baseline = { name: config.name, role: config.role, visibility: config.visibility };
+    assertMayWiden(account, config, template ? templateConfig(template, baseline) : normalizeConfig(baseline));
     const at = Date.now();
     const botId = id("bot");
     const status = BOT_STATUSES.has(body.status) && body.status !== "archived" ? body.status : "draft";
