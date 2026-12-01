@@ -199,8 +199,8 @@ function propose(facts, registers, name) {
     revisions: value("identity.revision") ? [String(value("identity.revision"))] : [], category: "other", domain: "iot", permissions: ["network-local"], dependencies: [], constraints,
     tests: { level: "unit", passed: 0, total: 0, evidence: "" }, documentation: "Proposed from a document. Every value needs checking against the device before it is trusted.",
   };
-  const adapter = usable.includes("modbus-tcp") && registers.length ? "modbus-tcp" : usable.includes("mqtt") ? "mqtt" : usable[0] || null;
-  if (adapter === "modbus-tcp") {
+  const adapter = usable.includes("modbus-tcp") && registers.length ? "modbus-tcp" : usable.includes("modbus-rtu") && registers.length ? "modbus-rtu" : usable.includes("mqtt") ? "mqtt" : usable[0] || null;
+  if (adapter === "modbus-tcp" || adapter === "modbus-rtu") {
     const used = new Set();
     const points = [];
     for (const register of registers) {
@@ -213,6 +213,17 @@ function propose(facts, registers, name) {
       if (!register.type && !bits) notes.push(`${register.name}: the manual gives no data type; a 16-bit unsigned number is assumed. Check it.`);
       if (register.access === "read-write") notes.push(`${register.name}: the manual marks it writable. It is proposed read-only: ${bits ? "allow changing it yourself in the Hardware Studio once you have checked what it switches" : "give its allowed range in the Hardware Studio to let HANNAH change it"}.`);
       points.push(point);
+    }
+    if (points.length && adapter === "modbus-rtu") {
+      const format = String(value("serial.format") || "8N1").toUpperCase();
+      return { profile: { ...base, domain: "industrial", category: "industrial-sensor", constraints: constraints.length ? constraints : ["Modbus has no sign-in or encryption: anything wired to the same serial bus can write to this device."], protocol: { adapter, version: "1.1b3" },
+        connection: { instructions: ["Wire the device's RS-485 (or RS-232) port to a serial adapter on the hub.", "Choose the hub's serial port. The speed, parity and unit number below come from the manual: check them."], fields: [
+          { id: "serialPort", label: "Serial port", type: "text", required: true, help: "Such as /dev/ttyUSB0." },
+          { id: "baud", label: "Speed (baud)", type: "number", default: [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].includes(value("serial.baud")) ? value("serial.baud") : 9600, min: 1200, max: 115200 },
+          { id: "parity", label: "Parity", type: "choice", choices: ["none", "even", "odd"], default: { N: "none", E: "even", O: "odd" }[format[1]] || "none" },
+          { id: "stopBits", label: "Stop bits", type: "number", default: format[2] === "2" ? 2 : 1, min: 1, max: 2 },
+          { id: "unit", label: "Unit number", type: "number", default: value("modbus.unit") ?? 1, min: 1, max: 247 },
+        ] }, points }, notes };
     }
     if (points.length) {
       return { profile: { ...base, domain: "industrial", category: "industrial-sensor", constraints: constraints.length ? constraints : ["Modbus has no sign-in or encryption: anything on the same network can write to this device."], protocol: { adapter, version: "1.1b3" },
@@ -240,9 +251,11 @@ function propose(facts, registers, name) {
   if (!found.length) missing.push("The document doesn't name a protocol HANNAH recognises.");
   for (const id of notBuilt) missing.push(profiles.NOT_BUILT[id]);
   if (usable.includes("modbus-tcp") && !registers.length) missing.push("It mentions Modbus TCP, and no register table could be read from it.");
+  if (usable.includes("modbus-rtu") && !registers.length) missing.push("It mentions Modbus RTU, and no register table could be read from it.");
   if (usable.includes("mqtt") && adapter === "mqtt") missing.push("It mentions MQTT, and no exact topic could be read from it.");
   if (usable.includes("http") && adapter === "http") missing.push("It mentions an HTTP API. Describe its paths in the Hardware Studio; they can't be worked out from prose.");
-  if (["opcua", "matter", "zwave"].includes(adapter)) missing.push(`It mentions ${profiles.ADAPTERS[adapter].label}. Describe its ${adapter === "opcua" ? "nodes" : adapter === "matter" ? "attributes and commands" : "values"} in a profile; they can't be worked out from prose.`);
+  const describe = { opcua: "nodes", matter: "attributes and commands", zwave: "values", zigbee: "Zigbee2MQTT properties", ble: "characteristics (UUIDs and value formats)" };
+  if (Object.hasOwn(describe, adapter)) missing.push(`It mentions ${profiles.ADAPTERS[adapter].label}. Describe its ${describe[adapter]} in a profile; they can't be worked out from prose.`);
   return { profile: null, notes, missing, request: { manufacturer, model, protocolsFound: found, needs: missing } };
 }
 

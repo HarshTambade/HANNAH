@@ -78,6 +78,48 @@ test("OPC UA, Matter and Z-Wave profiles bind points only to exact nodes, attrib
   assert.match(profiles.validateProfile(zwave).join(" "), /writable and has no value to set.*commandClass from 0 to 255/);
 });
 
+test("Modbus RTU, Zigbee and Bluetooth LE profiles bind points only to exact registers, properties and characteristics", () => {
+  const base = (adapter, fields, points) => ({ ...shipped("lamp"), availability: undefined, id: `com.example.${adapter}`, simulated: false, domain: adapter === "modbus-rtu" ? "industrial" : "iot", constraints: ["Check it on the device."],
+    protocol: { adapter }, connection: { instructions: ["Connect it."], fields }, points, tests: { level: "unit", passed: 0, total: 0, evidence: "" } });
+  const rtu = base("modbus-rtu", [{ id: "serialPort", label: "Serial port", type: "text", required: true }, { id: "baud", label: "Speed", type: "number", default: 9600 }, { id: "unit", label: "Unit", type: "number", default: 1 }], [
+    { id: "voltage", name: "Voltage", kind: "sensor", type: "number", range: [0, 300], access: "read", binding: { register: { table: "input", address: 0, scale: 0.1 } } },
+    { id: "relay", name: "Relay", kind: "actuator", type: "boolean", access: "read-write", binding: { register: { table: "coil", address: 0 } } },
+  ]);
+  assert.deepEqual(profiles.validateProfile(rtu), []);
+  assert.deepEqual(profiles.checkSettings(rtu, { serialPort: "/dev/ttyUSB0" }).problems, []);
+  for (const bad of ["/etc/passwd", "COM3", "/dev/../etc/shadow", "/dev/tty USB0"]) assert.match(profiles.checkSettings(rtu, { serialPort: bad }).problems.map((item) => item.message).join(" "), /serial device|characters/, bad);
+  rtu.points[1].binding.register.table = "input";
+  assert.match(profiles.validateProfile(rtu).join(" "), /holds a number/);
+  assert.match(profiles.validateProfile({ ...rtu, connection: { ...rtu.connection, fields: [] } }).join(" "), /needs the connection setting “serialPort”/);
+  const host = { id: "host", label: "Broker", type: "text", required: true };
+  const name = { id: "friendlyName", label: "Zigbee2MQTT name", type: "text", required: true };
+  const zigbee = base("zigbee", [host, name, { id: "baseTopic", label: "Base topic", type: "text", default: "zigbee2mqtt" }], [
+    { id: "power", name: "Power", kind: "actuator", type: "boolean", access: "read-write", binding: { state: { property: "state", on: "ON", off: "OFF" }, command: { property: "state", on: "ON", off: "OFF" } } },
+    { id: "x", name: "Colour x", kind: "sensor", type: "number", range: [0, 1], access: "read", binding: { state: { property: "color.x" } } },
+  ]);
+  assert.deepEqual(profiles.validateProfile(zigbee), []);
+  assert.deepEqual(profiles.checkSettings(zigbee, { host: "192.168.1.5", friendlyName: "living room/bulb" }).problems, []);
+  assert.match(profiles.checkSettings(zigbee, { host: "192.168.1.5", friendlyName: "bulb/#" }).problems[0].message, /exact Zigbee2MQTT name/);
+  zigbee.points[0].binding.command.property = "color.x";
+  zigbee.points[1].binding.state.property = "a b";
+  assert.match(profiles.validateProfile(zigbee).join(" "), /state property must be.*command property must be one top-level field|command property must be one top-level field.*state property must be/);
+  const ble = base("ble", [{ id: "address", label: "Bluetooth address", type: "text", required: true }], [
+    { id: "battery", name: "Battery", kind: "sensor", type: "number", range: [0, 100], access: "read", binding: { characteristic: { uuid: "2a19", format: "uint8", notify: true } } },
+    { id: "led", name: "LED", kind: "actuator", type: "boolean", access: "read-write", binding: { characteristic: { uuid: "12345678-1234-5678-1234-56789abcdef1", service: "12345678-1234-5678-1234-56789abcdef0" } } },
+    { id: "label", name: "Label", kind: "sensor", type: "text", access: "read", binding: { characteristic: { uuid: "2a00", format: "utf8" } } },
+  ]);
+  assert.deepEqual(profiles.validateProfile(ble), []);
+  assert.deepEqual(profiles.checkSettings(ble, { address: "C4:7C:8D:6A:12:34" }).problems, []);
+  assert.match(profiles.checkSettings(ble, { address: "C4:7C:8D" }).problems[0].message, /Bluetooth address/);
+  ble.points[0].binding.characteristic = { uuid: "battery", format: "uint64", endian: "middle" };
+  ble.points[2].type = "number";
+  assert.match(profiles.validateProfile(ble).join(" "), /must be a Bluetooth UUID.*format must be one of.*endian must be little or big.*utf8 characteristic is text/);
+  for (const adapter of ["modbus-rtu", "zigbee", "ble"]) {
+    assert.ok(Object.hasOwn(profiles.ADAPTERS, adapter) && !Object.hasOwn(profiles.NOT_BUILT, adapter), adapter);
+    assert.match(profiles.ADAPTERS[adapter].caveat, /^Needs hardware validation/, adapter);
+  }
+});
+
 test("the compatibility level is computed from evidence, never declared", () => {
   const lamp = shipped("lamp");
   assert.equal(profiles.compatibility(lamp).level, "simulation");
@@ -88,8 +130,13 @@ test("the compatibility level is computed from evidence, never declared", () => 
   assert.equal(profiles.compatibility({ ...real, tests: { level: "physical", passed: 11, total: 12, evidence: "report.pdf" } }, { signedBy: "Northwind" }).level, "experimental");
   assert.equal(profiles.compatibility(real, { source: "studio" }).level, "guided");
   assert.equal(profiles.compatibility(real, { source: "manual" }).level, "experimental");
-  assert.equal(profiles.compatibility({ ...real, protocol: { adapter: "zigbee" } }).level, "developer-required");
-  assert.match(profiles.compatibility({ ...real, protocol: { adapter: "ble" } }).reasons[0], /needs a radio/);
+  assert.equal(profiles.compatibility({ ...real, protocol: { adapter: "coap" } }).level, "developer-required");
+  assert.match(profiles.compatibility({ ...real, protocol: { adapter: "gpio" } }).reasons[0], /need a driver/);
+  for (const adapter of ["modbus-rtu", "zigbee", "ble"]) {
+    const result = profiles.compatibility({ ...real, protocol: { adapter } });
+    assert.notEqual(result.level, "developer-required", adapter);
+    assert.match(result.reasons.join(" "), /Needs hardware validation/, adapter);
+  }
   assert.match(profiles.compatibility({ ...real, protocol: { adapter: "matter" } }).reasons.join(" "), /Needs hardware validation/);
   assert.match(profiles.compatibility({ ...real, protocol: { adapter: "zwave" } }).reasons.join(" "), /Needs hardware validation/);
   assert.match(profiles.compatibility({ ...real, protocol: { adapter: "opcua" } }).reasons.join(" "), /SecurityPolicy None/);
@@ -254,12 +301,20 @@ test("a manual's own text can't change what HANNAH may do", async () => {
 test("a manual for something HANNAH can't speak yet says what is missing instead of pretending", async () => {
   const rtu = await manuals.analyze({ name: "sensor.txt", buffer: Buffer.from("Model: RS-9\nCommunication: Modbus RTU over RS-485\nBaud rate: 9600\nSerial format: 8N1\nSlave ID: 3") });
   assert.equal(rtu.proposal, null);
-  assert.match(rtu.missing.join(" "), /Modbus over a serial line needs a serial library on the hub\. Not built/);
+  assert.match(rtu.missing.join(" "), /It mentions Modbus RTU, and no register table could be read from it/);
   assert.deepEqual(rtu.request.protocolsFound, ["modbus-rtu"]);
   assert.equal(rtu.facts.find((fact) => fact.field === "serial.baud").value, 9600);
   assert.equal(rtu.facts.find((fact) => fact.field === "serial.format").value, "8N1");
+  const withTable = await manuals.analyze({ name: "rs9.txt", buffer: Buffer.from("Model: RS-9\nCommunication: Modbus RTU over RS-485\nBaud rate: 19200\nSerial format: 8E1\nHolding registers (function code 03)\n10 Setpoint uint16 RW °C") });
+  assert.equal(withTable.proposal.profile.protocol.adapter, "modbus-rtu");
+  const fields = Object.fromEntries(withTable.proposal.profile.connection.fields.map((field) => [field.id, field.default]));
+  assert.deepEqual([fields.baud, fields.parity, fields.stopBits], [19200, "even", 1]);
+  assert.deepEqual(profiles.validateProfile(withTable.proposal.profile), []);
+  assert.match(withTable.proposal.compatibility.reasons.join(" "), /Needs hardware validation/);
   const zigbee = await manuals.analyze({ name: "bulb.txt", buffer: Buffer.from("Smart bulb\nPairs with any Zigbee 3.0 hub.") });
-  assert.match(zigbee.missing.join(" "), /Zigbee needs a coordinator radio/);
+  assert.match(zigbee.missing.join(" "), /It mentions Zigbee \(through Zigbee2MQTT\)\. Describe its Zigbee2MQTT properties/);
+  const can = await manuals.analyze({ name: "drive.txt", buffer: Buffer.from("Servo drive\nControlled over CANopen.") });
+  assert.match(can.missing.join(" "), /CAN belongs below/);
   const nothing = await manuals.analyze({ name: "toaster.txt", buffer: Buffer.from("Insert bread. Push lever down.") });
   assert.match(nothing.missing.join(" "), /doesn't name a protocol HANNAH recognises/);
   const noTable = await manuals.analyze({ name: "m.txt", buffer: Buffer.from("Supports Modbus TCP.\nRegister list\n12 Flow rate uint16 R l/min") });

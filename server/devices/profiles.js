@@ -40,6 +40,11 @@ const OPCUA_NODE = /^(ns=\d{1,5};)?(i=\d{1,10}|s=[^\u0000-\u001f]{1,200}|g=[0-9a
 const OPCUA_TYPES = ["Boolean", "SByte", "Byte", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Float", "Double", "String"];
 const MATTER_ATTRIBUTE = /^\d{1,5}\/\d{1,10}\/\d{1,10}$/;
 const MATTER_COMMAND = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
+const BLE_UUID = /^(?:0x)?(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
+const BLE_FORMATS = ["uint8", "int8", "uint16", "int16", "uint32", "int32", "float32", "float64", "utf8"];
+const ZIGBEE_PROPERTY = /^[A-Za-z0-9_-]{1,60}$/;
+const SERIAL_PORT = /^\/dev\/(?:[A-Za-z0-9_.:+-]+\/){0,3}[A-Za-z0-9_.:+-]{1,120}$/;
+const BLE_ADDRESS = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 
 const CATEGORIES = {
   sensor: "Sensor", light: "Light", switch: "Switch or plug", fan: "Fan", thermostat: "Thermostat", appliance: "Appliance", "energy-meter": "Energy meter",
@@ -68,12 +73,21 @@ const ADAPTERS = {
     label: "Z-Wave (through Z-Wave JS server)", needs: ["host", "node"], settings: ["host", "port", "node", "tls"],
     caveat: "Needs hardware validation: tested only against a fake Z-Wave JS server. The device must already be included in a zwave-js-server on your network; inclusion stays there.",
   },
+  "modbus-rtu": {
+    label: "Modbus RTU (serial line)", needs: ["serialPort"], settings: ["serialPort", "baud", "parity", "stopBits", "unit", "pollS", "timeoutS"],
+    caveat: "Needs hardware validation: tested only against a simulated slave on a pseudo-terminal, with no real RS-485 adapter, line timing or device. The hub must be wired to the bus; the adapter must switch RS-485 direction itself.",
+  },
+  zigbee: {
+    label: "Zigbee (through Zigbee2MQTT)", needs: ["host", "friendlyName"], settings: ["host", "port", "username", "password", "tls", "baseTopic", "friendlyName"],
+    caveat: "Needs hardware validation: tested only against a fake Zigbee2MQTT bridge. The device must already be paired in a Zigbee2MQTT on your network; pairing stays there.",
+  },
+  ble: {
+    label: "Bluetooth LE (GATT, through BlueZ)", needs: ["address"], settings: ["address", "adapter", "pollS"],
+    caveat: "Needs hardware validation: tested only against fake BlueZ tools. Works only on a Linux hub with BlueZ and gdbus; a device that needs pairing must be paired with bluetoothctl first.",
+  },
 };
 /** Protocols people will ask for that the hub cannot speak yet, with what each needs. A profile may name one; it can't be used. */
 const NOT_BUILT = {
-  zigbee: "Zigbee needs a coordinator radio on the hub and its driver. Not built. A Zigbee device behind a bridge that publishes to MQTT can be added as an MQTT device.",
-  ble: "Bluetooth Low Energy needs a radio and a Bluetooth library on the hub. Not built.",
-  "modbus-rtu": "Modbus over a serial line needs a serial library on the hub. Not built. A Modbus TCP gateway in front of the device works today.",
   coap: "CoAP is not built.",
   can: "CAN belongs below a robot's or machine's own controller. HANNAH does not write to a CAN bus.",
   serial: "A raw serial protocol needs a driver written for that device. Not built.",
@@ -121,7 +135,7 @@ function bindingProblems(adapter, point, fields) {
       if (binding.state.scale !== undefined && (!isNumber(binding.state.scale) || binding.state.scale === 0)) problems.push(`${name}: scale must be a number other than 0.`);
     }
     if (binding.command) problems.push(...templateProblems(binding.command.topic, fields, `${name}: the command topic`, { topic: true }));
-  } else if (adapter === "modbus-tcp") {
+  } else if (adapter === "modbus-tcp" || adapter === "modbus-rtu") {
     const register = binding.register;
     if (!register) return [`${name} has no register.`];
     const bits = ["coil", "discrete"].includes(register.table);
@@ -190,6 +204,31 @@ function bindingProblems(adapter, point, fields) {
     if (writes && !binding.command) problems.push(`${name} is writable and has no value to set.`);
     if (binding.state) problems.push(...valueProblems(binding.state.value, "the state"), ...mappingProblems(name, binding.state));
     if (binding.command) problems.push(...valueProblems(binding.command.value, "the command"), ...mappingProblems(name, binding.command));
+  } else if (adapter === "zigbee") {
+    if (!binding.state && !binding.command) problems.push(`${name} has no property.`);
+    if (point.kind === "sensor" && !binding.state) problems.push(`${name} is a sensor and has no property to read.`);
+    if (writes && !binding.command) problems.push(`${name} is writable and has no property to set.`);
+    if (binding.state) {
+      if (!JSON_PATH.test(String(binding.state.property || ""))) problems.push(`${name}: the state property must be a field of the device's state message, such as temperature or color.x.`);
+      problems.push(...mappingProblems(name, binding.state));
+    }
+    if (binding.command) {
+      if (!ZIGBEE_PROPERTY.test(String(binding.command.property || ""))) problems.push(`${name}: the command property must be one top-level field, such as state or brightness.`);
+      problems.push(...mappingProblems(name, binding.command));
+    }
+  } else if (adapter === "ble") {
+    const spec = binding.characteristic;
+    if (!spec || typeof spec !== "object") return [`${name} has no Bluetooth characteristic.`];
+    if (!BLE_UUID.test(String(spec.uuid || ""))) problems.push(`${name}: the characteristic must be a Bluetooth UUID, such as 2a19 or a full 128-bit UUID.`);
+    if (spec.service !== undefined && !BLE_UUID.test(String(spec.service))) problems.push(`${name}: the service must be a Bluetooth UUID.`);
+    const format = spec.format || "uint8";
+    if (!BLE_FORMATS.includes(format)) problems.push(`${name}: format must be one of: ${BLE_FORMATS.join(", ")}.`);
+    if (spec.endian !== undefined && !["little", "big"].includes(spec.endian)) problems.push(`${name}: endian must be little or big.`);
+    if (spec.at !== undefined && (!Number.isInteger(spec.at) || spec.at < 0 || spec.at > 511)) problems.push(`${name}: at must be a byte position from 0 to 511.`);
+    if (spec.notify !== undefined && typeof spec.notify !== "boolean") problems.push(`${name}: notify must be true or false.`);
+    if (format === "utf8" && point.type !== "text") problems.push(`${name}: a utf8 characteristic is text, so the point must be text.`);
+    if (writes && format === "utf8") problems.push(`${name}: text can't be written to a device.`);
+    problems.push(...mappingProblems(name, spec));
   }
   return problems;
 }
@@ -307,6 +346,9 @@ function checkSettings(profile, input = {}) {
       if (string.length > 200 || /[\u0000-\u001f\u007f]/.test(string)) { problems.push({ field: field.id, message: `${field.label} is too long or has characters that can't be used.` }); continue; }
       if (used.has(field.id) && !/^[A-Za-z0-9_.:\-/]{1,120}$/.test(string)) { problems.push({ field: field.id, message: `${field.label} may only use letters, digits and . _ - : /` }); continue; }
       if (field.id === "host" && !/^[A-Za-z0-9.\-:]{1,120}$/.test(string)) { problems.push({ field: field.id, message: `${field.label} must be a network address such as 192.168.1.20.` }); continue; }
+      if (field.id === "serialPort" && (!SERIAL_PORT.test(string) || string.includes("/../"))) { problems.push({ field: field.id, message: `${field.label} must be a serial device such as /dev/ttyUSB0.` }); continue; }
+      if (field.id === "address" && profile.protocol?.adapter === "ble" && !BLE_ADDRESS.test(string)) { problems.push({ field: field.id, message: `${field.label} must be a Bluetooth address such as AA:BB:CC:DD:EE:FF.` }); continue; }
+      if (["friendlyName", "baseTopic"].includes(field.id) && (/[+#\u0000-\u001f]/.test(string) || /^\/|\/$|\/\//.test(string))) { problems.push({ field: field.id, message: `${field.label} must be an exact Zigbee2MQTT name: no wildcards and no empty levels.` }); continue; }
       if (field.id === "url") {
         let parsed = null;
         try { parsed = new URL(string); } catch { parsed = null; }
@@ -391,6 +433,7 @@ function verifyProfile(profile, { trustedKeys = [] } = {}) {
       ...(["hardware-in-the-loop", "physical"].includes(profile.tests.level) ? [] : ["Its tests did not run on the device itself."]),
       ...(profile.tests.passed < profile.tests.total ? [`${profile.tests.total - profile.tests.passed} of its own tests fail.`] : []),
       ...(profile.protocol.adapter === "modbus-tcp" ? ["Modbus has no sign-in or encryption: anything on the device's network can write to it."] : []),
+      ...(profile.protocol.adapter === "modbus-rtu" ? ["Modbus has no sign-in or encryption: anything wired to the same serial bus can write to the device."] : []),
     ],
   };
   result.ok = problems.length === 0;

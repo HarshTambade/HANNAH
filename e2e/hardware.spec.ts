@@ -191,7 +191,7 @@ test("a hub is added with a one-time code, enrolls, and shows the same key finge
   startHub();
   await expect(page.getByTestId("hub-connection")).toHaveText("Connected", { timeout: 20_000 });
   await expect(page.getByTestId("hub-fingerprint")).toHaveText(fingerprint);
-  await expect(page.getByTestId("hub-card")).toContainText("speaks http, matter, modbus-tcp, mqtt, opcua, zwave");
+  await expect(page.getByTestId("hub-card")).toContainText("speaks ble, http, matter, modbus-rtu, modbus-tcp, mqtt, opcua, zigbee, zwave");
   await expect(page.getByTestId("hub-enrollment")).toHaveCount(0);
   await expect(page.getByTestId("devices-overview")).toContainText("1 of 1 connected");
   await expect(page.getByTestId("hardware-inventory")).toContainText("Home hub");
@@ -476,8 +476,8 @@ test("the Hardware Studio builds a description from a form, and the server says 
   await page.getByRole("button", { name: "Cancel" }).click();
   // What the hub can't speak is said, not hidden.
   await page.getByText("What a hub can speak today, and what it can't").click();
-  await expect(page.getByTestId("not-built")).toContainText("zigbee:");
-  await expect(page.getByTestId("not-built")).toContainText("ble:");
+  await expect(page.getByTestId("not-built")).toContainText("coap:");
+  await expect(page.getByTestId("not-built")).toContainText("can:");
   await expect(page.getByTestId("not-built")).not.toContainText("opcua:");
   await expect(page.getByTestId("not-built")).toContainText("Not built");
 });

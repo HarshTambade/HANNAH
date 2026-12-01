@@ -730,9 +730,11 @@ function createDeviceService({ now = () => Date.now(), ackWaitMs = Number(proces
   async function discover(db, userId, hubReference, { kind, settings = {} } = {}, { requestedBy = "" } = {}) {
     const hub = await resolveHub(db, userId, hubReference);
     if (!hub.online) throw fail(409, `The hub “${hub.name}” isn't connected.`, "hub-offline");
-    if (!["mqtt", "serial", "mdns", "usb"].includes(kind)) throw fail(400, "A hub can look at an MQTT broker's topics, list serial ports, list USB devices, or browse for one mDNS service type.", "bad-request");
-    const cleaned = kind === "mqtt" ? { host: clean(settings.host, 120), port: Number(settings.port) || undefined, username: clean(settings.username, 120) || undefined, password: typeof settings.password === "string" ? settings.password.slice(0, 200) : undefined, tls: settings.tls === true } : kind === "mdns" ? { service: clean(settings.service, 120) || "_http._tcp.local", seconds: Math.max(1, Math.min(15, Number(settings.seconds) || 5)) } : kind === "usb" ? {} : {};
-    if (kind === "mqtt" && !/^[A-Za-z0-9.\-:]{1,120}$/.test(cleaned.host)) throw fail(400, "Give the broker's address.", "bad-request");
+    if (!["mqtt", "serial", "mdns", "usb", "zigbee", "ble"].includes(kind)) throw fail(400, "A hub can look at an MQTT broker's topics, read a Zigbee2MQTT device list, scan for Bluetooth LE devices, list serial ports, list USB devices, or browse for one mDNS service type.", "bad-request");
+    const broker = () => ({ host: clean(settings.host, 120), port: Number(settings.port) || undefined, username: clean(settings.username, 120) || undefined, password: typeof settings.password === "string" ? settings.password.slice(0, 200) : undefined, tls: settings.tls === true });
+    const cleaned = kind === "mqtt" ? broker() : kind === "zigbee" ? { ...broker(), baseTopic: clean(settings.baseTopic, 120) || "zigbee2mqtt" } : kind === "mdns" ? { service: clean(settings.service, 120) || "_http._tcp.local", seconds: Math.max(1, Math.min(15, Number(settings.seconds) || 5)) } : kind === "ble" ? { seconds: Math.max(1, Math.min(15, Number(settings.seconds) || 5)) } : {};
+    if ((kind === "mqtt" || kind === "zigbee") && !/^[A-Za-z0-9.\-:]{1,120}$/.test(cleaned.host)) throw fail(400, "Give the broker's address.", "bad-request");
+    if (kind === "zigbee" && (/[+#\s]/.test(cleaned.baseTopic) || /^\/|\/$|\/\//.test(cleaned.baseTopic))) throw fail(400, "Give Zigbee2MQTT's base topic, such as zigbee2mqtt.", "bad-request");
     if (kind === "mdns" && !/^_[A-Za-z0-9-]{1,15}\._(?:tcp|udp)\.local\.?$/i.test(cleaned.service)) throw fail(400, "Use one local service type, for example _http._tcp.local.", "bad-request");
     const commandId = await issue(db, userId, hub.id, { type: "discover", requestedBy, payload: { kind, settings: cleaned, seconds: 5 } });
     const command = await waitForCommand(db, userId, commandId, { ms: ackWaitMs + 6000 });

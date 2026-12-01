@@ -120,7 +120,7 @@ class Reading(HubCase):
         self.assertEqual((fan["state"], fan["reason"]), ("error", "unreachable"))
 
     def test_an_unknown_adapter_is_refused_not_substituted(self):
-        self.devices[0]["profile"] = {**self.devices[0]["profile"], "protocol": {"adapter": "zigbee"}}
+        self.devices[0]["profile"] = {**self.devices[0]["profile"], "protocol": {"adapter": "coap"}}
         self.configure()
         thermo = self.by_id()["dev_thermo"]["connection"]
         self.assertEqual((thermo["state"], thermo["reason"]), ("error", "no-adapter"))
