@@ -135,6 +135,15 @@ MKOSI_CMD=(mkosi --directory "$PROJECT"
   "--tools-tree-distribution=$TOOLS_TREE_DISTRIBUTION"
   "--tools-tree-release=$TOOLS_TREE_RELEASE"
   --force build)
+# A closer Ubuntu mirror for the image and its tools tree (CI sets the Azure one its runners sit next to).
+# Only an http(s) URL is taken; without it mkosi uses the default archive.
+if [[ -n "${HANNAH_MIRROR:-}" ]]; then
+  if [[ ! "$HANNAH_MIRROR" =~ ^https?://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]]; then
+    echo "HANNAH_MIRROR must be an http(s) URL; got: $HANNAH_MIRROR" >&2
+    exit 2
+  fi
+  MKOSI_CMD=("${MKOSI_CMD[@]:0:${#MKOSI_CMD[@]}-2}" "--mirror=$HANNAH_MIRROR" "--tools-tree-mirror=$HANNAH_MIRROR" --force build)
+fi
 
 echo "Base:     Ubuntu $UBUNTU_VERSION ($UBUNTU_RELEASE)"
 echo "Project:  $PROJECT"

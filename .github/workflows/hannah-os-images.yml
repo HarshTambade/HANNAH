@@ -132,15 +132,19 @@ jobs:
           sudo udevadm trigger --name-match=kvm || true
           ls -l /dev/kvm || echo "No KVM: the boot check falls back to software emulation"
       - name: Build ${{ matrix.edition }} for ${{ matrix.board }}
+        env:
+          # x86-64 packages come from the Azure Ubuntu mirror next to GitHub's runners; archive.ubuntu.com
+          # was unreachable from them (2026-12-01). arm64 keeps ports.ubuntu.com, which the Azure mirror doesn't carry.
+          HANNAH_MIRROR: ${{ matrix.board == 'uefi-x86-64' && 'http://azure.archive.ubuntu.com/ubuntu' || '' }}
         run: |
           args=(--edition "${{ matrix.edition }}" --board "${{ matrix.board }}" --image-check --out "$RUNNER_TEMP/image")
           if [ -n "${DESKTOP_APP_DEB:-}" ]; then args+=(--desktop-app-deb "$DESKTOP_APP_DEB"); fi
           # One retry: the Ubuntu mirrors briefly answer 404 for packages while an archive update is published.
-          if ! sudo env "PATH=$PATH" hannah-os/images/build.sh "${args[@]}"; then
+          if ! sudo env "PATH=$PATH" "HANNAH_MIRROR=$HANNAH_MIRROR" hannah-os/images/build.sh "${args[@]}"; then
             echo "::warning::Image build failed; retrying once in 120 s (archive outages and mirror updates are usually brief)."
             sleep 120
             sudo rm -rf "$RUNNER_TEMP/image"
-            sudo env "PATH=$PATH" hannah-os/images/build.sh "${args[@]}"
+            sudo env "PATH=$PATH" "HANNAH_MIRROR=$HANNAH_MIRROR" hannah-os/images/build.sh "${args[@]}"
           fi
       - name: Boot in QEMU (OVMF) and wait for the image check
         if: matrix.board == 'uefi-x86-64'

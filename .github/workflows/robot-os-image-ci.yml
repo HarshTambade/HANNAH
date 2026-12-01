@@ -103,13 +103,15 @@ jobs:
           sudo udevadm trigger --name-match=kvm || true
           ls -l /dev/kvm || echo "No KVM: the boot check falls back to software emulation"
       - name: Build ${{ matrix.profile }}
+        env:
+          HANNAH_MIRROR: http://azure.archive.ubuntu.com/ubuntu  # next to GitHub's runners; see hannah-os-images.yml
         # One retry: the Ubuntu archive is sometimes briefly unreachable or answers 404 while it publishes an update.
         run: |
-          if ! sudo env "PATH=$PATH" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"; then
+          if ! sudo env "PATH=$PATH" "HANNAH_MIRROR=$HANNAH_MIRROR" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"; then
             echo "::warning::Image build failed; retrying once in 120 s (archive outages and mirror updates are usually brief)."
             sleep 120
             sudo rm -rf "$RUNNER_TEMP/image"
-            sudo env "PATH=$PATH" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"
+            sudo env "PATH=$PATH" "HANNAH_MIRROR=$HANNAH_MIRROR" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"
           fi
       - name: Boot in QEMU and wait for READY
         run: |
@@ -171,13 +173,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64 zstd ubuntu-keyring gnupg curl
           mkosi --version
       - name: Build ${{ matrix.profile }}
+        env:
+          HANNAH_MIRROR: ""  # arm64 comes from ports.ubuntu.com, which the Azure mirror doesn't carry
         # One retry: the Ubuntu archive is sometimes briefly unreachable or answers 404 while it publishes an update.
         run: |
-          if ! sudo env "PATH=$PATH" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"; then
+          if ! sudo env "PATH=$PATH" "HANNAH_MIRROR=$HANNAH_MIRROR" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"; then
             echo "::warning::Image build failed; retrying once in 120 s (archive outages and mirror updates are usually brief)."
             sleep 120
             sudo rm -rf "$RUNNER_TEMP/image"
-            sudo env "PATH=$PATH" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"
+            sudo env "PATH=$PATH" "HANNAH_MIRROR=$HANNAH_MIRROR" robot-os/images/build.sh --profile "${{ matrix.profile }}" --image-check --out "$RUNNER_TEMP/image"
           fi
       - name: Boot in QEMU (informational; GitHub's arm64 runners may not offer KVM)
         if: matrix.profile == 'robotos-dev-arm64'
