@@ -21,6 +21,7 @@
  */
 const { safeRequest } = require("./http");
 const { evaluate, resolveValue, toNumber, toText } = require("./expressions");
+const { regexMatch, regexTest } = require("./regex");
 
 const STATUS = { available: "available", beta: "beta", upcoming: "upcoming" };
 const json = (value) => ({ json: value && typeof value === "object" && !Array.isArray(value) ? value : { value } });
@@ -44,7 +45,7 @@ const OPERATORS = {
   endsWith: { label: "ends with", test: (a, b) => toText(a).toLowerCase().endsWith(toText(b).toLowerCase()) },
   empty: { label: "is empty", unary: true, test: (a) => a === null || a === undefined || a === "" || (Array.isArray(a) && !a.length) },
   notEmpty: { label: "is not empty", unary: true, test: (a) => !OPERATORS.empty.test(a) },
-  matches: { label: "matches pattern", test: (a, b) => { const pattern = toText(b); if (pattern.length > 200) throw fail("A pattern can be up to 200 characters."); return new RegExp(pattern, "i").test(toText(a).slice(0, 20_000)); } },
+  matches: { label: "matches pattern", test: (a, b) => { const pattern = toText(b); if (pattern.length > 200) throw fail("A pattern can be up to 200 characters."); return regexTest(pattern, "i", toText(a).slice(0, 20_000), { fail }); } },
   isTrue: { label: "is true", unary: true, test: (a) => a === true || a === "true" || a === 1 },
   isFalse: { label: "is false", unary: true, test: (a) => a === false || a === "false" || a === 0 },
 };
@@ -861,11 +862,11 @@ const NODES = [
       main: await perItem(ctx, async (params, item) => {
         const pattern = toText(params.pattern);
         if (!pattern || pattern.length > 300) throw fail("Give a pattern of up to 300 characters.");
-        const regex = new RegExp(pattern, params.all ? "gi" : "i");
         const text = toText(params.text).slice(0, 100_000);
-        const pick = (match) => (match.groups ? { ...match.groups } : { match: match[0], groups: match.slice(1) });
-        if (params.all) return json({ ...item.json, matches: [...text.matchAll(regex)].slice(0, 500).map(pick) });
-        const match = regex.exec(text);
+        // Run with a time limit: a backtracking pattern can't stall the server.
+        const pick = (match) => (match.named ? { ...match.named } : { match: match.match, groups: match.groups });
+        if (params.all) return json({ ...item.json, matches: regexMatch(pattern, "gi", text, { limit: 500, fail }).map(pick) });
+        const match = regexMatch(pattern, "i", text, { fail });
         return json({ ...item.json, ...(match ? pick(match) : {}), matched: Boolean(match) });
       }),
     }),

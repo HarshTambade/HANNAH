@@ -253,6 +253,27 @@ describe("execution", () => {
     assert.equal(result.outputs.main[0].json.double, 42);
   });
 
+  it("stops a backtracking pattern instead of stalling the server, and still extracts with a sound one", async () => {
+    const { services } = fakeServices();
+    const evil = "(a+)+$";
+    const text = `${"a".repeat(40)}!`;
+    const started = Date.now();
+    assert.throws(() => evaluate(`matches($json.t, '${evil}')`, { $json: { t: text } }), /took longer/);
+    const extracted = await executeSingleNode({ node: { id: "x", name: "Extract", type: "data.extract", params: { text: "{{ $json.t }}", pattern: evil } }, items: [{ json: { t: text } }], workflow, services });
+    assert.equal(extracted.status, "failed");
+    assert.ok(Date.now() - started < 10_000, "both were stopped near the time limit");
+    const good = await executeSingleNode({ node: { id: "x", name: "Extract", type: "data.extract", params: { text: "{{ $json.t }}", pattern: "Total:\\s*(?<amount>[\\d.]+)", all: false } }, items: [{ json: { t: "Total: 12.50" } }], workflow, services });
+    assert.equal(good.status, "done");
+    assert.equal(good.outputs.main[0].json.amount, "12.50");
+    const every = await executeSingleNode({ node: { id: "x", name: "Extract", type: "data.extract", params: { text: "{{ $json.t }}", pattern: "(\\d+)", all: true } }, items: [{ json: { t: "1 and 22" } }], workflow, services });
+    assert.deepEqual(every.outputs.main[0].json.matches, [{ match: "1", groups: ["1"] }, { match: "22", groups: ["22"] }]);
+    assert.equal(evaluate("matches('Invoice 7', 'invoice \\\\d')", {}), true);
+  });
+
+  it("calls only the listed functions, not ones every object inherits", () => {
+    for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty"]) assert.throws(() => evaluate(`${name}(1)`, {}), /Unknown function/, name);
+  });
+
   it("hides secrets in what it shows", () => {
     assert.deepEqual(sanitize({ headers: { authorization: "Bearer x" }, apiKey: "abc", note: "gsk_abcdefghijklmnopqrstuvwxyz0123", ok: "fine" }), { headers: { authorization: "[redacted]" }, apiKey: "[redacted]", note: "[redacted]", ok: "fine" });
   });
