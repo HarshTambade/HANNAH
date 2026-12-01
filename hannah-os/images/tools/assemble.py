@@ -205,6 +205,9 @@ def add_robot_os(project: Project, robot_profile: str):
     project.add_tree(robot / "src", "opt/hannah-robot-os/src", "component:robot-os")
     for name in ("README.md", "pyproject.toml"):
         project.add_file(f"opt/hannah-robot-os/{name}", "component:robot-os", src=robot / name)
+    # Start scripts the units run (hannah-ros2-runtime.service: scripts/start-ros2.sh).
+    for path, rel in source_files(robot / "scripts"):
+        project.add_file(f"opt/hannah-robot-os/scripts/{rel}", "component:robot-os", src=path, mode=0o755)
     for unit in sorted((robot / "systemd").iterdir()):
         text = unit.read_text(encoding="utf-8")
         for old, new in ROBOT_UNIT_RENAMES.items():

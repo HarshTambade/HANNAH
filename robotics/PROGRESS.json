@@ -237,6 +237,28 @@
    ]
   },
   {
+   "id": "2.2c",
+   "stage": "2",
+   "feature": "Robot OS ROS 2 runtime: /cmd_vel through the safety gateway to the motor-controller service, cmd_vel watchdog, latching /hannah/estop, safety state topic",
+   "status": "BLOCKED_EXTERNAL_DEPENDENCY",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "robot-os/tests/unit/test_ros2_bridge.py"
+   ],
+   "files": [
+    "robot-os/src/hannah_robot_os/ros2/bridge.py",
+    "robot-os/src/hannah_robot_os/ros2/runtime.py",
+    "robot-os/src/hannah_robot_os/motors/inbox.py",
+    "robot-os/scripts/start-ros2.sh"
+   ],
+   "note": "Decision logic, hand-over and start script tested without ROS (fake clock and motors, simulated controller). The rclpy node has never run: no ROS 2 Lyrical install, no robot. /cmd_vel is off unless the config sets ros2.cmd_vel.",
+   "blockedBy": [
+    "B1"
+   ]
+  },
+  {
    "id": "2.3a",
    "stage": "2",
    "feature": "Differential-drive robot in HANNAH's built-in simulator",

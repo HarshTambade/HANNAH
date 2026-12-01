@@ -180,6 +180,7 @@ def cmd_service(args: argparse.Namespace) -> int:
             # so a long stop doesn't write an audit entry every tick.
             safe = shared.mirror(safety, safety_dir, stale_after_ms=cfg.safety.watchdog_timeout_ms * 4)
             motor_service.tick(safe, reason=safety.fault or safety.state.value)
+            motor_service.apply_motion(safety, safe)
         if args.name == "sensor-manager":
             safety.set_required_sensors_ok(sensors.required_sensors_ok())
         if args.name == "edge-resources" and resources_due():
@@ -218,6 +219,16 @@ def cmd_service(args: argparse.Namespace) -> int:
         from .services.motor_service import MotorService, ProfileError
 
         motor_service = MotorService(audit=audit, cfg=cfg, hw=hw, profile_path=getattr(args, "profile", None) or cfg.hardware_profile)
+        if (cfg.ros2 or {}).get("cmd_vel") is True:
+            # Commands the ROS 2 runtime's gateway allowed; checked again here before they reach the motors.
+            from .motors.inbox import MotionInbox
+            from .ros2.runtime import motion_dir_from_config
+
+            try:
+                motor_service.motion = MotionInbox(motion_dir_from_config(cfg))
+            except ValueError as error:
+                print(json.dumps({"ok": False, "error": str(error)}, indent=2))
+                return 2
         try:
             motor_service.setup()
         except (ProfileError, OSError, ValueError) as error:
