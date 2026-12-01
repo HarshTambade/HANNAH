@@ -62,11 +62,21 @@ test.afterAll(() => { hub?.kill(); simulator?.kill("SIGKILL"); updateServer?.clo
 async function signedIn(page: Page) {
   await page.route(/\/(api|v1)\//, async (route) => {
     const url = new URL(route.request().url());
-    try {
-      const response = await route.fetch({ url: `${api}${url.pathname}${url.search}`, timeout: 60_000 });
-      await route.fulfill({ response });
-    } catch (error) {
-      throw new Error(`${String(error)}\nServer log:\n${serverLog}\nHub log:\n${hubLog}`);
+    // A kept-alive connection the server closed just as it was reused resets once in a while
+    // (most often on a background poll): try once more on a fresh one. A request that still
+    // fails reaches the page as a network error, as it would in a browser, and the
+    // assertions that depend on it fail with the logs printed here.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const response = await route.fetch({ url: `${api}${url.pathname}${url.search}`, timeout: 60_000 });
+        await route.fulfill({ response });
+        return;
+      } catch (error) {
+        if (attempt === 0 && /ECONNRESET|socket hang up/.test(String(error))) continue;
+        console.error(`${route.request().method()} ${url.pathname} failed: ${String(error)}\nServer log:\n${serverLog}\nHub log:\n${hubLog}`);
+        await route.abort("connectionreset").catch(() => undefined);
+        return;
+      }
     }
   });
   const registered = await page.request.post(`${api}/api/account/register`, { data: { email: EMAIL, password: "correct horse battery" } });
@@ -181,7 +191,7 @@ test("a hub is added with a one-time code, enrolls, and shows the same key finge
   startHub();
   await expect(page.getByTestId("hub-connection")).toHaveText("Connected", { timeout: 20_000 });
   await expect(page.getByTestId("hub-fingerprint")).toHaveText(fingerprint);
-  await expect(page.getByTestId("hub-card")).toContainText("speaks http, modbus-tcp, mqtt");
+  await expect(page.getByTestId("hub-card")).toContainText("speaks http, matter, modbus-tcp, mqtt, opcua, zwave");
   await expect(page.getByTestId("hub-enrollment")).toHaveCount(0);
   await expect(page.getByTestId("devices-overview")).toContainText("1 of 1 connected");
   await expect(page.getByTestId("hardware-inventory")).toContainText("Home hub");
@@ -467,7 +477,8 @@ test("the Hardware Studio builds a description from a form, and the server says 
   // What the hub can't speak is said, not hidden.
   await page.getByText("What a hub can speak today, and what it can't").click();
   await expect(page.getByTestId("not-built")).toContainText("zigbee:");
-  await expect(page.getByTestId("not-built")).toContainText("opcua:");
+  await expect(page.getByTestId("not-built")).toContainText("ble:");
+  await expect(page.getByTestId("not-built")).not.toContainText("opcua:");
   await expect(page.getByTestId("not-built")).toContainText("Not built");
 });
 
