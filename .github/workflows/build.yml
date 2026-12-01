@@ -116,7 +116,10 @@ jobs:
         run: python -m unittest discover -s tests -t .
         working-directory: robotics/runtime
       - name: HANNAH OS system services tests (broker, Intelligence Service, catalog, HAL, apps, skills, updates, recovery, installer)
-        run: python -m pytest -q tests
+        # cryptography is what the images ship (python3-cryptography) for memory sync's AES-GCM; without it those tests skip.
+        run: |
+          python -m pip install cryptography
+          python -m pytest -q tests
         working-directory: hannah-os/platform
       - name: Device hub tests (protocol stacks, simulated devices, image description; standard library only)
         run: |
