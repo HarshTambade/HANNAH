@@ -38,7 +38,9 @@ const exceptions = existsSync(resolve(root, ".audit-exceptions.json")) ? JSON.pa
 const problems = [];
 for (const entry of exceptions) {
   for (const field of ["advisory", "package", "scope", "reason", "exposure", "expires"]) if (!entry[field]) problems.push(`An exception for ${entry.advisory ?? "?"} is missing "${field}".`);
-  if (entry.scope === scope && entry.expires < today) problems.push(`The exception for ${entry.advisory} (${entry.package}) expired on ${entry.expires}. Fix it, or review and extend it with a new reason.`);
+  // "never" or any non-date would compare as later than today and never expire.
+  if (entry.expires && !(/^\d{4}-\d{2}-\d{2}$/.test(entry.expires) && !Number.isNaN(Date.parse(entry.expires)))) problems.push(`The exception for ${entry.advisory} (${entry.package}) has expires "${entry.expires}", which isn't a date (YYYY-MM-DD).`);
+  else if (entry.scope === scope && entry.expires < today) problems.push(`The exception for ${entry.advisory} (${entry.package}) expired on ${entry.expires}. Fix it, or review and extend it with a new reason.`);
 }
 
 let report;
