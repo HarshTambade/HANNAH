@@ -183,6 +183,7 @@ def cmd_service(args: argparse.Namespace) -> int:
             motor_service.apply_motion(safety, safe)
         if args.name == "sensor-manager":
             safety.set_required_sensors_ok(sensors.required_sensors_ok())
+            safety.set_obstacle_clearance(sensors.nearest_obstacle_m())
         if args.name == "edge-resources" and resources_due():
             resources.tick()
         if blackbox is not None and args.name == "telemetry":

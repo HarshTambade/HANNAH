@@ -63,9 +63,22 @@ def build_adapter(profile: dict, sim_speed: float = 1.0, state_dir: str | None =
     return Ros2Adapter(profile)
 
 
-def descriptor(profile: dict, adapter: RobotAdapter) -> dict:
+def sensor_suite(profile: dict):
+    """The serial sensors the profile names beside the adapter's own (sensors/suite.py), or None."""
+    if not profile.get("sensors"):
+        return None
+    from .sensors.suite import from_profile
+    try:
+        return from_profile(profile["sensors"])
+    except (ValueError, TypeError) as error:
+        raise ProfileError(f"The profile's sensors can't be set up: {error}") from None
+
+
+def descriptor(profile: dict, adapter: RobotAdapter, suite=None) -> dict:
     """What the robot tells HANNAH about itself at enrollment."""
     described = adapter.describe()
+    if suite is not None:
+        described = {**described, "sensors": [*(described.get("sensors") or []), *suite.describe()]}
     identity = profile.get("identity") or {}
     return {
         "manufacturer": identity.get("manufacturer", ""), "model": identity.get("model", ""),
@@ -78,7 +91,14 @@ def descriptor(profile: dict, adapter: RobotAdapter) -> dict:
     }
 
 
-def local_safety(adapter: RobotAdapter) -> LocalSafety:
+PROXIMITY_TYPES = {"ultrasonic", "depth", "stereo-depth", "3d-lidar"}
+
+
+def local_safety(adapter: RobotAdapter, suite=None) -> LocalSafety:
     described = adapter.describe()
-    cameras = [sensor["id"] for sensor in described.get("sensors", []) if "camera" in str(sensor.get("type", ""))]
-    return LocalSafety(described["limits"], described["capabilities"], described.get("world"), described["limits"].get("robotRadius", 0.2), described.get("devices"), described.get("dock"), cameras)
+    sensors = [*(described.get("sensors") or []), *(suite.describe() if suite is not None else [])]
+    cameras = [sensor["id"] for sensor in sensors if "camera" in str(sensor.get("type", ""))]
+    # Every proximity sensor is required for motion; every force/torque sensor for arm motion.
+    proximity = [sensor["id"] for sensor in sensors if sensor.get("type") in PROXIMITY_TYPES]
+    force = [sensor["id"] for sensor in sensors if sensor.get("type") == "force-torque"]
+    return LocalSafety(described["limits"], described["capabilities"], described.get("world"), described["limits"].get("robotRadius", 0.2), described.get("devices"), described.get("dock"), cameras, required_sensors=proximity, force_sensors=force)

@@ -24,6 +24,13 @@ class SafetyGateway:
     estop_active: bool = False
     fault: str | None = None
     required_sensors_ok: bool = True
+    # The nearest obstacle ahead the proximity sensors report (SensorManager.nearest_obstacle_m), or None.
+    obstacle_clearance_m: float | None = None
+    # Nearer than the stop distance ahead, no forward motion; nearer than the slow distance, no faster than the slow speed.
+    # Kept here, not in SafetyLimits, so existing configuration bundles (which must list every SafetyLimits field) stay valid.
+    obstacle_stop_distance_m: float = 0.25
+    obstacle_slow_distance_m: float = 0.75
+    obstacle_slow_speed_mps: float = 0.15
     _state: SafetyState = SafetyState.NORMAL
     _last_heartbeat_ms: int | None = field(default=None)
     # Set when an emergency stop has been seen. With limits.estop_latched,
@@ -134,6 +141,24 @@ class SafetyGateway:
         if not ok and self._state == SafetyState.NORMAL:
             self._state = SafetyState.WARNING
 
+    def set_obstacle_clearance(self, distance_m: float | None) -> None:
+        """What the proximity sensors see ahead. Anything that isn't a finite distance is "nothing reported"."""
+        ok = isinstance(distance_m, (int, float)) and not isinstance(distance_m, bool) and math.isfinite(distance_m) and distance_m >= 0
+        self.obstacle_clearance_m = float(distance_m) if ok else None
+
+    def _obstacle_refusal(self, linear: float) -> str:
+        """Forward motion near an obstacle: refused inside the stop distance, refused above the slow speed inside the slow distance.
+        Reversing and turning on the spot move away from what is ahead and are not limited here."""
+        clearance = self.obstacle_clearance_m
+        if clearance is None or linear <= 0.0:
+            return ""
+        stop = float(self.obstacle_stop_distance_m)
+        if clearance < stop:
+            return f"obstacle {clearance:.2f} m ahead, inside the {stop:.2f} m stop distance"
+        if clearance < float(self.obstacle_slow_distance_m) and linear > float(self.obstacle_slow_speed_mps):
+            return f"obstacle {clearance:.2f} m ahead: forward speed limited to {float(self.obstacle_slow_speed_mps):.2f} m/s"
+        return ""
+
     def evaluate_motion(self, cmd: MotorCommand, now: int | None = None) -> SafetyDecision:
         now = now_ms() if now is None else now
         if self.estop_active:
@@ -162,6 +187,9 @@ class SafetyGateway:
             return self._deny("linear speed exceeds limit", SafetyState.SAFE_STOP, now)
         if abs(cmd.angular_z_rps) > self.limits.max_angular_speed_rps:
             return self._deny("angular speed exceeds limit", SafetyState.SAFE_STOP, now)
+        obstacle = self._obstacle_refusal(cmd.linear_x_mps)
+        if obstacle:
+            return self._deny(obstacle, SafetyState.SAFE_STOP, now)
         if self._last_heartbeat_ms is not None and now - self._last_heartbeat_ms > self.limits.watchdog_timeout_ms * 4:
             return self._deny("safety heartbeat stale", SafetyState.SAFE_STOP, now)
         return SafetyDecision(True, "allowed", self._state, now)

@@ -6,11 +6,11 @@ Updated 2026-12-01. **Nothing here has run in Gazebo, with ROS 2, or on a physic
 
 | Status | Count | Meaning |
 |---|---|---|
-| NOT_STARTED | 3 | Nothing exists |
+| NOT_STARTED | 2 | Nothing exists |
 | IN_PROGRESS | 0 | Being built; not usable yet |
 | IMPLEMENTED | 6 | Code exists; it has not been run or has no test that proves it |
 | TESTING | 0 | Tests exist and are not all passing |
-| VERIFIED | 75 | Implemented and its tests pass, at the level named |
+| VERIFIED | 76 | Implemented and its tests pass, at the level named |
 | BLOCKED_EXTERNAL_DEPENDENCY | 23 | Can't go further without something only the owner can provide |
 
 ## Milestones
@@ -62,7 +62,7 @@ Updated 2026-12-01. **Nothing here has run in Gazebo, with ROS 2, or on a physic
 |---|---|---|---|---|---|
 | 3.1a | Sensors in the simulator: 2D lidar, odometry, IMU, battery, temperature, humidity, with fault injection | VERIFIED | sim | `test_stage2.py`, `robotics.sim.test.js` |  |
 | 3.1b | Camera and depth sensor | VERIFIED | sim, server | `test_vision.py`, `robotics.sim.test.js`, `robotics.camera.test.js` | The built-in simulator's camera only: 64x48 with depth, rendered by ray casting. No physical or Gazebo camera. |
-| 3.1c | Stereo, 3D lidar, GPS, force and torque, ultrasonic, pressure sensors | NOT_STARTED | — | — | No simulator or hardware for them. |
+| 3.1c | Stereo, 3D lidar, GPS, force and torque, ultrasonic, pressure sensors | VERIFIED | unit, sim | `test_sensors.py`, `test_sensor_health_obstacles.py` | Drivers, parsers and health (fresh/stale/fault) for GNSS (NMEA GGA/RMC/GSA), ultrasonic (MaxBotix serial, echo timing behind a reader), 6-axis force/torque, barometric pressure, and depth/3-D lidar as a nearest-obstacle-per-sector summary from a pluggable source. Unit tests (serial on a pseudo-terminal) and the built-in simulator only (opt-in: simulation.extraSensors). Ultrasonic and depth feed the simulator's braking, the runtime's teleop cap and protective stop, LocalSafety's required sensors and the Robot OS gateway's obstacle check. Never run against physical hardware; no vendor SDK. |
 | 3.2 | Sensor registration: frame, rate, resolution, message type, calibration, health | VERIFIED | sim, server | `test_vision.py`, `robotics.camera.test.js` | Frame, rate, resolution, message type and calibration are kept when the robot gives them. Health comes from each state report. |
 | 3.3 | Camera pipeline: ingestion, timestamps, frame-rate, preprocessing | VERIFIED | sim | `test_vision.py` | A frame carries its sensor, frame number, capture time and pose. One picture at a time on request: there is no stream, so no frame-rate monitoring, and no distortion correction (the simulated camera is an ideal pinhole). |
 | 3.4 | Computer vision: detection with source, time, model, frame and confidence | VERIFIED | sim, server | `test_vision.py`, `robotics.sim.test.js` | A colour-region detector, not a learned model: it cannot say what an object is. No ONNX Runtime, YOLO, tracking, segmentation or classification; none could be run and tested here. |
