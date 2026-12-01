@@ -49,7 +49,7 @@ describe("landing devices content", () => {
     const limits = DEVICES.limits.join(" ");
     expect(limits).toMatch(/No physical device has been connected/);
     expect(limits).toMatch(/none is called plug and play/);
-    expect(limits).toMatch(/no HANNAH OS image to install yet/);
+    expect(limits).toMatch(/No HANNAH OS image has been released yet/);
     expect(limits).toMatch(/not a safety system/);
     expect(FAQS.find((item) => /lights, plugs and sensors/.test(item.q))?.a).toMatch(/with real ones it is untested/);
     expect(ROADMAP[0][1]).toMatch(/simulated/);
