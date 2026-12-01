@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-29",
+ "updated": "2026-12-01",
  "stages": {
   "1": "Stage 1 — Foundation",
   "2": "Stage 2 — ROS 2, Gazebo and navigation",
@@ -1084,8 +1084,18 @@
    "id": "E2",
    "stage": "E",
    "feature": "Signed firmware and configuration updates",
-   "status": "NOT_STARTED",
-   "note": "Design only, in SECURITY_ARCHITECTURE.md."
+   "status": "VERIFIED",
+   "note": "Robot OS: Ed25519-signed firmware and configuration bundles against pinned keys; target hardware id; versions only go up unless a signed rollback names the installed version; apply only in maintenance or safety stop with no motor moving; backup (backup.py), verify, automatic revert, gateway fault when a revert fails; every step audited. Unit-tested with a fake flasher only. The dfu-util flasher is checked against a fake runner, never a device; nothing has been flashed on real hardware (A.9b).",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "robot-os/tests/unit/test_device_update.py"
+   ],
+   "files": [
+    "robot-os/src/hannah_robot_os/updates/device_update.py",
+    "robot-os/src/hannah_robot_os/updates/flashers.py"
+   ]
   },
   {
    "id": "E3",
@@ -1409,7 +1419,7 @@
    "files": [
     "robot-os/images/build.sh"
    ],
-   "note": "No image built or booted; there is deliberately no physical flasher.",
+   "note": "No image built or booted. A dfu-util flasher exists (robot-os updates/flashers.py, for E2) but has only run against a fake runner; nothing has been flashed on a real controller.",
    "blockedBy": [
     "B8",
     "B2"
@@ -1492,6 +1502,24 @@
     "client/src/components/robotops/PanelBoundary.tsx"
    ],
    "note": "Each robot's operations are tabs (Overview, Safety & control, Black box, Health & resources, Deploy); every panel has its own error boundary. Not every panel is driven by a browser test."
+  },
+  {
+   "id": "A.14",
+   "stage": "A",
+   "feature": "On-robot assistant: plain-language requests mapped offline to the robot's own approved missions, stop and questions; never motion commands",
+   "status": "VERIFIED",
+   "where": [
+    "unit"
+   ],
+   "tests": [
+    "robot-os/tests/unit/test_ai_interpreter.py"
+   ],
+   "files": [
+    "robot-os/src/hannah_robot_os/ai/interpreter.py",
+    "robot-os/src/hannah_robot_os/ai/assistant.py",
+    "robot-os/src/hannah_robot_os/ai/local_model.py"
+   ],
+   "note": "Rule-based, offline. Stop and emergency stop go to the existing stop path and the gateway's Safety Stop at once; missions wait for an operator's approval and the safety gateway; speeds and raw motion are refused. An optional OpenAI-compatible model on localhost may only pick an allowlisted intent; tested with a fake endpoint, not a real model. Not yet wired into a running Robot OS service or the runtime's mission path."
   }
  ],
  "blockers": [
