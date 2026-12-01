@@ -17,25 +17,42 @@ approve (steps 8-10)
 
 Safety-critical steps (robot motion) are never sent to the broker; they are
 handed off to the Robots screen.
+
+Around the steps:
+- a desktop notification (notify.py) when a plan needs approval and when an
+  approved or scheduled plan finishes (done, failed, or not verified);
+- a recurring request ("... every morning") becomes a plan to schedule it
+  (schedule.py), allowed only when every step is a read or a user-risk change;
+- a request made for an agent or a workflow may only run the skills assigned
+  to it (skills/assign.py).
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .. import __version__, api, models
 from ..memory import Memory, SecretRejected, find_secret
+from ..memory_sync import MemoryStorage
+from ..notify import Notifier
 from ..plan import Plan, Step
 from ..rpc import RpcError
+from ..skills import assign as skill_assign
 from . import config as configuration
 from . import explain, rules
+from . import schedule as scheduling
 from .draft import ROBOTS_LINK, Draft, Probe
 from .link import BrokerLink, Catalog
 from .modelplan import ModelError, ModelPlanner, reachable
 from .redact import Redactor
+from .voice import Voice
+
+log = logging.getLogger("hannah_os.intelligence")
+ASSIGNEE = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 
 MAX_LIVE_PLANS = 50
 
@@ -54,6 +71,11 @@ FOLLOW_UP = {
     "apps.remove": ("apps.list", lambda p: {}),
     "skills.install": ("skills.list", lambda p: {}),
     "skills.remove": ("skills.list", lambda p: {}),
+    "skills.update": ("skills.list", lambda p: {}),
+    "skills.assign": ("skills.list", lambda p: {}),
+    "skills.unassign": ("skills.list", lambda p: {}),
+    "timers.create": ("timers.list", lambda p: {}),
+    "timers.remove": ("timers.list", lambda p: {}),
 }
 
 
@@ -68,11 +90,15 @@ def default_history_path() -> str:
 class Intelligence:
     def __init__(self, broker: Optional[BrokerLink] = None, config: Optional[dict] = None, memory: Optional[Memory] = None,
                  redactor: Optional[Redactor] = None, history_path: Optional[str] = None, home: Optional[str] = None,
-                 resources=None, servers=None):
+                 resources=None, servers=None, notifier: Optional[Notifier] = None, storage: Optional[MemoryStorage] = None,
+                 voice: Optional[Voice] = None):
         self.broker = broker or BrokerLink()
         self.config = config if config is not None else configuration.load()
         self.memory = memory
         self.redactor = redactor or Redactor.for_this_machine()
+        self.notifier = notifier or Notifier(self.redactor, enabled=self.config.get("notifications", True) is not False)
+        self.storage = storage if storage is not None else (MemoryStorage(memory, self.config, self.redactor) if memory is not None else None)
+        self.voice = voice or Voice(self.config)
         self.history_path = history_path or default_history_path()
         self.home = home or os.path.expanduser("~")
         self._resources = resources      # for tests: a models.Resources, or a callable returning one
@@ -131,17 +157,59 @@ class Intelligence:
 
     # --- ask ----------------------------------------------------------------
 
-    def ask(self, text: str, workspace: str = "default", cwd: Optional[str] = None) -> dict:
+    def ask(self, text: str, workspace: str = "default", cwd: Optional[str] = None, agent: Optional[str] = None,
+            workflow: Optional[str] = None, notify: Optional[bool] = False, allow_schedule: bool = True) -> dict:
+        """Steps 1-7. `agent`/`workflow`: the request is made for one (only its assigned skills may run).
+        `notify`: False shows a notification only when the plan needs approval; True also when it finishes
+        here (reads only); None never (the caller notifies)."""
         text = (text or "").strip()
         if not text:
             raise RpcError("bad-request", "Say what you'd like done.")
         if len(text) > 4000:
             raise RpcError("bad-request", "The request is too long (4000 characters at most).")
+        for label, value in (("agent", agent), ("workflow", workflow)):
+            if value is not None and not (isinstance(value, str) and re.fullmatch(ASSIGNEE, value)):
+                raise RpcError("bad-request", f"{label} must be a name of letters, digits, dots, dashes or underscores.")
+        if agent and workflow:
+            raise RpcError("bad-request", "A request is made for an agent or for a workflow, not both.")
         catalog = self.broker.catalog()
         notes: List[str] = []
         if catalog.source != "broker":
             notes.append("The HANNAH OS broker isn't reachable, so nothing can be inspected or run; this plan is a preview.")
         probe = Probe(self._run_read, catalog)
+        assignee = {"agent": agent, "workflow": workflow} if (agent or workflow) else None
+        recurrence = scheduling.parse_recurrence(text) if allow_schedule else None
+        if recurrence is not None:
+            plan, answer, refused = self._schedule_plan(text, recurrence, workspace, cwd, catalog, notes, probe, assignee)
+        else:
+            draft, source = self._draft(text, workspace, cwd, catalog, notes, probe)
+            plan = Plan(request=text, understood=draft.understood, capabilities=list(draft.capabilities), inspected=probe.inspected,
+                        steps=[], source=source, workspace=workspace, notes=notes + list(draft.notes))
+            for step in draft.steps:
+                self._admit(plan, step, catalog, assignee)
+            answer, refused = draft.answer, False
+        record = {"plan": plan, "answer": answer, "assignee": assignee, "refused": refused}
+        with self._lock:
+            self._live[plan.id] = record
+            while len(self._live) > MAX_LIVE_PLANS:
+                self._live.pop(next(iter(self._live)))
+        # Reads run now: they need no approval.
+        for index, step in enumerate(plan.steps):
+            if step.status == "proposed" and step.risk == "read" and step.decision and step.decision.get("allowed") \
+                    and not step.decision.get("needsConfirmation"):
+                self._execute(plan, index, step, confirmed=False)
+        if not any(s.status == "proposed" for s in plan.steps):
+            self._finish(record)
+            if notify:
+                self._notify_finished(plan)
+        elif notify is not None:
+            self._notify_approval(plan)
+        self._save_history()
+        return self.view(record)
+
+    def _draft(self, text: str, workspace: str, cwd: Optional[str], catalog: Catalog, notes: List[str],
+               probe: Probe) -> Tuple[Draft, str]:
+        """Steps 1-3: the model planner when allowed and reachable, else the rules."""
         draft: Optional[Draft] = None
         source = "rules"
         planner = self.choose_planner(text, workspace, catalog, notes)
@@ -164,33 +232,63 @@ class Intelligence:
                 notes.append("The model proposed no steps; the built-in rules were used instead.")
             draft = rules.plan(text, rules.RuleContext(probe=probe, home=self.home, cwd=cwd))
             source = "rules"
-        plan = Plan(request=text, understood=draft.understood, capabilities=list(draft.capabilities), inspected=probe.inspected,
-                    steps=[], source=source, workspace=workspace, notes=notes + list(draft.notes))
+        return draft, source
+
+    def _schedule_plan(self, text: str, recurrence: Tuple[str, str], workspace: str, cwd: Optional[str], catalog: Catalog,
+                       notes: List[str], probe: Probe, assignee: Optional[dict]) -> Tuple[Plan, Optional[str], bool]:
+        """A recurring request: plan the request itself as a preview (nothing is run but reads), and if every
+        step may run unattended, propose one step, timers.create, recording exactly which actions it may use."""
+        inner, calendar = recurrence
+        when = scheduling.describe(calendar)
+        draft, source = self._draft(inner, workspace, cwd, catalog, notes, probe)
+        preview = Plan(request=inner, understood=draft.understood, capabilities=[], inspected=[], steps=[], source=source,
+                       workspace=workspace)
         for step in draft.steps:
-            self._admit(plan, step, catalog)
-        record = {"plan": plan, "answer": draft.answer}
-        with self._lock:
-            self._live[plan.id] = record
-            while len(self._live) > MAX_LIVE_PLANS:
-                self._live.pop(next(iter(self._live)))
-        # Reads run now: they need no approval.
-        for index, step in enumerate(plan.steps):
-            if step.status == "proposed" and step.risk == "read" and step.decision and step.decision.get("allowed") \
-                    and not step.decision.get("needsConfirmation"):
-                self._execute(plan, index, step, confirmed=False)
-        if not any(s.status == "proposed" for s in plan.steps):
-            self._finish(record)
-        self._save_history()
-        return self.view(record)
+            self._admit(preview, step, catalog, assignee)
+        plan = Plan(request=text, understood=f"Run “{inner}” {when}, as you, without asking each time.",
+                    capabilities=sorted(set(draft.capabilities) | {"timers"}), inspected=probe.inspected, steps=[],
+                    source=source, workspace=workspace, notes=notes + list(draft.notes) + preview.notes)
+        problems: List[str] = []
+        actions: List[str] = []
+        for step in preview.steps:
+            entry = catalog.get(step.action)
+            title = entry.title if entry else step.action
+            if step.risk not in scheduling.SCHEDULABLE_RISKS:
+                problems.append(f"{title} ({step.action}) is {step.risk}: it needs a person at the computer"
+                                f"{' and an administrator' if step.risk in ('privileged', 'destructive', 'hardware') else ''},"
+                                " so it can't run unattended.")
+            elif step.status == "refused":
+                problems.append(f"{title} ({step.action}) can't run: {(step.error or {}).get('message') or 'refused'}")
+            else:
+                actions.append(step.action)
+        actions += [item["action"] for item in probe.inspected if not item.get("error")]
+        if not preview.steps and not (draft.matched and (draft.answer or probe.inspected)):
+            problems.append(f"I couldn't work out what to do for “{inner}”, so there's nothing to schedule.")
+        if problems:
+            plan.understood = f"Schedule “{inner}” {when}: not possible."
+            plan.notes += ["Nothing was scheduled. " + problems[0]] + problems[1:]
+            return plan, None, True
+        params = {"name": scheduling.job_name(inner, calendar), "schedule": calendar, "request": inner,
+                  "actions": sorted(set(actions)), "workspace": workspace if self._valid_workspace(workspace) else "default"}
+        why = (f"Each run plans “{inner}” again and only goes ahead if it needs nothing beyond: "
+               f"{', '.join(params['actions']) or 'reading the system'}.")
+        self._admit(plan, Step(action="timers.create", params=params, why=why), catalog, assignee)
+        return plan, None, False
 
     def _rules_match(self, text: str) -> bool:
         return any(pattern.search(" ".join(text.split())) for name, pattern, _fn in rules.RULES if name != "status_question")
 
-    def _admit(self, plan: Plan, step: Step, catalog: Catalog) -> None:
+    def _admit(self, plan: Plan, step: Step, catalog: Catalog, assignee: Optional[dict] = None) -> None:
         """Steps 5 and 6: risk from the catalog, the decision from the broker; drop what can't be a step."""
         entry = catalog.get(step.action)
         if entry is None:
             plan.notes.append(f"“{step.action}” isn't an action this computer's broker has, so that step was left out.")
+            return
+        if assignee and step.action == "skills.run" and isinstance(step.params.get("id"), str) \
+                and not skill_assign.allowed(step.params["id"], assignee.get("agent"), assignee.get("workflow"), self.home):
+            who = f"the agent {assignee['agent']}" if assignee.get("agent") else f"the workflow {assignee['workflow']}"
+            plan.notes.append(f"The skill {step.params['id']} isn't assigned to {who}, so that step was left out "
+                              f"(assign it with skills.assign).")
             return
         # Safety-critical steps are handed off before their parameters matter: which robot and which
         # mission are chosen on the Robots screen, and nothing about them is ever run here.
@@ -257,6 +355,67 @@ class Intelligence:
                 stop_reason = f"Not run because step {index + 1} ({step.action}) didn't succeed."
         self._finish(record)
         self._save_history()
+        self._notify_finished(plan)
+        return self.view(record)
+
+    # --- notifications ------------------------------------------------------
+
+    def _notify_approval(self, plan: Plan) -> None:
+        waiting = [s for s in plan.steps if s.status == "proposed"]
+        if not waiting:
+            return
+        catalog = self.broker.catalog()
+        titles = [(catalog.get(s.action).title if catalog.get(s.action) else s.action) for s in waiting[:3]]
+        body = f"{plan.understood}\nWaiting for you: {', '.join(titles)}" + (f" and {len(waiting) - 3} more" if len(waiting) > 3 else "") + "."
+        self._notify("HANNAH needs your approval", body, "normal")
+
+    def _notify_finished(self, plan: Plan) -> None:
+        done = [s for s in plan.steps if s.status not in ("skipped",)]
+        if plan.status == "done":
+            summary, urgency = "HANNAH: done", "low"
+        elif any(s.status == "failed" for s in done) or not any(s.status == "not-verified" for s in done):
+            summary, urgency = "HANNAH: it didn't work", "normal"
+        else:
+            summary, urgency = "HANNAH: done, but not confirmed", "normal"
+        lines = (plan.report or plan.understood or "").splitlines()
+        self._notify(summary, "\n".join(lines[:4]), urgency)
+
+    def _notify(self, summary: str, body: str, urgency: str) -> None:
+        try:
+            self.notifier.send(summary, body, urgency)
+        except Exception as error:  # a notification must never break a plan
+            log.info("notification failed: %s", error)
+
+    # --- scheduled requests --------------------------------------------------
+
+    def run_scheduled(self, name: str) -> dict:
+        """What a timer runs (hannah-os ask --scheduled NAME): plan the job's request again and run it only when every
+        step waiting for approval is one the person approved when scheduling it, and only reads and user changes."""
+        try:
+            job = scheduling.load_job(name, self.home)
+        except scheduling.ScheduleError as error:
+            self._notify("HANNAH: a scheduled request didn't run", str(error), "normal")
+            raise RpcError("bad-request", str(error))
+        allowed = set(job["actions"])
+        view = self.ask(job["request"], job["workspace"], notify=None, allow_schedule=False)
+        with self._lock:
+            record = self._live.get(view["id"])
+        plan: Plan = record["plan"]
+        plan.notes.append(f"Scheduled request {name} ({scheduling.describe(job['schedule'])}).")
+        waiting = [s for s in plan.steps if s.status == "proposed"]
+        blocked = [s for s in waiting if s.risk not in scheduling.SCHEDULABLE_RISKS or s.action not in allowed]
+        if blocked:
+            reasons = [f"{s.action} ({s.risk})" for s in blocked]
+            self.cancel(plan.id)
+            plan.status = "failed"
+            plan.report = (f"The scheduled request “{job['request']}” now needs {', '.join(reasons)}, which wasn't approved "
+                           "for running unattended, so nothing was run. Ask for it yourself to see the plan.")
+            self._save_history()
+            self._notify("HANNAH: a scheduled request didn't run", plan.report, "normal")
+            return self.view(record)
+        if waiting:
+            return self.approve(plan.id, plan.hash)   # notifies when it finishes
+        self._notify_finished(plan)
         return self.view(record)
 
     def _execute(self, plan: Plan, index: int, step: Step, confirmed: bool) -> None:
@@ -306,7 +465,7 @@ class Intelligence:
         handed = lambda s: isinstance(s.result, dict) and bool(s.result.get("handedOffTo"))
         executed = [s for s in plan.steps if s.status != "skipped" and not handed(s)]
         bad = [s for s in executed if s.status in ("failed", "not-verified", "refused")]
-        plan.status = "failed" if bad else "done"
+        plan.status = "failed" if bad or record.get("refused") else "done"
         if bad and len(bad) < len(executed):
             plan.notes.append(f"{len(executed) - len(bad)} of {len(executed)} steps succeeded.")
         plan.report = self.report(plan, record.get("answer"))
@@ -370,7 +529,16 @@ class Intelligence:
                                  source="intelligence", meta={"plan": plan.id, "source": plan.source})
             self.memory.apply_retention(self.config.get("retention"))
         except (SecretRejected, ValueError):
-            pass
+            return
+        self.memory_changed()
+
+    def memory_changed(self) -> None:
+        """Keep the private copy or the encrypted server copy current (memory_sync.py); never for local storage."""
+        if self.storage is not None:
+            try:
+                self.storage.changed()
+            except Exception as error:  # the copy failing never loses the memory itself
+                log.warning("memory storage update failed: %s", error)
 
     @staticmethod
     def _valid_workspace(workspace: str) -> bool:
@@ -479,6 +647,8 @@ class Intelligence:
                 "privacy": self.privacy, "models": model_info, "modelReachable": any(m["reachable"] for m in model_info),
                 "planner": "model" if any(m["reachable"] for m in model_info) else "rules",
                 "broker": {"socket": self.broker.path, "reachable": self.broker.reachable()},
+                "memoryStorage": self.storage.status() if self.storage is not None else None,
+                "notifications": self.notifier.enabled, "voice": self.voice.status(),
                 "config": configuration.public_view(self.config), "notes": notes}
 
     def read(self, action: str, params: Optional[dict] = None) -> Any:

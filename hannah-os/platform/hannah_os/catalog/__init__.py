@@ -13,6 +13,7 @@ from typing import List
 
 MODULES = ("system", "processes", "services", "network", "bluetooth", "audio", "power", "users", "files", "devices",
            "robot", "apps", "skills", "updates", "recovery", "devenv", "display", "sessions", "security", "containers")
+MODULES += ("timers",)  # scheduled requests (intelligence/schedule.py)
 
 LOADED: List[str] = []
 for _name in MODULES:

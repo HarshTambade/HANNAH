@@ -35,6 +35,16 @@ from . import (ACTION_ID, DEVICE_BUSES, MAX_FILES, MAX_PACKAGE_BYTES, SCHEMA, SI
 
 FILE_PATH = r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,127}){0,15}"
 MAX_META_BYTES = 1024 * 1024
+# A version requirement: ">=1.2.0" (that or newer), "=1.2.0" (exactly), "^1.2.0" (the same major version, that
+# or newer). A bare version means ">=".
+CONSTRAINT = r"(>=|=|\^)?" + VERSION
+REQUIRES_SCHEMA = obj({
+    "hannah-os": {"type": "string", "pattern": CONSTRAINT, "maxLength": 100},
+    "skills": {"type": "array", "maxItems": 32, "items": obj({
+        "id": {"type": "string", "pattern": SKILL_ID, "maxLength": 128},
+        "version": {"type": "string", "pattern": CONSTRAINT, "maxLength": 100},
+    }, ("id",))},
+})
 
 MANIFEST_SCHEMA = obj({
     "schema": {"type": "string", "const": SCHEMA},
@@ -47,6 +57,7 @@ MANIFEST_SCHEMA = obj({
     "entry": {"type": "string", "pattern": FILE_PATH},
     "permissions": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 2000}},
     "files": {"type": "object", "additionalProperties": {"type": "string", "pattern": "[0-9a-f]{64}"}},
+    "requires": REQUIRES_SCHEMA,
 }, ("schema", "id", "name", "version", "publisher", "publisherKeyId", "entry", "permissions", "files"))
 
 
@@ -89,7 +100,72 @@ def check_manifest(manifest: object) -> dict:
     if manifest["entry"] not in files:
         raise SkillError("The entry point isn't one of the skill's files.")
     parse_permissions(manifest["permissions"])
+    needed = [item["id"] for item in (manifest.get("requires") or {}).get("skills", [])]
+    if manifest["id"] in needed:
+        raise SkillError("A skill can't require itself.")
+    if len(set(needed)) != len(needed):
+        raise SkillError("requires.skills names a skill twice.")
     return manifest
+
+
+def _split_constraint(constraint: str) -> Tuple[str, str]:
+    for op in (">=", "=", "^"):
+        if constraint.startswith(op):
+            return op, constraint[len(op):]
+    return ">=", constraint
+
+
+def satisfies(version: str, constraint: Optional[str]) -> bool:
+    """Whether `version` meets a requirement like ">=1.2.0", "=1.2.0" or "^1.2.0" (None: any version)."""
+    if not constraint:
+        return True
+    op, wanted = _split_constraint(constraint)
+    have, need = _version_key(version), _version_key(wanted)
+    if op == "=":
+        return version.split("+", 1)[0] == wanted.split("+", 1)[0]
+    if op == "^":
+        same_line = have[0] == need[0] and (need[0] != 0 or have[1] == need[1])
+        return same_line and have >= need
+    return have >= need
+
+
+def describe_constraint(constraint: Optional[str]) -> str:
+    if not constraint:
+        return "any version"
+    op, wanted = _split_constraint(constraint)
+    return {">=": f"{wanted} or newer", "=": f"exactly {wanted}",
+            "^": f"{wanted} or a newer {wanted.split('.')[0]}.x"}[op]
+
+
+def check_requirements(manifest: dict, home: Optional[str] = None, system_trust_dir: str = trust.SYSTEM_DIR,
+                       hannah_version: Optional[str] = None) -> None:
+    """Refuse a skill whose `requires` isn't met on this computer, saying exactly what's missing."""
+    from .. import __version__
+    requires = manifest.get("requires") or {}
+    label = f"{manifest['name']} {manifest['version']}"
+    system = hannah_version or __version__
+    if requires.get("hannah-os") and not satisfies(system, requires["hannah-os"]):
+        raise SkillError(f"{label} needs HANNAH OS {describe_constraint(requires['hannah-os'])}, but this computer has "
+                         f"HANNAH OS {system}. Update HANNAH OS first.", "requirement")
+    for need in requires.get("skills", []):
+        wanted = need.get("version")
+        good, broken = [], []
+        for version in _versions(os.path.join(skills_root(home), need["id"])):
+            try:
+                load_installed(need["id"], version, home, system_trust_dir)
+                good.append(version)
+            except (SkillError, OSError, ValueError):
+                broken.append(version)
+        if any(satisfies(version, wanted) for version in good):
+            continue
+        if good:
+            raise SkillError(f"{label} needs the skill {need['id']} {describe_constraint(wanted)}, but you have "
+                             f"{', '.join(good)}. Install a matching version of {need['id']} first.", "requirement")
+        if broken:
+            raise SkillError(f"{label} needs the skill {need['id']}, but your copy of it fails its checks "
+                             f"(signature or files). Reinstall {need['id']} first.", "requirement")
+        raise SkillError(f"{label} needs the skill {need['id']} ({describe_constraint(wanted)}), which isn't installed. "
+                         f"Install {need['id']} first.", "requirement")
 
 
 def signed_bytes(manifest: dict) -> bytes:
@@ -243,6 +319,12 @@ def install(path: str, home: Optional[str] = None, system_trust_dir: str = trust
     manifest, signature, payload = scan(path)
     publishers, _problems = trust.load(home, system_trust_dir)
     publisher = check_signature(manifest, signature, publishers)
+    check_requirements(manifest, home, system_trust_dir)
+    return _install(path, manifest, signature, payload, publisher, home)
+
+
+def _install(path: str, manifest: dict, signature: dict, payload: Dict[str, tarfile.TarInfo], publisher: trust.Publisher,
+             home: Optional[str]) -> dict:
     root = skills_root(home)
     os.makedirs(root, mode=0o700, exist_ok=True)
     skill_dir = os.path.join(root, manifest["id"])
@@ -267,6 +349,55 @@ def install(path: str, home: Optional[str] = None, system_trust_dir: str = trust
     os.makedirs(os.path.join(workspaces_root(home), manifest["id"]), mode=0o700, exist_ok=True)
     return {"id": manifest["id"], "version": manifest["version"], "name": manifest["name"], "path": final,
             "publisher": publisher.name, "keyId": publisher.key_id, "permissions": manifest["permissions"]}
+
+
+def update(path: str, home: Optional[str] = None, system_trust_dir: str = trust.SYSTEM_DIR) -> dict:
+    """Install a newer signed version of an installed skill, then remove the older ones.
+
+    Refused: a skill that isn't installed, a version that isn't newer than the
+    newest installed one, one signed by a different publisher key, or one whose
+    `requires` isn't met. If anything fails, the installed version stays exactly
+    as it was.
+    """
+    manifest, signature, payload = scan(path)
+    publishers, _problems = trust.load(home, system_trust_dir)
+    publisher = check_signature(manifest, signature, publishers)
+    skill_dir = os.path.join(skills_root(home), manifest["id"])
+    versions = _versions(skill_dir)
+    if not versions:
+        raise SkillError(f"{manifest['id']} isn't installed, so there's nothing to update; install it instead.", "not-installed")
+    newest = versions[-1]
+    if _version_key(manifest["version"]) == _version_key(newest):
+        raise SkillError(f"{manifest['id']} {newest} is already installed.", "exists")
+    if _version_key(manifest["version"]) < _version_key(newest):
+        raise SkillError(f"{manifest['version']} is older than the installed {newest}; an update never goes back a version. "
+                         f"Remove the skill first if you really want the older one.", "downgrade")
+    try:
+        with open(os.path.join(skill_dir, newest, "skill.json"), encoding="utf-8") as handle:
+            previous_key = json.load(handle).get("publisherKeyId")
+    except (OSError, ValueError, AttributeError):
+        previous_key = None
+    if previous_key != manifest["publisherKeyId"]:
+        raise SkillError(f"The update is signed by key {manifest['publisherKeyId']}, but the installed {manifest['id']} "
+                         f"was signed by {previous_key or 'an unreadable key'}. An update must come from the same publisher.",
+                         "publisher-changed")
+    check_requirements(manifest, home, system_trust_dir)
+    done = _install(path, manifest, signature, payload, publisher, home)
+    try:
+        load_installed(manifest["id"], manifest["version"], home, system_trust_dir)
+    except (SkillError, OSError, ValueError) as error:
+        shutil.rmtree(done["path"], ignore_errors=True)
+        raise SkillError(f"The new version didn't pass its checks after installing ({error}); {newest} was kept.", "failed") from None
+    removed = []
+    for old in versions:
+        folder = os.path.join(skill_dir, old)
+        if os.path.islink(folder) or os.path.dirname(os.path.realpath(folder)) != os.path.realpath(skill_dir):
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
+        if not os.path.exists(folder):
+            removed.append(old)
+    done.update(previous=newest, removed=removed)
+    return done
 
 
 def _versions(skill_dir: str) -> List[str]:
@@ -313,6 +444,7 @@ def load_installed(skill_id: str, version: Optional[str] = None, home: Optional[
 
 
 def installed(home: Optional[str] = None, system_trust_dir: str = trust.SYSTEM_DIR) -> List[dict]:
+    from . import assign
     root = skills_root(home)
     out = []
     try:
@@ -323,7 +455,8 @@ def installed(home: Optional[str] = None, system_trust_dir: str = trust.SYSTEM_D
         if not re.fullmatch(SKILL_ID, skill_id):
             continue
         for version in _versions(os.path.join(root, skill_id)):
-            row = {"id": skill_id, "version": version, "ok": True, "problem": None}
+            row = {"id": skill_id, "version": version, "ok": True, "problem": None,
+                   "assignments": assign.assigned(skill_id, home)}
             try:
                 manifest, folder = load_installed(skill_id, version, home, system_trust_dir)
                 row.update(name=manifest["name"], publisher=manifest["publisher"], permissions=manifest["permissions"],
@@ -351,6 +484,8 @@ def remove(skill_id: str, version: Optional[str] = None, home: Optional[str] = N
     left = _versions(skill_dir)
     if not left:
         shutil.rmtree(skill_dir, ignore_errors=True)
+        from . import assign
+        assign.forget_skill(skill_id, home)
         if purge:
             shutil.rmtree(os.path.join(workspaces_root(home), skill_id), ignore_errors=True)
     return {"id": skill_id, "removed": targets, "remaining": left}

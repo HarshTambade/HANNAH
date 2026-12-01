@@ -27,6 +27,17 @@ cloud    a remote HANNAH or provider. The request text is redacted (usernames,
          or memories.
 hybrid   the local model first; the cloud one only for a request that contains
          no system data, and then redacted as in cloud.
+
+Other sections
+--------------
+memory         where OS memory is kept: {"storage": "local" | "private" |
+               "cloud" | "hybrid", "exportPath", "server": {"endpoint",
+               "token"}, "autoSync"}. See memory_sync.py; separate from the
+               model privacy mode, and local unless set.
+notifications  desktop notifications when a plan needs approval or finishes
+               (notify.py); true by default.
+voice          offline speech: {"whisper": {"binary", "model", "language"},
+               "piper": {"binary", "model"}}. See voice.py.
 """
 from __future__ import annotations
 
@@ -49,7 +60,11 @@ DEFAULTS: Dict[str, Any] = {
     "timeout": 30,
     "retention": {"activity": 30},
     "memoryContext": True,
+    "memory": {"storage": "local", "exportPath": None, "server": {"endpoint": None, "token": None}, "autoSync": True},
+    "notifications": True,
+    "voice": {"whisper": {"binary": None, "model": None, "language": "auto"}, "piper": {"binary": None, "model": None}},
 }
+STORAGE_MODES = ("local", "private", "cloud", "hybrid")
 
 
 class ConfigError(ValueError):
@@ -88,6 +103,8 @@ def load(system_path: Optional[str] = None, user_path: Optional[str] = None) -> 
     config = _merge(config, _load(user_path or user_config_path()))
     if config.get("privacy") not in MODES:
         raise ConfigError(f"intelligence.privacy must be one of {', '.join(MODES)}")
+    if not isinstance(config.get("memory"), dict) or config["memory"].get("storage") not in STORAGE_MODES:
+        raise ConfigError(f"intelligence.memory.storage must be one of {', '.join(STORAGE_MODES)}")
     return config
 
 
@@ -151,4 +168,7 @@ def public_view(config: dict) -> dict:
     for role in ("local", "private", "cloud"):
         if isinstance(view.get(role), dict) and view[role].get("token"):
             view[role]["token"] = "(set)"
+    server = (view.get("memory") or {}).get("server") if isinstance(view.get("memory"), dict) else None
+    if isinstance(server, dict) and server.get("token"):
+        server["token"] = "(set)"
     return view

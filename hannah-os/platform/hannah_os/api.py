@@ -36,7 +36,10 @@ BROKER_METHODS = {
 # Intelligence Service methods (one process per user).
 INTELLIGENCE_METHODS = {
     "intelligence.hello": "Protocol version, the model configuration (local, private, cloud, hybrid) and whether a model is reachable.",
-    "intelligence.ask": "{text, workspace?} -> a plan: what was understood, the capabilities needed, what was inspected, the steps with their risk and decision, and what needs approval.",
+    "intelligence.ask": "{text, workspace?, agent? | workflow?, notify?} -> a plan: what was understood, the capabilities needed, what was inspected, the steps with their risk and decision, and what needs approval. A request for an agent or workflow may only use the skills assigned to it; a recurring request (\"... every morning\") becomes a plan to schedule it.",
+    "intelligence.run_scheduled": "{name} -> plan a scheduled request again (what its systemd user timer runs) and run it only if it needs nothing beyond the reads and user changes approved when it was scheduled.",
+    "intelligence.transcribe": "{path | audio (base64 WAV), language?} -> {text}: speech to text with whisper.cpp, on this computer.",
+    "intelligence.speak": "{text, output?} -> a WAV (base64, or written to output): text to speech with Piper, on this computer.",
     "intelligence.approve": "{plan_id, plan_hash, steps?} -> run the approved steps through the broker as this user, verify each, and return the report.",
     "intelligence.cancel": "{plan_id} -> drop a plan that wasn't approved.",
     "intelligence.plans": "Recent plans and their reports.",
@@ -47,6 +50,7 @@ INTELLIGENCE_METHODS = {
     "memory.remember": "{text, kind, workspace?} -> store one memory.",
     "memory.forget": "{id} -> delete one memory.",
     "memory.export": "Everything stored for this user, as JSON.",
+    "memory.sync": "Bring the memory copy up to date for the storage setting: private writes the chosen folder or file, cloud and hybrid sync the end-to-end encrypted server copy; local does nothing. Returns what happened and the storage status.",
     "models.recommend": "Which models fit this computer now, and why.",
 }
 

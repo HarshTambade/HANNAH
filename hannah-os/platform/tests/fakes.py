@@ -52,6 +52,7 @@ _IDS = [
     "network.up", "network.down", "network.set_dns", "network.set_static_ip", "network.set_dhcp", "network.hotspot",
     "sessions.terminate", "users.set_groups", "containers.remove",
     "bluetooth.power", "bluetooth.pair", "bluetooth.remove", "display.brightness",
+    "timers.list", "timers.create", "timers.remove", "skills.run", "skills.update", "skills.assign", "skills.unassign",
 ]
 
 
@@ -211,8 +212,11 @@ class Env:
         self.config = {"privacy": "local", "local": {}, "private": {}, "cloud": {}, "timeout": 5, "retention": {"activity": 30}, "memoryContext": True}
         self.config.update(config or {})
         self.redactor = Redactor(usernames=["alice"], hostnames=["alice-laptop"], homes=[self.home], serials=["PF2XK9ZQ"])
+        from hannah_os.notify import RecordingNotifier
+        self.notifier = RecordingNotifier(self.redactor)  # never pops a real notification from a test
         self.intelligence = Intelligence(BrokerLink(self.broker.path), self.config, self.memory, self.redactor,
-                                         history_path=os.path.join(self.tmp, "state", "plans.json"), home=self.home)
+                                         history_path=os.path.join(self.tmp, "state", "plans.json"), home=self.home,
+                                         notifier=self.notifier)
 
     def close(self):
         self.broker.close()

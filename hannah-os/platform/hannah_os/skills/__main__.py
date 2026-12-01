@@ -1,4 +1,4 @@
-"""python3 -m hannah_os.skills {list,install,remove,run} — runs as the user; prints JSON.
+"""python3 -m hannah_os.skills {list,install,update,remove,assign,unassign,run} — runs as the user; prints JSON.
 
 The skills.* broker actions run this as the caller. Exit status: 0 done,
 1 refused or failed (the JSON says why), 2 usage, or the skill's own exit
@@ -15,7 +15,7 @@ import tempfile
 from typing import List, Optional
 
 from .. import api
-from . import package, sandbox, workspaces_root
+from . import assign, package, sandbox, workspaces_root
 from .proxy import SkillProxy
 
 
@@ -47,6 +47,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_parser("list")
     p_install = sub.add_parser("install")
     p_install.add_argument("path")
+    p_update = sub.add_parser("update")
+    p_update.add_argument("path")
+    for name in ("assign", "unassign"):
+        p_assign = sub.add_parser(name)
+        p_assign.add_argument("id")
+        target = p_assign.add_mutually_exclusive_group(required=True)
+        target.add_argument("--agent")
+        target.add_argument("--workflow")
     p_remove = sub.add_parser("remove")
     p_remove.add_argument("id")
     p_remove.add_argument("--version")
@@ -61,12 +69,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             result = {"skills": package.installed()}
         elif options.command == "install":
             result = package.install(options.path)
+        elif options.command == "update":
+            result = package.update(options.path)
+        elif options.command == "assign":
+            result = assign.assign(options.id, options.agent, options.workflow)
+        elif options.command == "unassign":
+            result = assign.unassign(options.id, options.agent, options.workflow)
         elif options.command == "remove":
             result = package.remove(options.id, options.version, purge=options.purge)
         else:
             args = options.args[1:] if options.args[:1] == ["--"] else options.args
             return run_skill(options.id, options.version, args)
-    except (package.SkillError, sandbox.SandboxUnavailable) as error:
+    except (package.SkillError, assign.AssignError, sandbox.SandboxUnavailable) as error:
         print(json.dumps({"ok": False, "reason": getattr(error, "reason", "sandbox-unavailable"), "error": str(error)}))
         return 1
     print(json.dumps({"ok": True, **result}))

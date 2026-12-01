@@ -215,9 +215,17 @@ class Client:
         self._next += 1
         request = {"id": self._next, "method": method, "params": params or {}}
         assert self._file is not None
-        self._file.write((json.dumps(request) + "\n").encode())
-        self._file.flush()
-        line = self._file.readline(MAX_LINE + 1)
+        try:
+            self._file.write((json.dumps(request) + "\n").encode())
+            self._file.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            # The service may answer and close before reading the request (a refused
+            # connection, e.g. "busy"): its answer is still waiting to be read.
+            pass
+        try:
+            line = self._file.readline(MAX_LINE + 1)
+        except ConnectionResetError:
+            line = b""
         if not line:
             self.close()
             raise RpcError("internal", "The service closed the connection.")

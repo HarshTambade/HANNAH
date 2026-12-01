@@ -19,7 +19,22 @@ skill.json:
       "entry": "main.py",                   a file in "files": run with python3 if it ends in .py, else executed
       "permissions": ["network", "read-home", "write-workspace", "devices:usb", "actions:system.summary,apps.list"],
       "files": {"main.py": "<sha256 hex>", ...}   every payload file, by its path below payload/
+      "requires": {                         optional
+        "hannah-os": ">=0.1.0",
+        "skills": [{"id": "com.example.geo", "version": "^2.0.0"}]
+      }
     }
+
+requires: a version is ">=1.2.0" (that or newer; also what a bare "1.2.0"
+means), "=1.2.0" (exactly) or "^1.2.0" (the same major version, that or newer).
+install and update refuse a skill whose requirements aren't installed, with a
+message naming what's missing.
+
+Updates (package.update): a newer version, signed by the same publisher key,
+of a skill that is installed. A downgrade is refused; if anything fails the
+installed version is kept; on success the older versions are removed.
+
+Assignments (assign.py): which agents and workflows may use a skill, per user.
 
 The signature is Ed25519 over the canonical JSON (crypto.canonical) of the
 whole of skill.json. Because "files" carries the SHA-256 of every file, the
