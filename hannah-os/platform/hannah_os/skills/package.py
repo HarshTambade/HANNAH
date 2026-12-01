@@ -456,7 +456,7 @@ def installed(home: Optional[str] = None, system_trust_dir: str = trust.SYSTEM_D
             continue
         for version in _versions(os.path.join(root, skill_id)):
             row = {"id": skill_id, "version": version, "ok": True, "problem": None,
-                   "assignments": assign.assigned(skill_id, home)}
+                   "assignments": assign.assigned(skill_id, home), "unattended": assign.unattended(skill_id, home)}
             try:
                 manifest, folder = load_installed(skill_id, version, home, system_trust_dir)
                 row.update(name=manifest["name"], publisher=manifest["publisher"], permissions=manifest["permissions"],

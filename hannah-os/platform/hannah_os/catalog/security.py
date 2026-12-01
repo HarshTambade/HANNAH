@@ -130,7 +130,7 @@ def broker_audit(since: float, detailed: bool, path: Optional[str] = None) -> di
         return {"available": False, "reason": "The broker's audit log doesn't exist yet.", "chain": None,
                 "denials": 0, "byReason": {}, "byAction": {}, "recent": []}
     try:
-        log = AuditLog(path)
+        log = AuditLog(path, recover=False)  # a reader: only the broker may cut a torn line
         chain = log.verify()
         denied = [r for r in log.records() if r.get("decision") == "denied" and (r.get("time") or 0) >= since]
     except (OSError, ValueError) as error:

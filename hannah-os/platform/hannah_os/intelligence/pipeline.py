@@ -74,6 +74,7 @@ FOLLOW_UP = {
     "skills.update": ("skills.list", lambda p: {}),
     "skills.assign": ("skills.list", lambda p: {}),
     "skills.unassign": ("skills.list", lambda p: {}),
+    "skills.allow_unattended": ("skills.list", lambda p: {}),
     "timers.create": ("timers.list", lambda p: {}),
     "timers.remove": ("timers.list", lambda p: {}),
 }

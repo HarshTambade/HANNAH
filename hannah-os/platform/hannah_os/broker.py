@@ -229,6 +229,25 @@ class Broker:
     def audit_verify(self, ctx: Context, params: dict) -> dict:
         return self.audit.verify()
 
+    def check_audit_log(self) -> dict:
+        """At startup: journal a recovered torn tail, and shout if the chain is broken.
+
+        The broker starts either way (refusing would stop every action, and the
+        damaged log is kept exactly as it is for whoever investigates); the
+        damage stays visible in every broker.audit_verify and security.events.
+        """
+        if self.audit.recovered is not None:
+            log.warning("The audit log's last line was torn (power lost mid-write); it was moved to %s and the log "
+                        "was repaired.", self.audit.recovered.get("quarantine") or "nowhere (it was complete)")
+            audit_log.info(json.dumps(self.audit.recovered, sort_keys=True, default=str))
+        result = self.audit.verify()
+        if not result.get("ok"):
+            log.critical("THE AUDIT LOG IS DAMAGED OR WAS TAMPERED WITH at record %s: %s The broker keeps running and "
+                         "appends after the last readable record; the damaged part is left in place for inspection.",
+                         result.get("brokenAt"), result.get("reason"))
+            audit_log.error(json.dumps({"event": "audit.chain_broken", **result}, sort_keys=True, default=str))
+        return result
+
     # ---- running an action -------------------------------------------------
 
     def _record(self, peer: PeerCredentials, who: Identity, action_id: str, act: Optional[Action], params: Any,
@@ -424,6 +443,7 @@ def main() -> None:
     audit_log.addHandler(to_journal)
     audit_log.propagate = False
     broker = Broker(executor=SubprocessExecutor(), authorizer=policy.PolkitAuthorizer())
+    broker.check_audit_log()
     state: Dict[str, Any] = {}
 
     def start() -> None:

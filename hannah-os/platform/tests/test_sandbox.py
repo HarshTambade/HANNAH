@@ -138,7 +138,8 @@ class ProxyTest(unittest.TestCase):
     def test_declared_actions_are_forwarded(self):
         self.assertEqual(self.call("broker.hello"), {"protocol": 1})
         self.assertEqual(self.call("broker.run", {"action": "system.summary", "params": {}}), {"status": "done", "action": "system.summary"})
-        self.assertEqual(self.broker.calls[-1], ("broker.run", {"action": "system.summary", "params": {}}))
+        # the skill can't confirm for itself, so the proxy always says confirmed: false (test_skill_unattended.py)
+        self.assertEqual(self.broker.calls[-1], ("broker.run", {"action": "system.summary", "params": {}, "confirmed": False}))
         self.assertEqual(self.call("broker.check", {"action": "apps.list", "params": {}}), {"allowed": True})
         self.assertEqual(os.stat(self.proxy.path).st_mode & 0o777, 0o600)
 
