@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import CodeBlock from "./CodeBlock";
 import { normalizeLanguage } from "../services/codeSandbox";
+import { webHref } from "../services/webHref";
 
 /**
  * Minimal, safe Markdown for chat replies. It builds React elements directly
@@ -27,8 +28,9 @@ function renderInline(text: string, keyPrefix: string, citations?: Citations): R
     const cited = /^\[(\d{1,3})\]$/.exec(token);
     if (cited) {
       const source = citations?.[Number(cited[1])];
-      nodes.push(source
-        ? <a key={key} href={source.url} target="_blank" rel="noopener noreferrer" title={source.title} aria-label={`Source ${cited[1]}: ${source.title}`} className="mx-0.5 rounded bg-brand-50 px-1 py-0.5 align-baseline text-[0.8em] font-semibold text-brand-700 no-underline hover:bg-brand-100">{cited[1]}</a>
+      const href = webHref(source?.url);
+      nodes.push(source && href
+        ? <a key={key} href={href} target="_blank" rel="noopener noreferrer" title={source.title} aria-label={`Source ${cited[1]}: ${source.title}`} className="mx-0.5 rounded bg-brand-50 px-1 py-0.5 align-baseline text-[0.8em] font-semibold text-brand-700 no-underline hover:bg-brand-100">{cited[1]}</a>
         : token);
     } else if (token.startsWith("`")) {
       nodes.push(<code key={key} className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.85em] text-slate-800">{token.slice(1, -1)}</code>);

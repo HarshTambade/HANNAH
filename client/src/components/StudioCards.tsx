@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, BookmarkPlus, CheckCircle2, ChevronDown, Download, ExternalLink, FileSpreadsheet, FileText, FileType2, Loader2, Presentation, Search, ShieldAlert, Trash2, XCircle } from "lucide-react";
 import { FORMAT_LABELS, STUDIO_EVENT, deleteFile, downloadFile, getFile, getResearch, isMediaFile, type DocumentFormat, type ResearchResult, type StudioEvent, type StudioFile } from "../services/Studio";
+import { webHref } from "../services/webHref";
 
 const FORMAT_ICON: Record<DocumentFormat, typeof FileText> = { pptx: Presentation, pdf: FileType2, docx: FileText, xlsx: FileSpreadsheet };
 const FORMAT_TONE: Record<DocumentFormat, string> = { pptx: "bg-orange-50 text-orange-700 border-orange-100", pdf: "bg-rose-50 text-rose-700 border-rose-100", docx: "bg-sky-50 text-sky-700 border-sky-100", xlsx: "bg-emerald-50 text-emerald-700 border-emerald-100" };
@@ -86,7 +87,7 @@ export function ResearchCard({ researchId, onMakeDocument, onAsk, onSave, busy =
               <div className="flex items-start gap-2.5">
                 <span className="mt-0.5 flex h-5 min-w-5 items-center justify-center rounded bg-brand-50 px-1 text-[11px] font-semibold text-brand-700" aria-hidden="true">{source.n}</span>
                 <div className="min-w-0 flex-1">
-                  <a href={source.url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-start gap-1 text-[13px] font-medium text-ink underline decoration-slate-300 underline-offset-2 hover:decoration-ink">
+                  <a href={webHref(source.url)} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-start gap-1 text-[13px] font-medium text-ink underline decoration-slate-300 underline-offset-2 hover:decoration-ink">
                     <span className="break-words">{source.title}</span><ExternalLink size={11} className="mt-1 shrink-0 text-slate-400" aria-hidden="true" />
                   </a>
                   <p className="mt-0.5 text-[11px] leading-4 text-slate-500">
