@@ -230,8 +230,11 @@ function terminalCapabilities() {
   };
 }
 
-async function validateCommand(workspace, command, args) {
+async function validateCommand(workspace, command, args, cwd = "") {
   const name = String(command || "");
+  // Path arguments are checked where the command runs: relative to its working directory, not the workspace's top.
+  const base = cwd ? (await safePath(workspace, cwd)).relative : ".";
+  const at = (file) => (base === "." ? file : `${base}/${file}`);
   const extended = EXTENDED_COMMANDS.has(name) && process.env.HANNAH_WORKFORCE_EXTENDED_COMMANDS === "1";
   const spec = SAFE_COMMANDS[name];
   if (!spec && !extended) throw fail(403, `Command not allowed: ${clean(name, 40) || "(none)"}. Allowed: ${Object.keys(SAFE_COMMANDS).join(", ")}${process.env.HANNAH_WORKFORCE_EXTENDED_COMMANDS === "1" ? `, ${[...EXTENDED_COMMANDS].join(", ")}` : ""}.`, "command-denied");
@@ -249,7 +252,7 @@ async function validateCommand(workspace, command, args) {
       for (const arg of list) if (arg.startsWith("-") && spec.flags && !spec.flags.test(arg)) throw fail(400, "That option isn't allowed for grep.", "invalid");
       for (const file of list.slice(1)) {
         if (file.startsWith("-")) continue;
-        await safePath(workspace, file);
+        await safePath(workspace, at(file));
       }
     } else if (spec.find) {
       // Every allowed find option takes one value; any other word is a start
@@ -259,7 +262,7 @@ async function validateCommand(workspace, command, args) {
         if (list[index].startsWith("-")) { index += 1; continue; }
         starts.push(list[index]);
       }
-      for (const start of starts.length ? starts : ["."]) await safePath(workspace, start);
+      for (const start of starts.length ? starts : ["."]) await safePath(workspace, at(start));
       for (const arg of list) if (arg.startsWith("-") && spec.flags && !spec.flags.test(arg) && !FORBIDDEN_FIND.test(arg)) throw fail(400, "That option isn't allowed for find.", "invalid");
     } else if (spec.paths) {
       for (const arg of list) {
@@ -267,7 +270,7 @@ async function validateCommand(workspace, command, args) {
           if (spec.flags && !spec.flags.test(arg)) throw fail(400, `That option isn't allowed for ${name}.`, "invalid");
           continue;
         }
-        await safePath(workspace, arg);
+        await safePath(workspace, at(arg));
       }
     } else if (list.some((arg) => arg.startsWith("-") && (!spec.flags || !spec.flags.test(arg)))) {
       throw fail(400, `${name} doesn't take that option here.`, "invalid");
@@ -277,7 +280,7 @@ async function validateCommand(workspace, command, args) {
 }
 
 async function runTerminal(workspace, { command, args, cwd, timeoutMs }) {
-  const parsed = await validateCommand(workspace, command, args);
+  const parsed = await validateCommand(workspace, command, args, cwd);
   const dir = cwd ? (await safePath(workspace, cwd)).absolute : workspace;
   const info = await fsp.stat(dir).catch(() => null);
   if (!info?.isDirectory()) throw fail(400, "That working directory isn't in the workspace.", "bad-path");
@@ -539,7 +542,7 @@ function createComputersRouter() {
     const bot = await botFor(db, account.id, body.botId);
     if (bot) {
       await assertBotComputerAccess(db, account.id, bot, row.id);
-      const preview = await validateCommand(workspace, body.command, body.args).catch((error) => { throw error; });
+      const preview = await validateCommand(workspace, body.command, body.args, body.cwd).catch((error) => { throw error; });
       await assertAction(db, account.id, {
         bot, action: preview.readOnly ? "terminal.read" : "terminal.run", target: `${preview.name} ${preview.list.join(" ")}`.slice(0, 300),
         title: `Run ${preview.name} in ${row.name}`, payload: { inputs: { command: preview.name, args: preview.list }, expected: "Runs inside this computer's workspace only.", reversible: true, detail: { readOnly: preview.readOnly } },

@@ -56,6 +56,8 @@ function createBlackBoxDeviceRouter({ robotics, blackbox }) {
       const { row } = await service(robotics).authenticate(db, {
         robotId: req.get("x-hannah-robot"), time: req.get("x-hannah-time"), counter: req.get("x-hannah-counter"), signature: req.get("x-hannah-signature"),
         method: req.method, path: req.baseUrl + req.path, body: req.rawBody || "",
+        // Behind the mTLS listener: the certificate's device, which an account that requires mTLS checks.
+        clientDevice: res.locals.device?.deviceId || null,
       });
       return res.json(await service(blackbox).ingest(db, row, req.body || {}));
     } catch (error) {

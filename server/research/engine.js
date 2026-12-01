@@ -169,6 +169,27 @@ function linksOf(html, base) {
   return out;
 }
 
+/**
+ * Whether a robots.txt path rule (`*` for any run of characters, a final `$`
+ * for the end) matches the start of a path. Matched without a regular
+ * expression: a site's rule like /a*a*a*a*…b turned into .* runs backtracks
+ * for minutes on a long path; this takes one pass.
+ */
+function robotsMatch(rule, path) {
+  const anchored = rule.endsWith("$");
+  const parts = (anchored ? rule.slice(0, -1) : rule).split("*");
+  if (!path.startsWith(parts[0])) return false;
+  let at = parts[0].length;
+  if (parts.length === 1) return !anchored || path.length === at;
+  for (const part of parts.slice(1, -1)) {
+    const found = path.indexOf(part, at);
+    if (found < 0) return false;
+    at = found + part.length;
+  }
+  const last = parts[parts.length - 1];
+  return anchored ? path.length - last.length >= at && path.endsWith(last) : path.indexOf(last, at) >= 0;
+}
+
 function createRobots(request) {
   const cache = new Map();
   /** True when robots.txt lets this crawler read the path. A site without one, or one that can't be read, allows it. */
@@ -210,8 +231,7 @@ function createRobots(request) {
     const path = `${target.pathname}${target.search}`;
     let best = null;
     for (const rule of rules) {
-      const pattern = new RegExp(`^${rule.path.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\\\$$/, "$")}`);
-      if (pattern.test(path) && (!best || rule.path.length > best.path.length || (rule.path.length === best.path.length && rule.allow))) best = rule;
+      if (robotsMatch(rule.path, path) &&(!best || rule.path.length > best.path.length || (rule.path.length === best.path.length && rule.allow))) best = rule;
     }
     return !best || best.allow;
   };
@@ -692,4 +712,4 @@ function researchToDocument(result, { title } = {}) {
   };
 }
 
-module.exports = { INJECTION, MODES, authority, checkCitations, cleanUrl, plainCitations, freshness, methodology, normalizeUrl, parseJson, passagesOf, researchToDocument, runResearch };
+module.exports = { INJECTION, MODES, authority, checkCitations, cleanUrl, plainCitations, freshness, methodology, normalizeUrl, parseJson, passagesOf, researchToDocument, robotsMatch, runResearch };

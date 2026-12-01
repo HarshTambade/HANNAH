@@ -334,6 +334,12 @@ test("cancel stops a waiting run and a running one; approvals continue a run", a
   assert.equal(asking.execution.status, "waiting-approval");
   const approvals = await api.get("/workflows/approvals");
   assert.equal(approvals.body.approvals[0].waiting.message, "Pay 90?");
+  // A developer key (an agent holding it) can't approve the step; the person in the app can.
+  const key = (await api.post("/account/api-keys", { name: "agent" })).body.key;
+  const byKey = await realFetch(`${baseUrl}/api/workflows/executions/${asking.execution.id}/resume`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify({ approved: true }) });
+  assert.equal(byKey.status, 403);
+  assert.equal((await byKey.json()).reason, "session-required");
+  assert.equal((await api.get(`/workflows/executions/${asking.execution.id}`)).body.execution.status, "waiting-approval");
   await api.post(`/workflows/executions/${asking.execution.id}/resume`, { approved: true });
   const approved = await runToEnd(api, asking.execution.id);
   assert.equal(approved.execution.status, "completed");

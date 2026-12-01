@@ -307,7 +307,12 @@ function createWorkflowRouter({ runtime, publicBaseUrl = () => "" }) {
   router.post("/workflows/executions/:id/cancel", withAccount(async (req, res, _db, account) => res.json(await runtime.cancel(account.id, String(req.params.id)))));
   router.post("/workflows/executions/:id/pause", withAccount(async (req, res, _db, account) => res.json(await runtime.pause(account.id, String(req.params.id)))));
 
-  router.post("/workflows/executions/:id/resume", json, withAccount(async (req, res, _db, account) => {
+  router.post("/workflows/executions/:id/resume", json, withAccount(async (req, res, db, account) => {
+    // An approval step is approved by the person signed in to the app, not a developer key (an agent holding it could approve its own step). Denying is fine from anywhere.
+    if (req.body?.approved === true && account.via !== "session") {
+      const { rows: [waiting] } = await db.query("SELECT waiting FROM hannah_workflow_executions WHERE id = $1 AND user_id = $2", [String(req.params.id), account.id]);
+      if (parse(waiting?.waiting, null)?.kind === "approval") throw fail(403, "Approve this step in the app, signed in. A developer key can't approve it.", "session-required");
+    }
     const result = await runtime.resume(account.id, String(req.params.id), { approved: req.body?.approved === true, nodeId: req.body?.nodeId });
     await drive(String(req.params.id));
     res.json(result);

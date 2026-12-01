@@ -234,3 +234,17 @@ test("a document needs a title and content; images must be the person's own PNG 
   const file = await createDocument({ format: "docx", spec: { title: "T", sections: [{ heading: "H", blocks: [{ type: "image", data: "https://example.com/tracker.png" }, { type: "paragraph", text: "Body" }] }] } });
   assert.deepEqual(file.summary.sections[0].blocks, ["paragraph"]);
 });
+
+test("a package that understates how large a file in it unpacks to is refused before it fills memory", async () => {
+  const zip = new JSZip();
+  zip.file("[Content_Types].xml", "<Types/>");
+  zip.file("word/document.xml", Buffer.alloc(64 * 1024 * 1024, 32));
+  const buffer = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 9 } });
+  // Declare 100 bytes for every file, in the local headers and the central directory.
+  for (let at = 0; at < buffer.length - 4; at += 1) {
+    if (buffer.readUInt32LE(at) === 0x04034b50) buffer.writeUInt32LE(100, at + 22);
+    if (buffer.readUInt32LE(at) === 0x02014b50) buffer.writeUInt32LE(100, at + 24);
+  }
+  assert.ok(buffer.length < 200_000, "a small upload");
+  await assert.rejects(readFile(buffer, "bomb.docx"), (error) => error.status === 400 && error.reason === "too-large");
+});

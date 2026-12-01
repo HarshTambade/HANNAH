@@ -208,10 +208,11 @@ function createApprovalsRouter() {
     res.json({ approval: publicApproval(rows[0]) });
   }));
 
+  // The person signed in to the app decides, not a developer key: an agent holding the key could otherwise approve its own request.
   router.post("/workforce/approvals/:id/decide", withAccount(async (req, res, db, account) => {
     const body = readBody(req);
     res.json(await decideApproval(db, account.id, clean(req.params.id, 80), String(body.decision || ""), { reason: body.reason, via: "app" }));
-  }));
+  }, { requireSession: true }));
 
   router.get("/workforce/policies", withAccount(async (_req, res, db, account) => {
     const { rows } = await db.query("SELECT rules FROM hannah_workforce_policies WHERE scope_kind = 'user' AND scope_id = $1", [account.id]);
@@ -226,7 +227,7 @@ function createApprovalsRouter() {
     if (!updated.rowCount) await db.query("INSERT INTO hannah_workforce_policies (scope_kind, scope_id, rules, updated_at) VALUES ('user', $1, $2, $3)", [account.id, JSON.stringify(rules), at]);
     await recordEvent(db, account.id, "policy.updated", { detail: { rules: rules.length } });
     res.json({ rules });
-  }));
+  }, { requireSession: true }));
 
   router.get("/workforce/policy/check", withAccount(async (req, res, db, account) => {
     const action = clean(req.query.action, 80);

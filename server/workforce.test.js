@@ -297,6 +297,11 @@ test("skills: draft, dry-run test, approval and a masked learned workflow", asyn
   const approved = await state.alice.post(`/workforce/skills/${state.skill.id}/status`, { status: "approved" });
   assert.equal(approved.status, 200);
 
+  // Matching a request to approved skills (the route isn't taken for a skill id).
+  const matched = await state.alice.get("/workforce/skills/match?q=search%20the%20example%20site");
+  assert.equal(matched.status, 200, JSON.stringify(matched.body));
+  assert.ok(matched.body.matches.some((item) => item.skill.id === state.skill.id));
+
   const noConsent = await state.alice.post("/workforce/teach", { title: "Pay a bill" });
   assert.equal(noConsent.status, 400);
   assert.equal(noConsent.body.reason, "consent-required");
@@ -402,6 +407,26 @@ test("approvals: risky work waits, a decision is durable and org deny wins", asy
   // Reset for later work.
   await state.alice.put("/workforce/policies", { rules: [] });
   await state.alice.put("/workforce/teams/" + state.teamId + "/policy", { rules: [] });
+});
+
+test("a developer key can't approve a teammate's request or loosen the approval rules", async () => {
+  const { gate } = require("./workforce/approvals");
+  const key = await state.alice.post("/account/api-keys", { name: "agent" });
+  assert.equal(key.status, 201, JSON.stringify(key.body));
+  const withKey = async (method, path, body) => {
+    const response = await realFetch(`${baseUrl}/api${path}`, { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${key.body.key}` }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  const asked = await gate(db, state.aliceId, { bot: { ...state.aliceBot, autonomy: "approval", team_id: null }, action: "file.write", target: "plan.md", title: "Write plan.md" });
+  assert.equal(asked.outcome, "ask");
+  const selfApproved = await withKey("POST", `/workforce/approvals/${asked.approval.id}/decide`, { decision: "allow" });
+  assert.equal(selfApproved.status, 401);
+  assert.equal(selfApproved.body.reason, "signin-required");
+  assert.equal((await state.alice.get(`/workforce/approvals/${asked.approval.id}`)).body.approval.status, "pending");
+  assert.equal((await withKey("PUT", "/workforce/policies", { rules: [{ action: "file.write", effect: "allow" }] })).status, 401);
+  assert.equal((await withKey("PUT", `/workforce/teams/${state.teamId}/policy`, { rules: [{ action: "file.write", effect: "allow" }] })).status, 401);
+  assert.deepEqual((await state.alice.get("/workforce/policies")).body.rules, []);
+  assert.equal((await state.alice.post(`/workforce/approvals/${asked.approval.id}/decide`, { decision: "deny" })).status, 200, "the person still decides from the app");
 });
 
 test("the Secure Vault stores values, never returns them, and revokes", async () => {
@@ -613,6 +638,13 @@ test("the terminal's find stays inside the workspace, and HTML artifacts can't r
     const escaped = await run(args);
     assert.equal(escaped.status, 400, `${args.join(" ")} -> ${JSON.stringify(escaped.body)}`);
   }
+  // Path arguments are checked relative to the working directory the command runs in, not the workspace's top.
+  assert.equal((await state.alice.put(`/workforce/computers/${state.computer.id}/files`, { path: "sub/only-here.txt", content: "in sub" })).status, 200);
+  const inSub = await state.alice.post(`/workforce/computers/${state.computer.id}/terminal`, { command: "cat", args: ["only-here.txt"], cwd: "sub" });
+  assert.equal(inSub.status, 200, JSON.stringify(inSub.body));
+  assert.equal(inSub.body.result.stdout, "in sub");
+  const notInSub = await state.alice.post(`/workforce/computers/${state.computer.id}/terminal`, { command: "cat", args: ["notes.txt"], cwd: "sub" });
+  assert.equal(notInSub.status, 404, "notes.txt exists at the top, not in sub, so it isn't what cat would read");
 
   const page = await state.alice.post("/workforce/artifacts", { name: "report.html", type: "text/html", content: "<h1>Report</h1><script>fetch('/api/workforce/approvals')</script>" });
   assert.equal(page.status, 201, JSON.stringify(page.body));

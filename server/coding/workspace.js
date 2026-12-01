@@ -151,6 +151,11 @@ function createLocalWorkspace({ root, roots = codeRoots() }) {
       for (const change of changes) {
         const target = path.resolve(dir, change.path);
         if (!target.startsWith(dir + path.sep)) throw fail(400, `${change.path} is outside the repository.`, "bad-path");
+        // The nearest folder that exists, resolved through links, has to be inside the working copy, before anything is made or removed.
+        let existing = path.dirname(target);
+        while (!fs.existsSync(existing)) existing = path.dirname(existing);
+        const real = fs.realpathSync(existing);
+        if (real !== dir && !real.startsWith(dir + path.sep)) throw fail(400, `${change.path} leads outside the repository through a link.`, "bad-path");
         if (change.after === null) { fs.rmSync(target, { force: true }); continue; }
         fs.mkdirSync(path.dirname(target), { recursive: true });
         const parent = fs.realpathSync(path.dirname(target));

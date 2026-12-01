@@ -277,6 +277,15 @@ test("a change is made in a separate working copy: the checkout, its branch and 
   await workspace.writeChanges(taskId, [{ path: "src/math.js", after: fixed }]);
   await assert.rejects(workspace.writeChanges(taskId, [{ path: "../escape.txt", after: "x" }]), /outside the repository/);
   assert.equal(fs.existsSync(path.join(path.dirname(opened.dir), "escape.txt")), false);
+  // A folder in the working copy that links outside it can't be used to delete or create anything there.
+  const outside = fs.mkdtempSync(path.join(parent, "outside-"));
+  fs.writeFileSync(path.join(outside, "keep.txt"), "mine\n");
+  fs.symlinkSync(outside, path.join(opened.dir, "linked-out"));
+  await assert.rejects(workspace.writeChanges(taskId, [{ path: "linked-out/keep.txt", after: null }]), /through a link/);
+  assert.equal(fs.readFileSync(path.join(outside, "keep.txt"), "utf8"), "mine\n");
+  await assert.rejects(workspace.writeChanges(taskId, [{ path: "linked-out/new/dir/file.txt", after: "x" }]), /through a link/);
+  assert.equal(fs.existsSync(path.join(outside, "new")), false);
+  fs.unlinkSync(path.join(opened.dir, "linked-out"));
 
   // The project's own tests, in the working copy. The server's secrets aren't passed to them (the test file checks).
   process.env.HANNAH_SECRET_FOR_TEST = "must-not-leak";

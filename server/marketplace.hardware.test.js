@@ -73,6 +73,13 @@ after(async () => {
   await new Promise((resolve) => server.close(resolve));
 });
 
+test("the trusted publisher keys can be listed (the route isn't taken for a device id)", async () => {
+  const listed = await call(users.asha, "GET", "/devices/publishers");
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  assert.deepEqual(listed.body.keys.map((key) => key.owner), ["Example Robotics"]);
+  assert.deepEqual((await call(users.bo, "GET", "/devices/publishers")).body.keys, [], "another account sees only its own keys");
+});
+
 test("unit: version ranges, interface patterns, and factual marketplace status (never a certification)", () => {
   assert.equal(hw.satisfies("1.4.2", "^1.2.0"), true);
   assert.equal(hw.satisfies("2.0.0", "^1.2.0"), false);

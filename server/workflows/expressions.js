@@ -25,6 +25,8 @@
  * $execution { id, mode }, $workflow { id, name }, $index.
  */
 
+const { regexTest } = require("./regex");
+
 const MAX_STEPS = 20_000;
 const MAX_LENGTH = 4_000;
 const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]);
@@ -242,7 +244,7 @@ const FUNCTIONS = {
   matches: (value, pattern) => {
     const text = toText(pattern);
     if (text.length > 200) throw new ExpressionError("A pattern can be up to 200 characters.");
-    return new RegExp(text, "i").test(toText(value).slice(0, 20_000));
+    return regexTest(text, "i", toText(value).slice(0, 20_000), { fail: (message) => new ExpressionError(message) });
   },
 };
 
@@ -273,12 +275,12 @@ function evaluateTree(tree, scope, source) {
       case "array": return node.items.map(visit);
       case "name": {
         if (Object.prototype.hasOwnProperty.call(scope, node.name)) return scope[node.name];
-        if (FUNCTIONS[node.name]) throw new ExpressionError(`${node.name} is a function; call it like ${node.name}(…).`, source);
+        if (Object.prototype.hasOwnProperty.call(FUNCTIONS, node.name)) throw new ExpressionError(`${node.name} is a function; call it like ${node.name}(…).`, source);
         throw new ExpressionError(`Unknown name “${node.name}”. Fields of the current item are under $json, for example $json.${node.name}.`, source);
       }
       case "member": return readMember(visit(node.object), visit(node.property), source);
       case "call": {
-        const fn = FUNCTIONS[node.name] ?? (node.name === "$node" ? (name) => scope.$node?.[toText(name)] : null);
+        const fn = (Object.prototype.hasOwnProperty.call(FUNCTIONS, node.name) ? FUNCTIONS[node.name] : null) ?? (node.name === "$node" ? (name) => scope.$node?.[toText(name)] : null);
         if (!fn) throw new ExpressionError(`Unknown function “${node.name}”.`, source);
         return fn(...node.args.map(visit));
       }
