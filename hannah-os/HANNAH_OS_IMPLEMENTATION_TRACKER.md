@@ -114,9 +114,9 @@ Updated 2026-11-30. **No physical device, robot, board or image is behind anythi
 | # | Requirement | Status | Verified at | Tests | Note |
 |---|---|---|---|---|---|
 | 9.1 | IoT runtime: readings in, state kept with its age, events, reconnection, working offline | VERIFIED | sim | `test_hub.py`, `devices.sim.test.js` |  |
-| 9.2 | Matter | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by H3. |
-| 9.3 | Zigbee, Z-Wave, Bluetooth Low Energy | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by H3. |
-| 9.4 | OPC UA | NOT_STARTED | — | — | Needs a client library with certificate handling and a server to test against. |
+| 9.2 | Matter | BLOCKED_EXTERNAL_DEPENDENCY | — | — | An adapter that talks to python-matter-server's WebSocket API is built (hannah-os/runtime/hannah_edge/adapters/controller_devices.py) and tested only against a fake server (tests/test_controllers.py). It needs hardware validation with a real Matter controller and device; commissioning stays in the Matter server. Status left for the owner to change. Blocked by H3. |
+| 9.3 | Zigbee, Z-Wave, Bluetooth Low Energy | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Z-Wave: an adapter for zwave-js-server's WebSocket API is built (hannah-os/runtime/hannah_edge/adapters/controller_devices.py) and tested only against a fake server; it needs hardware validation with a real controller stick and device. Zigbee and Bluetooth Low Energy are not built. Status left for the owner to change. Blocked by H3. |
+| 9.4 | OPC UA | NOT_STARTED | — | — | A stdlib OPC UA client and adapter are built (hannah-os/runtime/hannah_edge/opcua.py, adapters/opcua_device.py), tested against HANNAH's own OPC UA server only (tests/test_opcua.py). SecurityPolicy None and anonymous sign-in only; servers that require Sign or SignAndEncrypt are refused. Not tested against a real server or PLC. Status left for the owner to change. |
 | 9.5 | Modbus RTU, CAN, raw serial, GPIO/I2C/SPI, CoAP | NOT_STARTED | — | — | Each is listed in the app as not built, with what it needs. CAN is out of scope by design. |
 | 9.6 | Profiles for real products | BLOCKED_EXTERNAL_DEPENDENCY | — | — | None ships. Writing one without the device to test it would be a guess. Blocked by H1. |
 | 9.7 | Device events for webhooks and workflows | VERIFIED | server | `devices.sim.test.js` | A simulated device-offline alert reaches an account webhook with a verified HMAC signature and an enabled workflow; the workflow carries the device id and alert type into a hardware action, which waits for approval and reports done only after hub readback. |

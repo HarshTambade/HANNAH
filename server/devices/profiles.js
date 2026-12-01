@@ -36,6 +36,10 @@ const FIELD_ID = /^[a-zA-Z][a-zA-Z0-9_]{0,39}$/;
 const PLACEHOLDER = /\{([a-zA-Z][a-zA-Z0-9_]*)\}/g;
 const JSON_PATH = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){0,7}$/;
 const FORBIDDEN_POINT = /firmware|flash|factory|reset|reboot|password|passwd|pairing|ota\b|bootloader/i;
+const OPCUA_NODE = /^(ns=\d{1,5};)?(i=\d{1,10}|s=[^\u0000-\u001f]{1,200}|g=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|b=(?:[0-9a-fA-F]{2}){1,200})$/;
+const OPCUA_TYPES = ["Boolean", "SByte", "Byte", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Float", "Double", "String"];
+const MATTER_ATTRIBUTE = /^\d{1,5}\/\d{1,10}\/\d{1,10}$/;
+const MATTER_COMMAND = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 
 const CATEGORIES = {
   sensor: "Sensor", light: "Light", switch: "Switch or plug", fan: "Fan", thermostat: "Thermostat", appliance: "Appliance", "energy-meter": "Energy meter",
@@ -52,14 +56,23 @@ const ADAPTERS = {
   mqtt: { label: "MQTT", needs: ["host"], settings: ["host", "port", "username", "password", "tls"] },
   "modbus-tcp": { label: "Modbus TCP", needs: ["host"], settings: ["host", "port", "unit", "pollS"] },
   http: { label: "HTTP on the local network", needs: ["url"], settings: ["url", "username", "password", "pollS"] },
+  opcua: {
+    label: "OPC UA", needs: ["host"], settings: ["host", "port", "path", "pollS"],
+    caveat: "HANNAH's OPC UA client uses SecurityPolicy None and anonymous sign-in only, on the local network. A server that requires signing or encryption is refused, not downgraded. Tested against HANNAH's own test server only.",
+  },
+  matter: {
+    label: "Matter (through python-matter-server)", needs: ["host", "node"], settings: ["host", "port", "node", "tls"],
+    caveat: "Needs hardware validation: tested only against a fake Matter server. The device must already be commissioned in a python-matter-server on your network; commissioning stays there.",
+  },
+  zwave: {
+    label: "Z-Wave (through Z-Wave JS server)", needs: ["host", "node"], settings: ["host", "port", "node", "tls"],
+    caveat: "Needs hardware validation: tested only against a fake Z-Wave JS server. The device must already be included in a zwave-js-server on your network; inclusion stays there.",
+  },
 };
 /** Protocols people will ask for that the hub cannot speak yet, with what each needs. A profile may name one; it can't be used. */
 const NOT_BUILT = {
-  matter: "Matter commissioning needs a Matter controller stack and a Thread or Wi-Fi radio on the hub. Not built.",
   zigbee: "Zigbee needs a coordinator radio on the hub and its driver. Not built. A Zigbee device behind a bridge that publishes to MQTT can be added as an MQTT device.",
-  zwave: "Z-Wave needs a controller radio on the hub and its driver. Not built.",
   ble: "Bluetooth Low Energy needs a radio and a Bluetooth library on the hub. Not built.",
-  opcua: "OPC UA needs a client library with certificate handling on the hub, and a server to test against. Not built.",
   "modbus-rtu": "Modbus over a serial line needs a serial library on the hub. Not built. A Modbus TCP gateway in front of the device works today.",
   coap: "CoAP is not built.",
   can: "CAN belongs below a robot's or machine's own controller. HANNAH does not write to a CAN bus.",
@@ -135,7 +148,60 @@ function bindingProblems(adapter, point, fields) {
         if (value !== undefined && (typeof value !== "object" || value === null || Array.isArray(value) || Object.values(value).some((item) => item !== null && typeof item === "object"))) problems.push(`${name}: the command ${part} must be a flat object.`);
       }
     }
+  } else if (adapter === "opcua") {
+    const node = binding.node;
+    if (!node || typeof node !== "object") return [`${name} has no OPC UA node.`];
+    if (!OPCUA_NODE.test(String(node.id || ""))) problems.push(`${name}: the node must be an OPC UA NodeId such as ns=2;s=Boiler.Temperature or ns=2;i=1001.`);
+    if (node.type !== undefined && !OPCUA_TYPES.includes(node.type)) problems.push(`${name}: type must be one of: ${OPCUA_TYPES.join(", ")}.`);
+    problems.push(...mappingProblems(name, node));
+  } else if (adapter === "matter") {
+    if (!binding.state && !binding.command) problems.push(`${name} has no attribute.`);
+    if (point.kind === "sensor" && !binding.state) problems.push(`${name} is a sensor and has no attribute to read.`);
+    if (writes && !binding.command) problems.push(`${name} is writable and has no command.`);
+    if (binding.state) {
+      if (!MATTER_ATTRIBUTE.test(String(binding.state.attribute || ""))) problems.push(`${name}: the attribute must be endpoint/cluster/attribute, such as 1/6/0.`);
+      problems.push(...mappingProblems(name, binding.state));
+    }
+    const command = binding.command;
+    if (command) {
+      if (command.attribute !== undefined) {
+        if (!MATTER_ATTRIBUTE.test(String(command.attribute))) problems.push(`${name}: the attribute to write must be endpoint/cluster/attribute.`);
+      } else {
+        if (!Number.isInteger(command.endpoint) || command.endpoint < 0 || !Number.isInteger(command.cluster) || command.cluster < 0) problems.push(`${name}: the command needs an endpoint and a cluster number.`);
+        const names = point.type === "boolean" && (command.on !== undefined || command.off !== undefined) ? [command.on, command.off] : [command.name];
+        if (!names.every((item) => MATTER_COMMAND.test(String(item || "")))) problems.push(`${name}: the command needs a cluster command name such as On, or on and off names.`);
+        if (command.payload !== undefined && (typeof command.payload !== "object" || command.payload === null || Array.isArray(command.payload) || JSON.stringify(command.payload).length > 2000)) problems.push(`${name}: the command payload must be a small object.`);
+      }
+      problems.push(...mappingProblems(name, command, { names: Boolean(command.attribute === undefined && point.type === "boolean") }));
+    }
+  } else if (adapter === "zwave") {
+    const valueProblems = (value, what) => {
+      if (!value || typeof value !== "object") return [`${name}: ${what} needs a value id.`];
+      const out = [];
+      if (!Number.isInteger(value.commandClass) || value.commandClass < 0 || value.commandClass > 255) out.push(`${name}: ${what} needs a commandClass from 0 to 255.`);
+      if (value.endpoint !== undefined && (!Number.isInteger(value.endpoint) || value.endpoint < 0 || value.endpoint > 127)) out.push(`${name}: ${what} endpoint must be 0 to 127.`);
+      const key = (item) => (typeof item === "string" && item.length > 0 && item.length <= 60) || Number.isInteger(item);
+      if (!key(value.property)) out.push(`${name}: ${what} needs a property, such as currentValue.`);
+      if (value.propertyKey !== undefined && !key(value.propertyKey)) out.push(`${name}: ${what} propertyKey must be short text or a whole number.`);
+      return out;
+    };
+    if (!binding.state && !binding.command) problems.push(`${name} has no value.`);
+    if (point.kind === "sensor" && !binding.state) problems.push(`${name} is a sensor and has no value to read.`);
+    if (writes && !binding.command) problems.push(`${name} is writable and has no value to set.`);
+    if (binding.state) problems.push(...valueProblems(binding.state.value, "the state"), ...mappingProblems(name, binding.state));
+    if (binding.command) problems.push(...valueProblems(binding.command.value, "the command"), ...mappingProblems(name, binding.command));
   }
+  return problems;
+}
+
+/** Scale, offset and value maps on a binding: numbers where numbers belong, nothing nested. */
+function mappingProblems(name, part, { names = false } = {}) {
+  const problems = [];
+  if (part.scale !== undefined && (!isNumber(part.scale) || part.scale === 0)) problems.push(`${name}: scale must be a number other than 0.`);
+  if (part.offset !== undefined && !isNumber(part.offset)) problems.push(`${name}: offset must be a number.`);
+  const flat = (item) => typeof item === "string" ? item.length <= 64 : isNumber(item) || typeof item === "boolean";
+  if (!names) for (const key of ["on", "off"]) if (part[key] !== undefined && !flat(part[key])) problems.push(`${name}: ${key} must be a short value.`);
+  if (part.values !== undefined && (typeof part.values !== "object" || part.values === null || Array.isArray(part.values) || !Object.values(part.values).every(flat))) problems.push(`${name}: values must map each choice to a short value.`);
   return problems;
 }
 
@@ -260,7 +326,8 @@ function checkSettings(profile, input = {}) {
  */
 function compatibility(profile, { source = "builtin", hubAdapters = null, signedBy = null } = {}) {
   const adapter = profile.protocol?.adapter;
-  const out = (level, reasons) => ({ level, label: LEVELS[level], reasons });
+  const caveat = Object.hasOwn(ADAPTERS, adapter || "") ? ADAPTERS[adapter].caveat : null;
+  const out = (level, reasons) => ({ level, label: LEVELS[level], reasons: caveat && level !== "unsupported" && level !== "plug-and-play" ? [...reasons, caveat] : reasons });
   if (profile.unsupported) return out("unsupported", [String(profile.unsupported).slice(0, 300)]);
   if (Object.hasOwn(NOT_BUILT, adapter)) return out("developer-required", [NOT_BUILT[adapter]]);
   if (!Object.hasOwn(ADAPTERS, adapter)) return out("unsupported", ["HANNAH doesn't know this protocol."]);

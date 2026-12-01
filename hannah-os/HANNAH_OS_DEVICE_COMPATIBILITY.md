@@ -24,13 +24,16 @@ Every profile is shown with one of these. The level is computed from evidence in
 | **MQTT 3.1.1** | Available | HANNAH's own test broker, and aedes (a broker HANNAH didn't write) | QoS 0 and 1, TLS, user name and password. No QoS 2, no MQTT 5, no client certificates. Unencrypted only to a broker on the local network |
 | **Modbus TCP** | Available | HANNAH's own test server | Function codes 1 to 6 and 16; 16- and 32-bit integers and 32-bit floats in either word order. Local network addresses only: the protocol has no sign-in and no encryption |
 | **HTTP on the local network** | Available | A local test server | JSON answers, optional Basic sign-in. Redirects are not followed |
-| Matter | Not built | | Needs a controller stack and a radio on the hub |
-| Zigbee, Z-Wave | Not built | | Need a coordinator radio and its driver. A device behind a bridge that publishes to MQTT can be added as an MQTT device |
+| **OPC UA** (opc.tcp, UA Binary) | Available, SecurityPolicy None only | HANNAH's own OPC UA test server. No real server, PLC or vendor stack | Read and Write of the Value attribute of numeric, string, GUID and opaque NodeIds; Browse; anonymous sign-in. **Sign and SignAndEncrypt are not implemented**: a server that offers only signed or encrypted endpoints, or no anonymous sign-in, is refused with the reason, never downgraded. Local network addresses only. No subscriptions, method calls or user-name sign-in |
+| **Matter**, through python-matter-server | Available, **needs hardware validation** | A fake server in HANNAH's tests that answers like python-matter-server's WebSocket API. No real controller, radio or device | Lists nodes, reads attributes (endpoint/cluster/attribute), follows attribute updates, sends cluster commands (such as OnOff) and attribute writes. The hub has no Matter stack: python-matter-server owns the fabric and the radio, and **commissioning stays there** |
+| **Z-Wave**, through Z-Wave JS server | Available, **needs hardware validation** | A fake server in HANNAH's tests that answers like zwave-js-server's WebSocket API. No real controller stick or device | start_listening, the node list, get and set value (command class, endpoint, property, property key), value-updated events, dead/alive status. Inclusion, exclusion and security keys stay in Z-Wave JS |
+| Zigbee | Not built | | Needs a coordinator radio and its driver. A device behind a bridge that publishes to MQTT can be added as an MQTT device |
 | Bluetooth Low Energy | Not built | | Needs a radio and a library |
-| OPC UA | Not built | | Needs a client library with certificate handling, and a server to test against |
 | Modbus RTU, raw serial, USB device control, GPIO/I2C/SPI, CoAP | Not built | | USB discovery only lists metadata from sysfs; it does not open a USB device or provide a USB protocol adapter. Each protocol needs a driver or library on the hub |
 | CAN | Out of scope | | Belongs under a machine's own controller |
 | ROS 2 | Robots only | | See `docs/robotics` |
+
+Matter and Z-Wave use a WebSocket client the hub carries itself (RFC 6455: masked frames, ping/pong, the closing handshake, an 8 MiB message limit); plain `ws://` only to an address on the local network. Neither has been run against the real controller program or a radio from this repository, so neither is verified: a person with the hardware has to check one real device end to end before either is called tested.
 
 Each adapter declares what it is (`hannah-os/runtime/hannah_edge/adapters/*.py`, `ABOUT`): protocol and version, sign-in, encryption, what it reads and writes, limits, errors, security notes, diagnostics, how far it was tested and what it doesn't support. The hub sends this when it enrolls.
 

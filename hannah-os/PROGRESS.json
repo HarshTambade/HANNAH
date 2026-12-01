@@ -758,7 +758,8 @@
    "status": "BLOCKED_EXTERNAL_DEPENDENCY",
    "blockedBy": [
     "H3"
-   ]
+   ],
+   "note": "An adapter that talks to python-matter-server's WebSocket API is built (hannah-os/runtime/hannah_edge/adapters/controller_devices.py) and tested only against a fake server (tests/test_controllers.py). It needs hardware validation with a real Matter controller and device; commissioning stays in the Matter server. Status left for the owner to change."
   },
   {
    "id": "9.3",
@@ -767,14 +768,15 @@
    "status": "BLOCKED_EXTERNAL_DEPENDENCY",
    "blockedBy": [
     "H3"
-   ]
+   ],
+   "note": "Z-Wave: an adapter for zwave-js-server's WebSocket API is built (hannah-os/runtime/hannah_edge/adapters/controller_devices.py) and tested only against a fake server; it needs hardware validation with a real controller stick and device. Zigbee and Bluetooth Low Energy are not built. Status left for the owner to change."
   },
   {
    "id": "9.4",
    "stage": "9",
    "feature": "OPC UA",
    "status": "NOT_STARTED",
-   "note": "Needs a client library with certificate handling and a server to test against."
+   "note": "A stdlib OPC UA client and adapter are built (hannah-os/runtime/hannah_edge/opcua.py, adapters/opcua_device.py), tested against HANNAH's own OPC UA server only (tests/test_opcua.py). SecurityPolicy None and anonymous sign-in only; servers that require Sign or SignAndEncrypt are refused. Not tested against a real server or PLC. Status left for the owner to change."
   },
   {
    "id": "9.5",
