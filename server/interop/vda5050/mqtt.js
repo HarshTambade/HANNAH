@@ -42,14 +42,16 @@ function topicMatches(filter, topic) {
 /**
  * Connect. Resolves with the client once the broker accepted the connection.
  *   options  { host, port, clientId, username?, password?, keepalive = 15, clean = true,
- *              will?: { topic, payload, qos, retain }, tls?: { ca, cert, key, servername, rejectUnauthorized }, timeoutMs = 8000 }
+ *              will?: { topic, payload, qos, retain }, tls?: { ca, cert, key, servername, rejectUnauthorized }, timeoutMs = 8000,
+ *              lookup?: a dns.lookup replacement for the socket (the VDA 5050 adapter passes one that refuses internal addresses) }
  */
 function connect(options) {
   const emitter = new EventEmitter();
   emitter.on("error", () => {}); // errors also reject what waits on them; an unheard one must not crash the server
   const { host = "127.0.0.1", port = options.tls ? 8883 : 1883, clientId, keepalive = 15, clean = true, will = null, timeoutMs = 8000 } = options;
   if (!clientId || !/^[A-Za-z0-9_.:-]{1,64}$/.test(clientId)) throw new Error("A client id is 1 to 64 letters, digits or _ . : -");
-  const socket = options.tls ? tls.connect({ host, port, servername: options.tls.servername || host, ca: options.tls.ca, cert: options.tls.cert, key: options.tls.key, rejectUnauthorized: options.tls.rejectUnauthorized !== false, minVersion: "TLSv1.2" }) : net.connect({ host, port });
+  const lookup = typeof options.lookup === "function" ? { lookup: options.lookup } : {};
+  const socket = options.tls ? tls.connect({ host, port, ...lookup, servername: options.tls.servername || host, ca: options.tls.ca, cert: options.tls.cert, key: options.tls.key, rejectUnauthorized: options.tls.rejectUnauthorized !== false, minVersion: "TLSv1.2" }) : net.connect({ host, port, ...lookup });
   let buffer = Buffer.alloc(0);
   let nextId = 1;
   const waiting = new Map();

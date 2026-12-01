@@ -17,6 +17,8 @@ process.env.HANNAH_VAULT_KEY = "a".repeat(64);
 process.env.HANNAH_RATE_LIMIT_ROBOT_SYNC_PER_5S = "100000";
 process.env.HANNAH_RATE_LIMIT_ROBOT_ENROLL_PER_ADDRESS = "200";
 delete process.env.VERCEL;
+// The VDA 5050 vehicle registered here names a broker on 127.0.0.1: the self-hoster's opt-in for private addresses.
+process.env.WORKFLOW_ALLOW_PRIVATE_NETWORK = "true";
 
 const hw = require("./marketplace/hardware-packages");
 const { keyIdOf, sha256 } = require("./robotics/packages");

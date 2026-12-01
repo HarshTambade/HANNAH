@@ -29,11 +29,13 @@
  * vehicles show as not reporting; that is shown, not hidden.
  */
 const crypto = require("node:crypto");
+const net = require("node:net");
 const capability = require("../capability");
 const mqtt = require("./mqtt");
 const schema = require("./schema");
 const messages = require("./messages");
 const { decryptSecret, encryptSecret, vaultConfigured } = require("../../vault");
+const { addressBlocked, checkUrl, guardedLookup } = require("../../workflows/http");
 
 const FINAL = new Set(["succeeded", "unverified", "failed", "cancelled", "rejected", "expired", "lost"]);
 const fail = (status, message, reason, extra = {}) => Object.assign(new Error(message), { status, reason, ...extra });
@@ -41,6 +43,34 @@ const clean = (value, max) => String(value ?? "").replace(/[\u0000-\u001f\u007f]
 const parse = (text, fallback = null) => { try { return text ? JSON.parse(text) ?? fallback : fallback; } catch { return fallback; } };
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
 const pointOf = (value) => (value && finite(value.x) && finite(value.y) ? { x: value.x, y: value.y, ...(finite(value.theta) ? { theta: value.theta } : {}), ...(value.nodeId ? { nodeId: clean(value.nodeId, 60) } : {}) } : null);
+
+/**
+ * The broker address is one more place a signed-in person could point the
+ * server's own network connections at, so it gets the same guard as workflow
+ * HTTP, connectors and webhooks (net-guard.js through workflows/http.js):
+ * loopback, private, link-local and metadata addresses and internal host
+ * names are refused unless the self-hoster set WORKFLOW_ALLOW_PRIVATE_NETWORK=true.
+ * Checked when the vehicle is registered (the name, and what it resolves to
+ * then) and again on every connection, on the address the socket actually
+ * uses, so a name that later re-resolves to an internal address (DNS
+ * rebinding) is still refused.
+ */
+const privateAllowed = () => process.env.WORKFLOW_ALLOW_PRIVATE_NETWORK === "true";
+const urlHost = (host) => (net.isIPv6(host) ? `[${host}]` : host);
+const blockedBroker = (host) => fail(400, `The MQTT broker at ${host} is on an internal network address, which this server doesn't connect to. A self-hosted server that must reach brokers on its own network sets WORKFLOW_ALLOW_PRIVATE_NETWORK=true.`, "blocked-address");
+function checkBrokerName(host, port) {
+  try { checkUrl(`https://${urlHost(host)}:${port}/`); } catch (error) { if (error.code === "request-blocked") throw blockedBroker(host); throw fail(400, "Give the MQTT broker's address.", "bad-request"); }
+}
+/** What the name resolves to now must be public too. A name that doesn't resolve yet is checked again at connect time. */
+function checkBrokerResolves(host) {
+  if (privateAllowed() || net.isIP(host)) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    guardedLookup(host, { all: true }, (error) => {
+      if (error?.code === "request-blocked") reject(blockedBroker(host));
+      else resolve();
+    });
+  });
+}
 
 function createVda5050Adapter({ trust = null, now = () => Date.now(), connect = mqtt.connect, stateTimeoutMs = 30_000, sendTimeoutMs = 15_000, log = () => {} } = {}) {
   const connections = new Map(); // `${userId}|${host}:${port}|${interfaceName}` → { client, ready }
@@ -54,6 +84,7 @@ function createVda5050Adapter({ trust = null, now = () => Date.now(), connect = 
     if (!/^[A-Za-z0-9.\-:]{1,120}$/.test(host)) throw fail(400, "Give the MQTT broker's address.", "bad-request");
     const port = Number(broker.port) || (broker.tls ? 8883 : 1883);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw fail(400, "The broker port is 1 to 65535.", "bad-request");
+    checkBrokerName(host, port);
     const manufacturer = clean(input.manufacturer, 64);
     const serialNumber = clean(input.serialNumber, 64);
     try { messages.topicFor({ interfaceName: input.interfaceName || "uagv", manufacturer, serialNumber }, "state"); } catch (error) { throw fail(400, error.message, "bad-request"); }
@@ -75,6 +106,7 @@ function createVda5050Adapter({ trust = null, now = () => Date.now(), connect = 
     if (!name) throw fail(400, "Give the vehicle a name.", "bad-request");
     if (typeof input.simulated !== "boolean") throw fail(400, "Say whether this vehicle is a simulation or physical.", "bad-request");
     const config = configOf(input);
+    await checkBrokerResolves(config.broker.host);
     const secrets = {};
     if (input.broker?.password || input.broker?.tls?.key) {
       if (!vaultConfigured()) throw fail(503, "This server has no key vault to keep the broker password or client key in.", "vault-unconfigured");
@@ -159,7 +191,9 @@ function createVda5050Adapter({ trust = null, now = () => Date.now(), connect = 
       const key = `${userId}|${config.broker.host}:${config.broker.port}|${config.interfaceName}`;
       if (connections.get(key)?.client?.connected) continue;
       const ready = (async () => {
-        const client = await connect({ ...brokerOptions(userId, row, config), clientId: `hannah-${crypto.randomBytes(6).toString("hex")}`, keepalive: 15 });
+        // Again at connect time: a literal address here, and every resolved address in the socket's own lookup.
+        if (net.isIP(config.broker.host) && addressBlocked(config.broker.host)) throw blockedBroker(config.broker.host);
+        const client = await connect({ ...brokerOptions(userId, row, config), lookup: guardedLookup, clientId: `hannah-${crypto.randomBytes(6).toString("hex")}`, keepalive: 15 });
         client.on("message", (topic, payload) => { ingest(db, userId, key, topic, payload).catch((error) => log(`VDA 5050 message not used: ${error?.message || error}`)); });
         client.on("close", () => { if (connections.get(key)?.client === client) connections.delete(key); });
         const base = `${config.interfaceName}/${config.majorVersion}/+/+`;

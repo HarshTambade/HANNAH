@@ -9,6 +9,10 @@ const net = require("node:net");
 const { once } = require("node:events");
 const test = require("node:test");
 const { after, before } = test;
+// The broker and the simulated vehicles are on this machine (127.0.0.1): the
+// self-hoster's opt-in for private addresses. interop.netguard.test.js checks
+// that without it the address is refused.
+process.env.WORKFLOW_ALLOW_PRIVATE_NETWORK = "true";
 const { testDatabase } = require("./test-fixtures/trust-db");
 const { descriptor, state: robotState } = require("./test-fixtures/robot-client");
 const capability = require("./interop/capability");
