@@ -9,6 +9,7 @@ import { Diagnostics } from "./services/Diagnostics";
 import { initAnalytics } from "./services/analytics";
 import PwaUpdatePrompt from "./components/PwaUpdatePrompt";
 import DesktopUpdateToast from "./components/DesktopUpdateToast";
+import MobileUpdateNotice from "./components/MobileUpdateNotice";
 import CrashScreen from "./components/CrashScreen";
 import { isNativeShell, removeServiceWorkers } from "./services/appShell";
 
@@ -33,6 +34,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <App />
         {usesServiceWorker && <PwaUpdatePrompt />}
         <DesktopUpdateToast />
+        <MobileUpdateNotice />
       </AgeGateGuard>
     </Sentry.ErrorBoundary>
   </React.StrictMode>,

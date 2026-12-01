@@ -89,3 +89,31 @@ test("lists the available package paths", async () => {
     server.close();
   }
 });
+
+test("tells the apps the newest published version of their package", async () => {
+  const { server, get } = await serve(async () => new Response(JSON.stringify(releases), { status: 200 }));
+  try {
+    const android = await (await get("/download/android/latest")).json();
+    // The beta isn't offered; the newest published release with an APK is.
+    assert.deepEqual(android, { package: "android", version: "1.0.2", tag: "v1.0.2", publishedAt: null, notesUrl: "https://github.com/o/r/releases/tag/v1.0.2", downloadUrl: "/download/android" });
+    const windows = await (await get("/download/windows/latest")).json();
+    assert.equal(windows.version, "1.3.0");
+    const ios = await (await get("/download/ios/latest")).json();
+    assert.equal(ios.version, "1.3.0");
+    assert.equal(ios.downloadUrl, null);
+    assert.equal((await get("/download/nonsense/latest")).status, 404);
+  } finally {
+    server.close();
+  }
+});
+
+test("says the release list is unreachable instead of guessing a version", async () => {
+  const { server, get } = await serve(async () => new Response("rate limited", { status: 403 }));
+  try {
+    const answer = await get("/download/android/latest");
+    assert.equal(answer.status, 503);
+    assert.equal(answer.headers.get("cache-control"), "no-store");
+  } finally {
+    server.close();
+  }
+});

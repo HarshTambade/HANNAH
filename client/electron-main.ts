@@ -81,6 +81,7 @@ function recordVersion(): UpdateHistoryEntry[] {
 autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = true;
 autoUpdater.allowDowngrade = false;
+const UPDATE_CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 let updateSettings = readUpdateSettings();
 // Beta: releases marked as pre-releases on GitHub (tags such as v1.5.0-beta.1).
 autoUpdater.allowPrerelease = updateSettings.channel === "beta";
@@ -106,7 +107,9 @@ autoUpdater.on("update-available", (info) => {
 autoUpdater.on("update-not-available", () => {
   lastUpdateCheck = { at: Date.now(), outcome: "up-to-date" };
 });
+let downloadedVersion: string | null = null;
 autoUpdater.on("update-downloaded", (info) => {
+  downloadedVersion = info.version;
   lastUpdateCheck = { at: Date.now(), outcome: "downloaded", version: info.version };
   tellPage("hannah:update-available", { version: info.version, channel: updateSettings.channel, releaseNotesUrl: `${REPOSITORY}/releases/tag/v${info.version}` });
 });
@@ -126,6 +129,14 @@ async function checkForUpdates(): Promise<{ available: boolean; version?: string
     lastUpdateCheck = { at: Date.now(), outcome: `failed: ${error instanceof Error ? error.message : String(error)}` };
     return { available: false, outcome: lastUpdateCheck.outcome };
   }
+}
+
+/** Restart into the downloaded update now instead of at the next quit. */
+function installUpdate(): { installing: boolean; outcome: string } {
+  if (!downloadedVersion) return { installing: false, outcome: "No update has been downloaded yet." };
+  // Let the page get its answer before the app quits.
+  setTimeout(() => autoUpdater.quitAndInstall(false, true), 250);
+  return { installing: true, outcome: `Restarting into HANNAH ${downloadedVersion}.` };
 }
 
 async function checkForUpdatesInteractively() {
@@ -428,6 +439,7 @@ function desktopInfo() {
   desktopInfo,
   setUpdateChannel: (channel: unknown) => { applyUpdateChannel(channel === "beta" ? "beta" : "stable"); return desktopInfo(); },
   checkForUpdates,
+  installUpdate,
   openDeepLink,
   setScreenIndicator,
   setControlIndicator,
@@ -462,6 +474,11 @@ app.on("ready", () => {
   void autoUpdater.checkForUpdatesAndNotify().catch(() => {
     console.error("HANNAH could not check for desktop updates.");
   });
+  // A copy left open for days still finds new releases: check again every few hours.
+  setInterval(() => {
+    if (downloadedVersion) return;
+    void autoUpdater.checkForUpdates().catch(() => console.error("HANNAH could not check for desktop updates."));
+  }, UPDATE_CHECK_EVERY_MS).unref?.();
 });
 
 ipcMain.handle("hannah:check-for-updates", () => checkForUpdates());

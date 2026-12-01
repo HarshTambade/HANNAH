@@ -104,6 +104,39 @@ function createDownloadRouter(options = {}) {
     res.json({ packages: Object.entries(PACKAGES).map(([id, spec]) => ({ id, label: spec.label, path: `/download/${id}` })) });
   });
 
+  /**
+   * The newest published version of a package, for the apps' update check:
+   *   GET /download/android/latest -> { package, version, tag, publishedAt, notesUrl, downloadUrl }
+   * "ios" has no file here (iPhones install from the App Store or TestFlight), so it's the newest published release.
+   */
+  router.get("/:package/latest", async (req, res) => {
+    const name = req.params.package;
+    const spec = Object.prototype.hasOwnProperty.call(PACKAGES, name) ? PACKAGES[name] : null;
+    if (!spec && name !== "ios") return res.status(404).json({ error: "Unknown package." });
+    let release = null;
+    try {
+      const list = await releases();
+      release = spec ? pickAsset(list, spec)?.release ?? null : list.find((item) => item && !item.draft && !item.prerelease) ?? null;
+    } catch {
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(503).json({ error: "Couldn't reach the release list. Try again later." });
+    }
+    if (!release) {
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(404).json({ error: "No published release has this package yet." });
+    }
+    const tag = String(release.tag_name || "");
+    res.setHeader("Cache-Control", "public, max-age=300");
+    return res.json({
+      package: name,
+      version: tag.replace(/^v/i, ""),
+      tag,
+      publishedAt: release.published_at || null,
+      notesUrl: typeof release.html_url === "string" && release.html_url.startsWith("https://github.com/") ? release.html_url : `${releasesUrl}/tag/${encodeURIComponent(tag)}`,
+      downloadUrl: spec ? `/download/${name}` : null,
+    });
+  });
+
   router.get("/:package", async (req, res) => {
     const spec = Object.prototype.hasOwnProperty.call(PACKAGES, req.params.package) ? PACKAGES[req.params.package] : null;
     if (!spec) return res.status(404).type("html").send(unavailablePage("That package", releasesUrl));

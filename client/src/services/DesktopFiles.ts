@@ -102,6 +102,8 @@ export interface HannahDesktopPlugin {
   desktopInfo(): Promise<DesktopInfo>;
   setUpdateChannel(options: { channel: UpdateChannel }): Promise<DesktopInfo>;
   checkForUpdates(): Promise<{ available: boolean; version?: string; outcome: string }>;
+  /** Restart into a downloaded update now (otherwise it installs at the next quit). */
+  installUpdate(): Promise<{ installing: boolean; outcome: string }>;
 }
 
 export type WebPageRead = { title: string; url: string; description: string; text: string; textTruncated: boolean; links: Array<{ text: string; href: string }>; status: number | null; loadedInMs: number; screenshot?: string | null };
