@@ -45,6 +45,39 @@ test("a profile can't make a number writable without a range, expose firmware or
   assert.deepEqual(profiles.validateProfile(null), ["The profile isn't an object."]);
 });
 
+test("OPC UA, Matter and Z-Wave profiles bind points only to exact nodes, attributes and values", () => {
+  const base = (adapter, fields, points) => ({ ...shipped("lamp"), availability: undefined, id: `com.example.${adapter}`, simulated: false, domain: adapter === "opcua" ? "industrial" : "iot", constraints: ["Check it on the device."],
+    protocol: { adapter }, connection: { instructions: ["Connect it."], fields }, points, tests: { level: "unit", passed: 0, total: 0, evidence: "" } });
+  const host = { id: "host", label: "Address", type: "text", required: true };
+  const node = { id: "node", label: "Node", type: "number", required: true, min: 1, max: 4000 };
+  const opcua = base("opcua", [host, { id: "port", label: "Port", type: "number", default: 4840 }], [
+    { id: "temperature", name: "Temperature", kind: "sensor", type: "number", range: [0, 100], access: "read", binding: { node: { id: "ns=2;s=Boiler.Temperature", scale: 0.1 } } },
+    { id: "pump", name: "Pump", kind: "actuator", type: "boolean", access: "read-write", binding: { node: { id: "ns=2;i=1001", type: "Boolean" } } },
+  ]);
+  assert.deepEqual(profiles.validateProfile(opcua), []);
+  opcua.points[0].binding.node.id = "Boiler.Temperature";
+  opcua.points[1].binding.node.type = "Structure";
+  assert.match(profiles.validateProfile(opcua).join(" "), /must be an OPC UA NodeId.*type must be one of/);
+  const matter = base("matter", [host, node], [
+    { id: "power", name: "Power", kind: "actuator", type: "boolean", access: "read-write", binding: { state: { attribute: "1/6/0" }, command: { endpoint: 1, cluster: 6, on: "On", off: "Off" } } },
+    { id: "level", name: "Level", kind: "actuator", type: "number", range: [0, 254], access: "read-write", binding: { state: { attribute: "1/8/0" }, command: { endpoint: 1, cluster: 8, name: "MoveToLevel", payload: { level: "{value}", transitionTime: 0 } } } },
+    { id: "setpoint", name: "Setpoint", kind: "actuator", type: "number", range: [7, 30], access: "read-write", binding: { state: { attribute: "1/513/18", scale: 0.01 }, command: { attribute: "1/513/18", scale: 0.01 } } },
+  ]);
+  assert.deepEqual(profiles.validateProfile(matter), []);
+  matter.points[0].binding.command.on = "On; rm";
+  matter.points[1].binding.state.attribute = "1/8";
+  assert.match(profiles.validateProfile(matter).join(" "), /cluster command name.*endpoint\/cluster\/attribute/);
+  assert.match(profiles.validateProfile({ ...matter, connection: { ...matter.connection, fields: [host] } }).join(" "), /needs the connection setting “node”/);
+  const zwave = base("zwave", [host, node], [
+    { id: "power", name: "Power", kind: "actuator", type: "boolean", access: "read-write", binding: { state: { value: { commandClass: 37, property: "currentValue" } }, command: { value: { commandClass: 37, property: "targetValue" } } } },
+    { id: "watts", name: "Power use", kind: "sensor", type: "number", range: [0, 4000], access: "read", binding: { state: { value: { commandClass: 50, endpoint: 0, property: "value", propertyKey: 66049 } } } },
+  ]);
+  assert.deepEqual(profiles.validateProfile(zwave), []);
+  zwave.points[0].binding.command = undefined;
+  zwave.points[1].binding.state.value.commandClass = 999;
+  assert.match(profiles.validateProfile(zwave).join(" "), /writable and has no value to set.*commandClass from 0 to 255/);
+});
+
 test("the compatibility level is computed from evidence, never declared", () => {
   const lamp = shipped("lamp");
   assert.equal(profiles.compatibility(lamp).level, "simulation");
@@ -56,7 +89,10 @@ test("the compatibility level is computed from evidence, never declared", () => 
   assert.equal(profiles.compatibility(real, { source: "studio" }).level, "guided");
   assert.equal(profiles.compatibility(real, { source: "manual" }).level, "experimental");
   assert.equal(profiles.compatibility({ ...real, protocol: { adapter: "zigbee" } }).level, "developer-required");
-  assert.match(profiles.compatibility({ ...real, protocol: { adapter: "opcua" } }).reasons[0], /needs a client library/);
+  assert.match(profiles.compatibility({ ...real, protocol: { adapter: "ble" } }).reasons[0], /needs a radio/);
+  assert.match(profiles.compatibility({ ...real, protocol: { adapter: "matter" } }).reasons.join(" "), /Needs hardware validation/);
+  assert.match(profiles.compatibility({ ...real, protocol: { adapter: "zwave" } }).reasons.join(" "), /Needs hardware validation/);
+  assert.match(profiles.compatibility({ ...real, protocol: { adapter: "opcua" } }).reasons.join(" "), /SecurityPolicy None/);
   assert.equal(profiles.compatibility(real, { hubAdapters: ["http"] }).level, "developer-required");
   assert.equal(profiles.compatibility({ ...real, protocol: { adapter: "smoke-signals" } }).level, "unsupported");
   // Nothing that ships today is called plug and play: no profile has been tested on a physical device.

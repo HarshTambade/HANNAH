@@ -310,7 +310,7 @@ function createDeviceService({ now = () => Date.now(), ackWaitMs = Number(proces
   }
 
   const protocols = () => ({
-    available: Object.entries(profiles.ADAPTERS).map(([id, item]) => ({ id, label: item.label })),
+    available: Object.entries(profiles.ADAPTERS).map(([id, item]) => ({ id, label: item.label, ...(item.caveat ? { caveat: item.caveat } : {}) })),
     notBuilt: Object.entries(profiles.NOT_BUILT).map(([id, reason]) => ({ id, reason })),
   });
 

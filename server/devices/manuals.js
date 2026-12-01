@@ -242,6 +242,7 @@ function propose(facts, registers, name) {
   if (usable.includes("modbus-tcp") && !registers.length) missing.push("It mentions Modbus TCP, and no register table could be read from it.");
   if (usable.includes("mqtt") && adapter === "mqtt") missing.push("It mentions MQTT, and no exact topic could be read from it.");
   if (usable.includes("http") && adapter === "http") missing.push("It mentions an HTTP API. Describe its paths in the Hardware Studio; they can't be worked out from prose.");
+  if (["opcua", "matter", "zwave"].includes(adapter)) missing.push(`It mentions ${profiles.ADAPTERS[adapter].label}. Describe its ${adapter === "opcua" ? "nodes" : adapter === "matter" ? "attributes and commands" : "values"} in a profile; they can't be worked out from prose.`);
   return { profile: null, notes, missing, request: { manufacturer, model, protocolsFound: found, needs: missing } };
 }
 

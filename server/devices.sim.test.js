@@ -279,7 +279,7 @@ test("a hub enrolls once, shows the same fingerprint on both sides, and says wha
   const { hub: view } = (await call("GET", `/hubs/${hubId}`)).body;
   assert.equal(view.connection, "online");
   assert.equal(view.fingerprint, ids.fingerprint);
-  assert.deepEqual(view.adapters, ["http", "modbus-tcp", "mqtt"]);
+  assert.deepEqual(view.adapters, ["http", "matter", "modbus-tcp", "mqtt", "opcua", "zwave"]);
   assert.ok(view.adapterDetails.every((adapter) => adapter.tested && adapter.notSupported && adapter.security));
   const identity = JSON.parse(fs.readFileSync(path.join(stateDir, "identity.json"), "utf8"));
   assert.equal(fs.statSync(path.join(stateDir, "identity.json")).mode & 0o077, 0, "the hub's key file is readable only by its user");
@@ -295,8 +295,11 @@ test("the catalogue says honestly what each profile is, and which protocols are 
   assert.ok(profiles.every((profile) => profile.compatibility.level === "simulation" && profile.simulated));
   assert.ok(!JSON.stringify(profiles).includes("sim/fan/set"), "no topic or register reaches the app");
   const protocols = (await call("GET", "/devices/protocols")).body;
-  assert.deepEqual(protocols.available.map((item) => item.id), ["mqtt", "modbus-tcp", "http"]);
-  for (const id of ["matter", "zigbee", "ble", "opcua", "modbus-rtu", "can"]) assert.ok(protocols.notBuilt.find((item) => item.id === id)?.reason.length > 20, id);
+  assert.deepEqual(protocols.available.map((item) => item.id), ["mqtt", "modbus-tcp", "http", "opcua", "matter", "zwave"]);
+  for (const id of ["matter", "zwave"]) assert.match(protocols.available.find((item) => item.id === id).caveat, /Needs hardware validation/, id);
+  assert.match(protocols.available.find((item) => item.id === "opcua").caveat, /refused, not downgraded/);
+  for (const id of ["zigbee", "ble", "modbus-rtu", "can"]) assert.ok(protocols.notBuilt.find((item) => item.id === id)?.reason.length > 20, id);
+  for (const id of ["matter", "zwave", "opcua"]) assert.ok(!protocols.notBuilt.some((item) => item.id === id), id);
 });
 
 test("profile SDK preflight uses the server validator and never saves its input", { skip }, async () => {

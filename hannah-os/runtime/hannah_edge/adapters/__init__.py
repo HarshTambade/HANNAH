@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from .base import ABOUT_FIELDS, AdapterError, DeviceAdapter
+from .controller_devices import MatterDevice, ZWaveDevice
 from .http_device import HttpDevice
 from .modbus_device import ModbusDevice
 from .mqtt_device import MqttDevice
+from .opcua_device import OpcUaDevice
 from .process import AdapterProcess
 
-ADAPTERS = {adapter.NAME: adapter for adapter in (MqttDevice, ModbusDevice, HttpDevice)}
+ADAPTERS = {adapter.NAME: adapter for adapter in (MqttDevice, ModbusDevice, HttpDevice, OpcUaDevice, MatterDevice, ZWaveDevice)}
 
 
 def create(device: dict, client_id: str = "hannah-hub", clock=None, isolated: bool = False) -> DeviceAdapter:
