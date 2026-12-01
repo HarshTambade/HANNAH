@@ -102,6 +102,27 @@ def test_backup_restore_validates_and_refuses_other_hardware(tmp_path: Path):
         backup.restore(tmp_path / "backups", "bk1", FACTS)
 
 
+def test_backup_restore_refuses_an_id_or_file_outside_the_backup_root(tmp_path: Path):
+    # A backup made somewhere else (here, beside the backup root) must not be reachable by naming it with "..".
+    target = tmp_path / "robot.json"
+    target.write_text('{"max_speed": 0.5}', encoding="utf-8")
+    backup.take(tmp_path / "elsewhere", "evil", [target], FACTS, now=lambda: 1)
+    target.write_text('{"max_speed": 0.9}', encoding="utf-8")
+    (tmp_path / "backups").mkdir()
+    for bad in ("../elsewhere/evil", "..", "a\\b", ""):
+        with pytest.raises(backup.BackupError, match="bad backup id"):
+            backup.restore(tmp_path / "backups", bad, FACTS)
+    assert json.loads(target.read_text())["max_speed"] == 0.9
+    # A record whose stored file name climbs out of the backup folder is refused too.
+    backup.take(tmp_path / "backups", "bk2", [target], FACTS, now=lambda: 1)
+    record_path = tmp_path / "backups" / "bk2" / "backup.json"
+    record = json.loads(record_path.read_text())
+    record["files"][0]["stored"] = "../../elsewhere/evil/" + record["files"][0]["stored"]
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(backup.BackupError, match="isn't inside the backup"):
+        backup.restore(tmp_path / "backups", "bk2", FACTS)
+
+
 SECRET = "robot-secret-for-tests"
 
 

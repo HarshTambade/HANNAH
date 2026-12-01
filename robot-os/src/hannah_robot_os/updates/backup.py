@@ -40,9 +40,13 @@ def hardware_identity(facts: dict) -> str:
     return hashlib.sha256(json.dumps({key: str(facts.get(key, "")) for key in keys}, sort_keys=True).encode("utf-8")).hexdigest()[:24]
 
 
-def take(backup_root: str | Path, backup_id: str, files: list[str | Path], facts: dict, now: Callable[[], int] = now_ms) -> dict:
-    if not backup_id or "/" in backup_id or backup_id.startswith("."):
+def _check_id(backup_id: str) -> None:
+    if not isinstance(backup_id, str) or not backup_id or "/" in backup_id or "\\" in backup_id or backup_id.startswith(".") or "\0" in backup_id:
         raise BackupError("bad backup id")
+
+
+def take(backup_root: str | Path, backup_id: str, files: list[str | Path], facts: dict, now: Callable[[], int] = now_ms) -> dict:
+    _check_id(backup_id)
     folder = Path(backup_root) / backup_id
     if folder.exists():
         raise BackupError(f"backup {backup_id} already exists")
@@ -60,6 +64,8 @@ def take(backup_root: str | Path, backup_id: str, files: list[str | Path], facts
 
 
 def restore(backup_root: str | Path, backup_id: str, facts: dict, validate: Callable[[Path], Any] | None = None) -> dict:
+    # The id comes from a command: it must name a folder inside the backup root, never one beside or above it.
+    _check_id(backup_id)
     folder = Path(backup_root) / backup_id
     try:
         record = json.loads((folder / "backup.json").read_text(encoding="utf-8"))
@@ -68,7 +74,10 @@ def restore(backup_root: str | Path, backup_id: str, facts: dict, validate: Call
     if record.get("hardware") != hardware_identity(facts):
         raise BackupError("the robot's hardware changed since this backup; it is not restored onto different hardware")
     for entry in record["files"]:
-        stored = folder / entry["stored"]
+        name = str(entry["stored"])
+        if "/" in name or "\\" in name or name in ("", ".", ".."):
+            raise BackupError(f"backup file {name} isn't inside the backup")
+        stored = folder / name
         if not stored.is_file() or _digest(stored) != entry["sha256"]:
             raise BackupError(f"backup file {entry['stored']} was changed or is missing")
         if validate is not None:
