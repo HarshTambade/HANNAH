@@ -46,6 +46,7 @@
     "globals": "15.15.0"
   },
   "overrides": {
-    "image-size": "2.0.4"
+    "image-size": "2.0.4",
+    "cross-spawn@^7.0.0": "^7.1.0"
   }
 }

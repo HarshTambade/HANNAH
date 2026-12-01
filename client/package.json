@@ -92,11 +92,12 @@
   },
   "overrides": {
     "workbox-build": {
-      "glob": "14.0.4"
+      "glob": "14.0.6"
     },
     "vosk-browser": {
       "uuid": "^11.1.1"
     },
-    "minimatch@^9.0.0": "^11.0.9"
+    "minimatch@^9.0.0": "^11.0.9",
+    "cross-spawn@^7.0.0": "^7.1.0"
   }
 }
