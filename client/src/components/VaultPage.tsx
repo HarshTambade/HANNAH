@@ -32,7 +32,7 @@ function SecretForm({ form, setForm, onSave, onCancel, saving }: {
     <form className={card} onSubmit={(event) => { event.preventDefault(); onSave(); }} data-testid="secret-form">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-ink">{form.id ? "Edit credential" : "Add a credential"}</h2>
-        <button type="button" onClick={onCancel} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={16} /></button>
+        <button type="button" onClick={onCancel} aria-label="Cancel" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"><X size={16} aria-hidden="true" /></button>
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="block"><span className={heading}>Name</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} className={input} required placeholder="Stripe API key" /></label>

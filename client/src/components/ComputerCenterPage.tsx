@@ -283,7 +283,7 @@ export default function ComputerCenterPage() {
                     </button>
                     <span className="w-20 text-right text-[11px] text-slate-500">{formatBytes(file.size)}</span>
                     <button type="button" onClick={() => void newFolder()} className="btn-outline !py-1 !px-2 text-xs"><Folder size={12} /> New folder</button>
-                    <button type="button" onClick={() => void deleteFile(file.path)} className="btn-ghost text-rose-600"><Trash2 size={12} /></button>
+                    <button type="button" onClick={() => void deleteFile(file.path)} aria-label={`Delete ${file.name}`} className="btn-ghost text-rose-600"><Trash2 size={12} aria-hidden="true" /></button>
                   </div>
                 ))
               )}
