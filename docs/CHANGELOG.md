@@ -2,11 +2,26 @@
 
 All notable changes to HANNAH. Versions follow [Semantic Versioning](https://semver.org/). Android `versionCode` and the iOS build number are `MAJOR×10000 + MINOR×100 + PATCH`.
 
-## Unreleased
+## 1.9.0 — 2026-12-01
 
-Devices (beta): HANNAH can work with lights, plugs, fans, sensors and meters through a hub on your own network. Proven end to end with HANNAH's own simulated devices; **not tested with any physical device.** No profile for a real product ships, and there is no HANNAH OS image to install.
+HANNAH OS, devices and robot operations, plus updates on every platform and a security audit of the whole app. Devices and robots are proven end to end with HANNAH's own simulators; **not tested with any physical device or robot.** CI builds every HANNAH OS edition and boots the Robot OS image in QEMU; no OS image is released yet.
 
 ### Added
+
+- **Updates on every platform.** The Android and iOS apps check for a newer release at launch, every 6 hours and when reopened, and offer it: Android downloads the new APK, iOS opens the App Store or TestFlight link the build names (`VITE_IOS_DOWNLOAD_URL`). The desktop app also checks every 4 hours (not only at launch) and its "downloaded" notice has **Restart now**. `GET /download/:package/latest` tells the apps the newest published version. The website already offered a reload after a deploy.
+- **HANNAH OS, more of the operating system** (tested in software and on Linux in CI; not as an installed system):
+  - 83 allowlisted broker actions (from 54): Bluetooth power, pairing and removal; network profiles, DNS, static addresses and a hotspot; displays and backlight; sessions (list, lock, end) and user groups from a fixed list; security events (failed sign-ins, broker denials, audit-chain state, firewall drops); toolbox/Distrobox containers run as you.
+  - Desktop notifications when a plan needs you or finishes; scheduled requests as systemd user timers, re-planned and run only within the actions approved when scheduled; skill dependencies, updates without downgrade, and assignment to agents and workflows; offline speech-to-text (whisper.cpp) and speech (Piper) when installed.
+  - Memory sync: local by default; private copies to a folder; cloud and hybrid sync end-to-end encrypted with AES-256-GCM in the same format as the app (needs `python3-cryptography`, now in the images).
+  - Skills can't approve their own changes: a skill's request is sent unconfirmed unless you allowed that skill (`hannah-os skills allow-unattended`).
+  - A torn last line in the audit log (power loss mid-write) is set aside and recorded in the chain instead of stopping the broker from starting.
+  - Architecture decisions 0010 (vendor BSPs and firmware) and 0011 (ROS 2 Lyrical), and `docs/architecture/HANNAH_OS_INTEGRATION.md` mapping the existing app onto the OS.
+- **Devices: six more protocols** (tested only against simulators and fakes; need checking with real hardware): OPC UA (anonymous, unencrypted endpoints; signed or encrypted ones are refused, never downgraded), Matter through python-matter-server, Z-Wave through Z-Wave JS, Zigbee through Zigbee2MQTT, Bluetooth LE on Linux hubs through BlueZ, and Modbus RTU over the hub's serial port.
+- **Robot operations:**
+  - Traffic between robots on one map: reservations of path segments and zones, queueing by priority, release on timeout or when a robot goes offline, deadlock breaking. It grants permission to proceed; it never drives a robot (migration 39).
+  - Robot packages installed as a signed command the robot verifies again, and a signed revocation list the robot enforces.
+  - Signed firmware and configuration updates on the robot, applied only while it is stopped, with automatic revert; an on-robot assistant that maps plain requests only to the robot's approved missions; a ROS 2 bridge (`/cmd_vel` through the onboard Safety Gateway, watchdog, latched e-stop; off until configured).
+  - GPS/GNSS (NMEA), ultrasonic, force/torque, pressure and depth/3-D lidar sensors with fresh/stale/fault health; an obstacle inside the stop distance stops forward motion through the existing safety path.
 
 - **HANNAH OS, the operating system (experimental; not built, booted or run on Linux yet, see [HANNAH OS](../README.md#hannah-os-the-operating-system)):**
   - Five editions (Desktop, Developer, Robot, IoT, Industrial) on Ubuntu 26.04 LTS, built with mkosi from one shared tree for x86-64 and arm64 UEFI and the Raspberry Pi; Robot OS moves from Debian 13 to Ubuntu 26.04 with ROS 2 Lyrical and now carries the robot runtime; Ubuntu Core 26 and Yocto starting points; nine architecture decisions in `hannah-os/adr/`; CI that builds every edition and boots it in QEMU.
@@ -38,6 +53,17 @@ Devices (beta): HANNAH can work with lights, plugs, fans, sensors and meters thr
 - **A HANNAH Robot OS disk image definition** (`robot-os/images`, mkosi on Debian 13) for x86_64 UEFI, arm64 UEFI and Raspberry Pi 4/5: read-only root with A/B slots and a separate `/var`, optional PREEMPT_RT kernel, SSH keys only with no password anywhere, outbound-only firewall, stable device names for ODrive, Dynamixel U2D2 and VESC, SocketCAN, watchdog, signed update hook and a not-safety-certified notice. CI builds the x86_64 image and boots it in QEMU; **no image has been built or booted yet**, and none on hardware.
 - **Code in chat**: Python (Pyodide, downloaded the first time) and JavaScript run in a sandboxed Web Worker in your browser or app. A Run button on code blocks, a `run_code` tool HANNAH uses for calculations, data and charts, attached files for the code to read, output, tables and matplotlib charts under the code, a 20-second limit and capped output. No network inside the sandbox.
 
+### Security
+
+- **Audit of the whole app** with a regression test for each fix: connector sign-in addresses and research citations accept only web addresses; vault records with a shortened tag are refused; developer API keys can no longer approve requests or workflow steps, change policies, manage chat channels, or raise (or create) a teammate with more autonomy or access; local models (Ollama, LM Studio, llama.cpp, vLLM) are for the operator unless `HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS=true`; a person's own regex patterns run with a time limit; coding workspaces can't delete or write through links outside them; a small document upload can't expand to fill memory; VDA 5050 brokers on internal addresses need `WORKFLOW_ALLOW_PRIVATE_NETWORK=true`, checked on every connection; robot backups can't be restored from outside their folder; non-finite speeds are refused by the robot's safety gateway; a local user can't probe another user's private folders through the broker; the broker limits connections per account.
+- Patched dependencies: cross-spawn (GHSA-ghv9-86vm-4v8m) and glob (GHSA-qxr8-q827-836c).
+
+### Fixed
+
+- Rate-limit and spend tracking no longer grow without limit on made-up keys; the robot's link thread and control loop survive malformed server answers; the device hub survives truncated MQTT and Modbus answers; the desktop app's local server doesn't crash on a bad request; `/devices/publishers` and `/workforce/skills/match` answered "not found"; black-box uploads on mTLS-only accounts; the local chat-apps loop kept polling after it was stopped; icon-only buttons without a name for screen readers.
+- CI: the red-team suite ran 1 of its 39 attacks without PyYAML; the secret scan missed real passwords in database URLs and skipped unreadable files; an audit exception with a non-date expiry never expired; the release-tag input went into a shell script.
+- HANNAH OS images: the initrd carries only boot drivers (the 797 MB UKI couldn't load in a 2 GB VM), one package per line, first boot is skipped for automated boot checks, the read-only root no longer tries to grow, the boot check prints each failed unit's log; x86-64 builds use the Azure Ubuntu mirror in CI.
+
 ### Changed
 
 - **The website is separate pages.** Each tab in the navigation opens its own page with its own address: Features, Agents (now with the AI Workforce), Robots & devices, Privacy, Download and FAQ, with Home linking to each. Back and forward move between them, every page is pre-rendered for search engines, and an old `/#section` link opens the page that holds that section.
@@ -46,7 +72,7 @@ Devices (beta): HANNAH can work with lights, plugs, fans, sensors and meters thr
 
 ### Not done
 
-Real devices and real product profiles; Matter, Zigbee, Z-Wave, Bluetooth, OPC UA, Modbus over a serial line; QR codes and network discovery; a model reading manuals; a marketplace for profiles; building and booting images. See `hannah-os/HANNAH_OS_BLOCKERS.md`.
+Real devices, robots and product profiles (every protocol and sensor is tested against simulators only); CoAP and GPIO/I2C/SPI on the hub's own board; a model reading manuals; a marketplace for profiles; a released HANNAH OS image (the non-robot editions' boot check isn't passing yet: the firewall unit fails to start); running the system services as an installed system; Secure Boot and production signing keys; macOS desktop updates need a signed app. See `hannah-os/HANNAH_OS_BLOCKERS.md`.
 
 ## 1.8.0 — 2026-11-21
 
