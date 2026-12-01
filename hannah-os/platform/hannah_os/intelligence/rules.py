@@ -59,6 +59,44 @@ def plan(text: str, ctx: RuleContext) -> Draft:
                  notes=["Try asking about memory or CPU use, temperature, a failed service, Bluetooth, Wi-Fi, volume, apps, updates or a development environment."])
 
 
+# --- letting a skill act without asking (first, so the "stop" and "files" rules don't take it) -----
+
+_UNATTENDED = (r"without (asking|confirm\w*|checking|my (ok|okay|approval|permission))|unattended|"
+               r"on (its|their) own|by (itself|themselves)|ask(ing)? (me )?(first|before)|confirm(ing)? (with me )?first")
+
+
+@rule(r"\bskill\b.*\b(" + _UNATTENDED + r")\b|\b(" + _UNATTENDED + r")\b.*\bskill\b")
+def skill_unattended(text, _m, ctx):
+    lower = text.lower()
+    allowed = not re.search(r"\b(stop|don'?t|do not|never|no longer|disallow|forbid|revoke|block|prevent)\b|"
+                            r"\bask(ing)? (me )?(first|before)\b|\bconfirm(ing)? (with me )?first\b", lower)
+    listing = ctx.probe.read("skills.list", {}, "Finds the installed skill.")
+    found = {}
+    for s in explain.items(listing, ("skills", "items")):
+        if not isinstance(s, dict) or not s.get("id"):
+            continue
+        names = [str(s["id"]).lower()] + ([str(s["name"]).lower()] if s.get("name") else [])
+        if any(re.search(r"(?<![\w.-])" + re.escape(n) + r"(?![\w-])", lower) for n in names):
+            found[s["id"]] = s
+    verb = "Let" if allowed else "Stop"
+    if len(found) != 1:
+        why = ctx.probe.failure("skills.list") if listing is None else None
+        return Draft(understood=f"{verb} a skill making changes without asking.", capabilities=["skills"],
+                     notes=[f"I couldn't list your skills: {why}" if why else
+                            f"I found {len(found)} installed skills named in that; name the skill exactly (its name or id)."])
+    skill = next(iter(found.values()))
+    name = skill.get("name") or skill["id"]
+    if allowed:
+        return Draft(understood=f"Let the skill {name} make changes without asking.", capabilities=["skills"],
+                     steps=[Step("skills.allow_unattended", {"id": skill["id"], "allowed": True},
+                                 f"Lets {name} change your own files and settings without asking you each time. "
+                                 "Administrator actions still ask for your password; robot motion is never run.")],
+                     notes=[f"Only allow this for a skill you trust: {name} could then make any change its declared actions allow, without asking."])
+    return Draft(understood=f"Make the skill {name} ask before it changes anything.", capabilities=["skills"],
+                 steps=[Step("skills.allow_unattended", {"id": skill["id"], "allowed": False},
+                             f"{name} will have to ask you before each change again.")])
+
+
 # --- development environments (before apps, so "install a dev environment" lands here) -----
 
 DEVENV_KINDS = [

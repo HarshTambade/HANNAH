@@ -108,6 +108,17 @@ action(
 )
 
 action(
+    id="skills.allow_unattended", title="Let a skill make changes without asking", risk=Risk.USER, runs_as="caller",
+    description="Allow (or stop allowing) one of your skills to make changes to your own files and settings without "
+                "you confirming each one. Without this, a skill's changes always wait for you. Administrator actions "
+                "still ask for your password, and robot motion is never run.",
+    params=obj({"id": {"type": "string", "pattern": SKILL_ID, "maxLength": 128}, "allowed": {"type": "boolean"}}, ("id", "allowed")),
+    build=lambda p: [SKILLS_CLI + ["allow-unattended", p["id"], "yes" if p["allowed"] else "no"]],
+    parse=_json_out, verify=verify_ok, category="skills",
+    examples=("let the weather skill change my files without asking", "make the invoice skill ask me first again"),
+)
+
+action(
     id="skills.remove", title="Remove a skill", risk=Risk.USER, runs_as="caller",
     description="Remove an installed skill (one version, or all of them); with purge, its workspace too.",
     params=obj({"id": {"type": "string", "pattern": SKILL_ID, "maxLength": 128}, "version": {"type": "string", "pattern": VERSION},

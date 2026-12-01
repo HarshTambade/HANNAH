@@ -1,4 +1,4 @@
-"""python3 -m hannah_os.skills {list,install,update,remove,assign,unassign,run} — runs as the user; prints JSON.
+"""python3 -m hannah_os.skills {list,install,update,remove,assign,unassign,allow-unattended,run} — runs as the user; prints JSON.
 
 The skills.* broker actions run this as the caller. Exit status: 0 done,
 1 refused or failed (the JSON says why), 2 usage, or the skill's own exit
@@ -24,6 +24,7 @@ def run_skill(skill_id: str, version: Optional[str] = None, args: List[str] = ()
     bwrap = bwrap or sandbox.find_bwrap()           # refuses before anything else when bwrap is missing
     manifest, folder = package.load_installed(skill_id, version, home)
     permissions = package.parse_permissions(manifest["permissions"])
+    settings_home = home                            # None: the person's own XDG config, as skills.allow_unattended wrote it
     home = home or os.path.expanduser("~")
     workspace = os.path.join(workspaces_root(home), manifest["id"])
     os.makedirs(workspace, mode=0o700, exist_ok=True)
@@ -31,7 +32,7 @@ def run_skill(skill_id: str, version: Optional[str] = None, args: List[str] = ()
     os.makedirs(base, mode=0o700, exist_ok=True)
     proxy_dir = tempfile.mkdtemp(prefix=f"{manifest['id']}.", dir=base)
     try:
-        with SkillProxy(os.path.join(proxy_dir, "broker.sock"), permissions["actions"], manifest["id"], upstream):
+        with SkillProxy(os.path.join(proxy_dir, "broker.sock"), permissions["actions"], manifest["id"], upstream, home=settings_home):
             argv = sandbox.build_argv(manifest, folder, workspace, proxy_dir, home, permissions, bwrap, args)
             return popen(argv, shell=False, check=False).returncode
     finally:
@@ -55,6 +56,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         target = p_assign.add_mutually_exclusive_group(required=True)
         target.add_argument("--agent")
         target.add_argument("--workflow")
+    p_unattended = sub.add_parser("allow-unattended")
+    p_unattended.add_argument("id")
+    p_unattended.add_argument("allowed", choices=("yes", "no"))
     p_remove = sub.add_parser("remove")
     p_remove.add_argument("id")
     p_remove.add_argument("--version")
@@ -75,6 +79,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             result = assign.assign(options.id, options.agent, options.workflow)
         elif options.command == "unassign":
             result = assign.unassign(options.id, options.agent, options.workflow)
+        elif options.command == "allow-unattended":
+            result = assign.allow_unattended(options.id, options.allowed == "yes")
         elif options.command == "remove":
             result = package.remove(options.id, options.version, purge=options.purge)
         else:

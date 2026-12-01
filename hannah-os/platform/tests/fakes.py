@@ -53,6 +53,7 @@ _IDS = [
     "sessions.terminate", "users.set_groups", "containers.remove",
     "bluetooth.power", "bluetooth.pair", "bluetooth.remove", "display.brightness",
     "timers.list", "timers.create", "timers.remove", "skills.run", "skills.update", "skills.assign", "skills.unassign",
+    "skills.allow_unattended",
 ]
 
 
