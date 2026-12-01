@@ -22,7 +22,7 @@ import sys
 
 from . import __version__
 from .link import Link, LinkError, check_server_url, enroll
-from .profile import DEFAULT_PROFILE, ProfileError, build_adapter, descriptor, load_profile, local_safety
+from .profile import DEFAULT_PROFILE, ProfileError, build_adapter, descriptor, load_profile, local_safety, sensor_suite
 from .protocol import CommandGuard, fingerprint
 from .runtime import Runtime, json_logger, run
 
@@ -72,14 +72,15 @@ def main(argv=None) -> int:
         profile = load_profile(args.profile)
         state_dir = _state_dir(args)
         adapter = build_adapter(profile, sim_speed=args.sim_speed, state_dir=state_dir)
+        suite = sensor_suite(profile)
         if args.command == "describe":
-            print(json.dumps(descriptor(profile, adapter), indent=2))
+            print(json.dumps(descriptor(profile, adapter, suite), indent=2))
             return 0
         if args.command == "enroll":
             if not args.server or not args.code:
                 parser.error("enroll needs --server and --code")
             server = check_server_url(args.server, args.allow_insecure)
-            answer = enroll(server, args.code, descriptor(profile, adapter))
+            answer = enroll(server, args.code, descriptor(profile, adapter, suite))
             path = _credentials_path(state_dir)
             handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(handle, "w", encoding="utf-8") as out:
@@ -108,7 +109,7 @@ def main(argv=None) -> int:
         except RuntimeError as error:
             print(str(error), file=sys.stderr)
             return 3
-        safety = local_safety(adapter)
+        safety = local_safety(adapter, suite)
         guard = CommandGuard(credentials["secret"], credentials["robotId"], os.path.join(state_dir, "guard.json"))
         hook = uploader = None
         if args.record:
@@ -119,7 +120,7 @@ def main(argv=None) -> int:
             recorder.sweep()
             hook, uploader = RuntimeRecorder(recorder), Uploader(recorder, log=log)
             log("recording", directory=recorder.directory, simulated=simulated)
-        runtime = Runtime(adapter, guard, safety, link_timeout=float(safety.limits.get("linkTimeoutS", 5)), log=log, descriptor=descriptor(profile, adapter), blackbox=hook)
+        runtime = Runtime(adapter, guard, safety, link_timeout=float(safety.limits.get("linkTimeoutS", 5)), log=log, descriptor=descriptor(profile, adapter, suite), blackbox=hook, sensors=suite)
         from .resources import reader_from_env
         runtime.resources = reader_from_env(args.resources_file)
         for name in (signal.SIGINT, signal.SIGTERM):

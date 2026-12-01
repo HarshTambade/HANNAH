@@ -32,6 +32,8 @@ import random
 import time
 
 from ..geometry import clamp, distance_to_rect, path_length, ray_bounds, ray_rect, wrap
+from ..sensors import sim as sim_sensors
+from ..sensors.base import nearest_ahead
 from ..vision import Frame
 from .base import NavigationStatus, RobotAdapter
 
@@ -43,6 +45,7 @@ LIDAR_PERIOD = 0.2
 COMMAND_TIMEOUT = 0.5     # the base controller stops if it hears nothing for this long
 LOOKAHEAD = 0.45
 BLOCKED_GIVE_UP = 8.0     # seconds standing in front of an obstacle before the goal fails
+EXTRA_PERIOD = 0.1        # the extra simulated sensors (sensors/sim.py) report at 10 Hz
 CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FOV_DEG, CAMERA_RANGE = 64, 48, 70.0, 8.0
 # What the simulated camera paints. An obstacle with no colour is grey, which no detector here picks out.
 PALETTE = {"red": (205, 45, 45), "orange": (230, 130, 30), "yellow": (225, 205, 40), "green": (40, 160, 70), "blue": (45, 85, 205), "purple": (140, 60, 170)}
@@ -236,7 +239,13 @@ class KinematicSimAdapter(RobotAdapter):
         self._blocked_for = 0.0
         self._replan_due = 0.0
         self._goal_start_travel = 0.0
+        # Further simulated sensors, only when the profile asks for them (simulation.extraSensors: a list of
+        # sensors/sim.py NAMES, or true for all). Each is a real driver fed by a simulated device.
+        extra = simulation.get("extraSensors") or []
+        self.extra = sim_sensors.build(list(sim_sensors.NAMES) if extra is True else list(extra), self._ray_from_robot, lambda: 0.0, int(simulation.get("seed", 7)))
+        self._extra_due = 0.0
         self._scan()
+        self._sample_extra()
 
     # ---------------- description ----------------
     def describe(self) -> dict:
@@ -253,6 +262,7 @@ class KinematicSimAdapter(RobotAdapter):
                 {"id": "bumper", "type": "contact", "description": "Latches a fault on collision", "frame": "base_link", "messageType": "none (a fault flag)"},
                 {"id": "battery", "type": "battery", "description": "Simulated charge", "frame": "base_link", "rateHz": 1, "messageType": "sensor_msgs/msg/BatteryState"},
                 {"id": "camera", "type": "rgbd-camera", "description": "Simulated forward camera with depth, rendered by ray casting only when a picture is asked for", "frame": "camera_link", "rateHz": 0, "resolution": f"{CAMERA_WIDTH}x{CAMERA_HEIGHT}, {CAMERA_FOV_DEG:.0f} degrees", "messageType": "sensor_msgs/msg/Image, sensor_msgs/msg/CameraInfo", "calibration": "ideal pinhole (simulated); no distortion"},
+                *[{**channel.describe(), "rateHz": round(1 / EXTRA_PERIOD), "calibration": "none needed (simulated)"} for channel in self.extra.values()],
             ],
             "actuators": [{"id": "drive", "type": "differential-drive", "description": "Two driven wheels, simulated base controller"}],
             "devices": sorted(self.devices),
@@ -315,6 +325,31 @@ class KinematicSimAdapter(RobotAdapter):
         if self.grid.dirty:
             self.grid.rebuild()
             self._replan_due = 0.0
+
+    def _ray_from_robot(self, offset: float) -> float:
+        """Distance from where the robot really is, along its heading plus `offset`, to the first wall or obstacle."""
+        angle = self.yaw + offset
+        dx, dy = math.cos(angle), math.sin(angle)
+        best = ray_bounds(self.x, self.y, dx, dy, self.world["bounds"])
+        for rect in self._obstacles():
+            hit = ray_rect(self.x, self.y, dx, dy, rect)
+            if hit is not None and hit < best:
+                best = hit
+        return best
+
+    def _sample_extra(self) -> None:
+        """One reading from each extra simulated sensor, through its driver. A faulted one reports "not reporting"."""
+        for name, channel in self.extra.items():
+            if name in self.sensor_faults:
+                channel.fault("not reporting")
+            elif name == "gnss":
+                for sentence in sim_sensors.gnss_sentences(self.x, self.y, self.yaw, self.v, self.sim_time):
+                    channel.feed_bytes(sentence.encode("ascii") + b"\r\n")
+            else:
+                channel.poll()
+
+    def _extra_reports(self) -> dict:
+        return {name: {**channel.report(), "source": "simulated"} for name, channel in self.extra.items()}
 
     def capture(self, sensor: str = "camera") -> Frame:
         """Render one frame from where the robot really is. Called only for a capture: nothing is rendered otherwise."""
@@ -423,7 +458,10 @@ class KinematicSimAdapter(RobotAdapter):
     def _clear_ahead(self) -> float:
         """The nearest return in a cone in front of the robot."""
         half = max(1, int(LIDAR_BEAMS * 25 / 360))
-        return min(self.ranges[index % LIDAR_BEAMS] for index in range(-half, half + 1))
+        clear = min(self.ranges[index % LIDAR_BEAMS] for index in range(-half, half + 1))
+        # The ultrasonic and depth sensors see what the planar lidar can miss (a table top, a low step): the nearest of all counts.
+        ahead = nearest_ahead(self._extra_reports()) if self.extra else None
+        return min(clear, ahead[0]) if ahead else clear
 
     # ---------------- the base controller and the world ----------------
     def _collides(self, x: float, y: float) -> str:
@@ -655,7 +693,7 @@ class KinematicSimAdapter(RobotAdapter):
         if isinstance(inputs.get("freezeNavigator"), bool):
             self._frozen = inputs["freezeNavigator"]
         if isinstance(inputs.get("sensorFaults"), list):
-            self.sensor_faults = {str(item) for item in inputs["sensorFaults"]} & {"lidar", "imu", "environment", "battery", "camera"}
+            self.sensor_faults = {str(item) for item in inputs["sensorFaults"]} & {"lidar", "imu", "environment", "battery", "camera", *self.extra}
 
     # ---------------- time ----------------
     def advance(self, sim_seconds: float) -> None:
@@ -668,6 +706,9 @@ class KinematicSimAdapter(RobotAdapter):
                 self._lidar_due = self.sim_time + LIDAR_PERIOD
                 self._scan()
                 self._clusters = self._detect() if "lidar" not in self.sensor_faults else self._clusters
+            if self.extra and self.sim_time >= self._extra_due:
+                self._extra_due = self.sim_time + EXTRA_PERIOD
+                self._sample_extra()
             self._navigate_step()
             self._physics()
             self._battery_and_dock()
@@ -694,6 +735,7 @@ class KinematicSimAdapter(RobotAdapter):
             "battery": down("battery") if "battery" in self.sensor_faults else {"ok": True, "source": "simulated", "measuredAt": now_ms, "percent": round(self.battery, 1)},
             # The camera's health only. It holds no image: a frame exists only when a capture was asked for.
             "camera": down("camera") if "camera" in self.sensor_faults else {"ok": True, "source": "simulated", "measuredAt": now_ms, "width": CAMERA_WIDTH, "height": CAMERA_HEIGHT, "fovDeg": CAMERA_FOV_DEG, "framesCaptured": self._frames, "lastCapturedAt": int(self._captured_at * 1000) if self._captured_at else None},
+            **self._extra_reports(),
         }
 
     def _perception(self) -> dict:
@@ -708,7 +750,8 @@ class KinematicSimAdapter(RobotAdapter):
             "obstaclesKnown": lidar_ok,
             "route": {"blocked": blocked, "reason": f"The last goal was given up: {self._nav.reason}" if gave_up else "Something the range sensor sees is in the robot's path." if blocked else ("No route is being followed." if self._goal is None else "Clear ahead.")} if lidar_ok else {"blocked": None, "reason": "Unknown: the range sensor isn't reporting."},
             "changes": self._changes(),
-            "sensorHealth": [{"id": name, "ok": name not in self.sensor_faults, **({"problem": "not reporting"} if name in self.sensor_faults else {})} for name in ("lidar", "odometry", "imu", "environment", "bumper", "battery", "camera")],
+            "sensorHealth": [{"id": name, "ok": name not in self.sensor_faults, **({"problem": "not reporting"} if name in self.sensor_faults else {})} for name in ("lidar", "odometry", "imu", "environment", "bumper", "battery", "camera")]
+            + [{"id": name, "ok": report["ok"], "health": report["health"], **({"problem": report["problem"]} if report.get("problem") else {})} for name, report in self._extra_reports().items()],
         }
 
     def state(self) -> dict:

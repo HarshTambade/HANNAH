@@ -40,7 +40,7 @@ from .geometry import point_in_polygon
 from .hal.base import RobotAdapter
 from .link import Link, LinkError
 from .protocol import CommandGuard
-from .safety import ARM, EXCLUSIVE, LocalSafety
+from .safety import ARM, EXCLUSIVE, MOTION, LocalSafety
 from .vision import capture_result, provider
 
 
@@ -67,8 +67,11 @@ class Mission:
 
 
 class Runtime:
-    def __init__(self, adapter: RobotAdapter, guard: CommandGuard, safety: LocalSafety, link_timeout: float = 5.0, clock=time.time, log=None, descriptor: dict | None = None, blackbox=None):
+    def __init__(self, adapter: RobotAdapter, guard: CommandGuard, safety: LocalSafety, link_timeout: float = 5.0, clock=time.time, log=None, descriptor: dict | None = None, blackbox=None, sensors=None):
         self.adapter = adapter
+        # Sensors beside the adapter's own (sensors/suite.py), or None. Polled every tick; their reports join the
+        # adapter's under state["sensors"], so they reach HANNAH and LocalSafety by the same path.
+        self.sensors = sensors
         # The black box (blackbox/hook.py), when recording is on. It only listens: nothing here waits for it or depends on it.
         self.blackbox = blackbox
         # Sent with the first exchange after each start, so a profile changed while
@@ -196,8 +199,16 @@ class Runtime:
         if mission is not None:
             self._finish(mission, status, reason, self._result(mission))
 
+    def _robot_state(self) -> dict:
+        """The adapter's state with the extra sensors' reports merged in. A suite sensor never replaces one of the adapter's."""
+        raw = self.adapter.state()
+        if self.sensors is None:
+            return raw
+        extra = {key: value for key, value in self.sensors.reports(self.clock()).items() if key not in (raw.get("sensors") or {})}
+        return {**raw, "sensors": {**(raw.get("sensors") or {}), **extra}}
+
     def _result(self, mission: Mission) -> dict:
-        state = self.adapter.state()
+        state = self._robot_state()
         result = {"final": state.get("pose"), "durationS": round(self.clock() - mission.started, 1)}
         if mission.capability == "inspect_area":
             result["visited"] = mission.visited
@@ -256,9 +267,9 @@ class Runtime:
                 return
             # Moving again gets the same checks as starting: the robot may not be fit to move any more.
             if mission.capability in ARM:
-                decision = self.safety.check(mission.capability, mission.params, self.adapter.state(), busy=False)
+                decision = self.safety.check(mission.capability, mission.params, self._robot_state(), busy=False)
             else:
-                decision = self.safety.check("navigate_to", {**mission.waypoints[mission.index], "tolerance": mission.params.get("tolerance", 0.25)}, self.adapter.state(), {"maxLinearSpeed": mission.max_speed}, busy=False)
+                decision = self.safety.check("navigate_to", {**mission.waypoints[mission.index], "tolerance": mission.params.get("tolerance", 0.25)}, self._robot_state(), {"maxLinearSpeed": mission.max_speed}, busy=False)
             if self._revoked or self._link_lost or not decision.ok:
                 reason = "the link to HANNAH is down" if self._link_lost else "this robot's credentials were refused" if self._revoked else decision.reason
                 self._report(mission_id, "resume-refused", reason=f"Refused by the robot's own safety checks: {reason}.")
@@ -274,7 +285,7 @@ class Runtime:
                 self._reports.append(known.final_report or {"missionId": mission_id, "status": "accepted", "at": int(now * 1000)})
             return
         capability, params = command.get("capability"), command.get("params") or {}
-        state = self.adapter.state()
+        state = self._robot_state()
         if self._revoked:
             self._report(mission_id, "rejected", reason="This robot's credentials were refused by the server; it is holding.")
             return
@@ -329,7 +340,7 @@ class Runtime:
             try:
                 self.adapter.set_device(decision.params["device"], decision.params["state"] == "on")
                 # Push the new state out with the report, so the server can read it back.
-                self._state = self._compose(self.adapter.state())
+                self._state = self._compose(self._robot_state())
                 self._finish(mission, "succeeded", result={"device": decision.params["device"], "state": decision.params["state"]})
             except Exception as error:  # noqa: BLE001 - whatever the adapter raises is the failure
                 self._finish(mission, "failed", f"The device didn't switch ({type(error).__name__}).")
@@ -338,7 +349,7 @@ class Runtime:
                 frame = self.adapter.capture(decision.params["camera"])
                 result, attachment = capture_result(frame, self.vision)
                 self._event("camera-capture", "info", f"A picture was taken with the {decision.params['camera']} (frame {frame.number}) for mission {mission_id}.")
-                self._state = self._compose(self.adapter.state())
+                self._state = self._compose(self._robot_state())
                 self._finish(mission, "succeeded", result=result, attachment=attachment)
             except Exception as error:  # noqa: BLE001 - no image is a failed capture, never an empty success
                 self._finish(mission, "failed", f"No picture was taken: {error}.")
@@ -356,7 +367,7 @@ class Runtime:
         problem = modes.transition_refusal(self.mode, target)
         if not problem and teleop is not None and target not in modes.TELEOP_MODES:
             problem = f"manual control can't be held in {target}"
-        if not problem and teleop is not None and (self.adapter.state().get("estop") or {}).get("engaged"):
+        if not problem and teleop is not None and (self._robot_state().get("estop") or {}).get("engaged"):
             problem = "the emergency stop is engaged"
         if problem:
             self._mode_refused = {"seq": seq, "reason": problem}
@@ -401,7 +412,7 @@ class Runtime:
         teleop = self._teleop
         if teleop is None or command.get("session") != teleop["session"]:
             return  # not the session this robot holds: ignored, and the deadman keeps it still
-        state = self.adapter.state()
+        state = self._robot_state()
         problem = ""
         if self.mode not in modes.TELEOP_MODES:
             problem = f"the robot is in {self.mode}"
@@ -427,6 +438,12 @@ class Runtime:
         fence = self._teleop_area_problem(state, v, teleop["areas"])
         if fence:
             v = 0.0
+        # What the proximity sensors see ahead: an operator can't drive into it, only slowly up to it.
+        v, near = self.safety.obstacle_cap(state, v)
+        blind = self.safety.sensor_problem(state) if v > 0.0 else ""
+        if blind:
+            v = 0.0
+        fence = fence or near or blind
         try:
             applied = self.adapter.teleop_velocity(v, w)
         except NotImplementedError:
@@ -542,7 +559,9 @@ class Runtime:
             now = self.clock()
             self.adapter.step(wall_dt)
             self.adapter.heartbeat()
-            raw = self.adapter.state()
+            if self.sensors is not None:
+                self.sensors.poll()
+            raw = self._robot_state()
 
             # The robot's own condition comes first.
             estopped = bool(raw.get("estop", {}).get("engaged"))
@@ -593,14 +612,43 @@ class Runtime:
                 teleop.update({"holding": True, "linear": 0.0, "angular": 0.0, "reason": "no fresh operator command (deadman)"})
                 self._event("teleop-deadman", "info", "No fresh operator command: holding position.")
 
+            self._watch_obstacles()
             self._advance(now)
-            self._state = self._compose(self.adapter.state())
+            self._state = self._compose(self._robot_state())
             self._record("on_state", self._state)
+
+    def _watch_obstacles(self) -> None:
+        """A protective stop from the proximity sensors, behind the robot's own planner (which should have stopped first).
+
+        While the base drives forward on a mission or under manual control, an obstacle
+        inside the stop distance, or a required sensor that stops reporting, ends the
+        motion through the same path as every other stop: the mission is aborted and
+        the adapter told to hold. It never commands a speed of its own.
+        """
+        mission = self._active
+        driving = mission is not None and mission.status != "paused" and mission.capability in MOTION
+        teleop = self._teleop
+        manual = teleop is not None and not teleop["holding"]
+        if not driving and not manual:
+            return
+        state = self._robot_state()
+        if ((state.get("velocity") or {}).get("linear") or 0.0) <= 0.01:
+            return
+        allowed, near = self.safety.obstacle_cap(state, float(state["velocity"]["linear"]))
+        reason = near if allowed == 0.0 else self.safety.sensor_problem(state)
+        if not reason:
+            return
+        self._event("obstacle-stop", "warning", f"Protective stop: {reason}.")
+        if driving:
+            self._abort(f"The robot stopped by itself: {reason}.")
+        if manual:
+            teleop.update({"holding": True, "linear": 0.0, "angular": 0.0, "reason": reason})
+        self.adapter.hold()
 
     def _advance(self, now: float) -> None:
         stopping = self._stopping
         if stopping is not None:
-            velocity = self.adapter.state().get("velocity") or {}
+            velocity = self._robot_state().get("velocity") or {}
             speed, turn = abs(velocity.get("linear") or 0.0), abs(velocity.get("angular") or 0.0)
             # Standing still means measured still, and staying so for a moment: not "almost stopped".
             if speed <= 0.01 and turn <= 0.02:
@@ -609,7 +657,7 @@ class Runtime:
                 self._still_since = 0.0
             if self._still_since and now - self._still_since >= 0.3:
                 self._stopping = None
-                self._state = self._compose(self.adapter.state())
+                self._state = self._compose(self._robot_state())
                 self._finish(stopping, "succeeded", result={"stopped": True, "speed": round(speed, 3)})
             elif now > self._stop_deadline:
                 self._stopping = None
@@ -621,7 +669,7 @@ class Runtime:
             return self._abort("The mission ran out of time; the robot stopped.", "timed-out")
         status = self.adapter.navigation_status()
         if status.state == "succeeded":
-            state = self.adapter.state()
+            state = self._robot_state()
             if mission.capability == "inspect_area":
                 lidar = (state.get("sensors") or {}).get("lidar") or {}
                 mission.visited.append({"reached": True, "pose": state.get("pose"), "nearestObstacleM": lidar.get("minRange"), "nearestBearingDeg": lidar.get("minBearingDeg")})
