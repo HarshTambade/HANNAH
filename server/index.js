@@ -1355,6 +1355,8 @@ async function startServer() {
     const mtlsApp = express();
     mtlsApp.use("/api", requireClientCertificate({ trust: deviceTrust, database: getDatabase, matchHeader: "x-hannah-robot" }));
     mtlsApp.use("/api", createRobotDeviceRouter({ robotics: () => operator.robotics }));
+    // Black box uploads come over the same link: an account that requires mTLS refuses them anywhere else.
+    mtlsApp.use("/api", createBlackBoxDeviceRouter({ robotics: () => operator.robotics, blackbox: () => operator.blackbox }));
     createMtlsServer(mtlsApp, { key: process.env.HANNAH_DEVICE_MTLS_KEY.replace(/\\n/g, "\n"), cert: process.env.HANNAH_DEVICE_MTLS_CERT.replace(/\\n/g, "\n") })
       .listen(mtlsPort, host, () => console.log(`HANNAH robot mTLS link listening on https://${host}:${mtlsPort}`))
       .on("error", (error) => console.error(`The robot mTLS listener could not start (${error.code || error.name}).`));
