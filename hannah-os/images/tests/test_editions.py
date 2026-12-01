@@ -723,7 +723,8 @@ def test_adrs_are_decisions():
     names = sorted(p.name for p in adr.glob("*.md"))
     assert names == ["0001-linux-foundation.md", "0002-image-builder-mkosi.md", "0003-ubuntu-core-26.md", "0004-yocto.md",
                      "0005-robot-os-moves-to-ubuntu-26.04.md", "0006-desktop-shell.md", "0007-privileged-operation-broker.md",
-                     "0008-application-packaging.md", "0009-editions.md"]
+                     "0008-application-packaging.md", "0009-editions.md", "0010-vendor-bsp-and-firmware.md",
+                     "0011-ros2-lyrical.md"]
     for name in names:
         text = (adr / name).read_text()
         assert text.startswith(f"# ADR {name[:4]}: ")

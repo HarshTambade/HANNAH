@@ -147,6 +147,8 @@ From 2026-11-29 HANNAH OS also means the whole operating system: an installable,
 
 The web app, server, mobile apps and SDK stay what they are and become interfaces to this platform: the server is the cloud (or self-hosted) control plane, the desktop app is the OS's AI interface, the phone is a companion, and the SDK is how developers extend it.
 
+Where each existing component runs and how it reaches the broker and the Intelligence Service: [docs/architecture/HANNAH_OS_INTEGRATION.md](../docs/architecture/HANNAH_OS_INTEGRATION.md).
+
 ### How a request to the operating system travels
 
 ```
