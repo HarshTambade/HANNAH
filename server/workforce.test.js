@@ -613,6 +613,13 @@ test("the terminal's find stays inside the workspace, and HTML artifacts can't r
     const escaped = await run(args);
     assert.equal(escaped.status, 400, `${args.join(" ")} -> ${JSON.stringify(escaped.body)}`);
   }
+  // Path arguments are checked relative to the working directory the command runs in, not the workspace's top.
+  assert.equal((await state.alice.put(`/workforce/computers/${state.computer.id}/files`, { path: "sub/only-here.txt", content: "in sub" })).status, 200);
+  const inSub = await state.alice.post(`/workforce/computers/${state.computer.id}/terminal`, { command: "cat", args: ["only-here.txt"], cwd: "sub" });
+  assert.equal(inSub.status, 200, JSON.stringify(inSub.body));
+  assert.equal(inSub.body.result.stdout, "in sub");
+  const notInSub = await state.alice.post(`/workforce/computers/${state.computer.id}/terminal`, { command: "cat", args: ["notes.txt"], cwd: "sub" });
+  assert.equal(notInSub.status, 404, "notes.txt exists at the top, not in sub, so it isn't what cat would read");
 
   const page = await state.alice.post("/workforce/artifacts", { name: "report.html", type: "text/html", content: "<h1>Report</h1><script>fetch('/api/workforce/approvals')</script>" });
   assert.equal(page.status, 201, JSON.stringify(page.body));
