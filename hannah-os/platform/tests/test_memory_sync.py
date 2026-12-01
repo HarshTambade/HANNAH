@@ -1,14 +1,23 @@
-"""Memory storage modes, against a fake HANNAH server that speaks server/cloud-sync.js's /api/sync/memory."""
+"""Memory storage modes, against a fake HANNAH server that speaks server/cloud-sync.js's /api/sync/memory.
+
+The AES-256-GCM tests need the cryptography package (python3-cryptography) and are skipped without it. The sync
+protocol and merge tests run everywhere: where cryptography is missing they use a test-only stand-in cipher.
+"""
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 import threading
 import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
 from fakes import Env
 from hannah_os import rpc
@@ -84,6 +93,55 @@ class FakeSyncServer:
         self.httpd.server_close()
 
 
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+except ImportError:  # the crypto tests are skipped; the protocol tests use the stand-in below
+    AESGCM = None
+
+needs_cryptography = unittest.skipUnless(AESGCM, "the cryptography package isn't installed here (python3-cryptography)")
+
+
+class StandInAESGCM:
+    """TEST DOUBLE ONLY, never shipped: AESGCM's interface (keyed, authenticated) so the sync protocol and merge
+    logic run on machines without the cryptography package. Production code only ever uses cryptography's AESGCM."""
+
+    def __init__(self, key):
+        self.key = key
+
+    def _pad(self, iv, n):
+        out = b""
+        while len(out) < n:
+            out += hashlib.sha256(self.key + iv + len(out).to_bytes(4, "big")).digest()
+        return out[:n]
+
+    def encrypt(self, iv, data, aad):
+        ct = bytes(a ^ b for a, b in zip(data, self._pad(iv, len(data))))
+        return ct + hmac.new(self.key, iv + ct, hashlib.sha256).digest()[:16]
+
+    def decrypt(self, iv, data, aad):
+        ct, tag = data[:-16], data[-16:]
+        if not hmac.compare_digest(tag, hmac.new(self.key, iv + ct, hashlib.sha256).digest()[:16]):
+            raise ValueError("InvalidTag")
+        return bytes(a ^ b for a, b in zip(ct, self._pad(iv, len(ct))))
+
+
+CIPHER = AESGCM or StandInAESGCM
+
+# The client's encryptForSync (client/src/services/SyncService.ts), run once in Node's WebCrypto with a fixed salt
+# (bytes 1..16) and IV (bytes 0xa0..0xab): the envelope every HANNAH client reads and writes.
+VECTOR_PASSPHRASE = "correct horse battery staple"
+VECTOR_KEY_HEX = "5c837843e743497215de10d525da4ebd495bde7152dc65d2fa0ef034c36c762b"
+VECTOR_VALUE = {"version": 1, "memories": [{"uid": "0123456789abcdef0123456789abcdef", "workspace": "default", "kind": "preference",
+                                            "text": "I prefer dark mode", "source": "user", "created": 1700000000, "meta": {}}],
+                "forgotten": {}}
+VECTOR = {"v": 1, "alg": "AES-256-GCM", "kdf": "PBKDF2-SHA-256", "iterations": 310000, "salt": "AQIDBAUGBwgJCgsMDQ4PEA==",
+          "iv": "oKGio6Slpqeoqaqr",
+          "ciphertext": "xEXSw2vl3opesMhJ+ORT4zhFX45bmfoEVAgfHb0H6RcfcW+gck0+D65EnIhMh0k2u8qw4bqJnXMgIel1+yPrKwH2YM6s4evnqt2UVo0HWu"
+                        "ukD1vKwuBrimk1E1Ls9IdKTORwZYw0K8rIxXDn5OxjAHhd3QXLNK+vx0h/nw86tjYZrbeHy7ppla4g3Vbkz8VLqb+yOJWhQIi3fTiW"
+                        "qlDIJDRopzkUGSl5r9vJ5fC4fFuiorjUD2IMENBKRxcEBiIQcOAPCXFZfqo33aqoM7YHPAbpYDtAENHMhQ=="}
+CLIENT_FIELDS = {"v", "alg", "kdf", "iterations", "salt", "iv", "ciphertext"}   # SyncService.ts EncryptedEnvelope
+
+
 class Device:
     def __init__(self, tmp, name, storage, server=None, key_path=None, **extra):
         self.memory = Memory(os.path.join(tmp, name, "mem.sqlite"))
@@ -92,34 +150,91 @@ class Device:
             section["server"] = {"endpoint": server.url, "token": server.token}
         self.config = {"memory": section}
         redactor = Redactor(usernames=["alice"], hostnames=["alice-laptop"], homes=["/home/alice"])
-        self.storage = MemoryStorage(self.memory, self.config, redactor, key_path=key_path or os.path.join(tmp, name, "sync.key"))
+        self.storage = MemoryStorage(self.memory, self.config, redactor, key_path=key_path or os.path.join(tmp, name, "sync.key"),
+                                     cipher=CIPHER)
 
 
-class EncryptionTest(unittest.TestCase):
-    def test_round_trip_and_tampering(self):
-        key, other = os.urandom(32), os.urandom(32)
-        blob = memory_sync.encrypt(key, b"I prefer dark mode" * 10)
-        self.assertNotIn("dark", blob)
-        self.assertEqual(memory_sync.decrypt(key, blob), b"I prefer dark mode" * 10)
-        self.assertNotEqual(memory_sync.encrypt(key, b"x"), memory_sync.encrypt(key, b"x"))     # a fresh nonce each time
-        with self.assertRaises(SyncError):
-            memory_sync.decrypt(other, blob)
-        envelope = json.loads(blob)
-        envelope["ct"] = envelope["ct"][:-4] + ("AAAA" if envelope["ct"][-4:] != "AAAA" else "BBBB")
-        with self.assertRaises(SyncError):
-            memory_sync.decrypt(key, json.dumps(envelope))
-        with self.assertRaises(SyncError):
-            memory_sync.decrypt(key, "plain text")
-        self.assertRegex(memory_sync.sync_id(key), r"\Ahos-[0-9a-f]{40}\Z")
+class ClientEnvelopeTest(unittest.TestCase):
+    def test_key_derivation_and_field_names_match_the_client(self):
+        salt = base64.b64decode(VECTOR["salt"])
+        self.assertEqual(memory_sync.derive_key(VECTOR_PASSPHRASE, salt, VECTOR["iterations"]).hex(), VECTOR_KEY_HEX)
+        envelope = memory_sync.encrypt(VECTOR_PASSPHRASE, VECTOR_VALUE, cipher=CIPHER, salt=salt, iv=base64.b64decode(VECTOR["iv"]))
+        self.assertEqual(set(envelope), CLIENT_FIELDS)
+        same = ("v", "alg", "kdf", "iterations", "salt", "iv")
+        self.assertEqual({k: envelope[k] for k in same}, {k: VECTOR[k] for k in same})
 
-    def test_the_key_is_private_and_reused(self):
+    @needs_cryptography
+    def test_decrypts_the_clients_envelope_and_produces_the_same_bytes(self):
+        self.assertEqual(memory_sync.decrypt(VECTOR_PASSPHRASE, VECTOR), VECTOR_VALUE)
+        again = memory_sync.encrypt(VECTOR_PASSPHRASE, VECTOR_VALUE, salt=base64.b64decode(VECTOR["salt"]),
+                                    iv=base64.b64decode(VECTOR["iv"]))
+        self.assertEqual(again, VECTOR)                                 # byte for byte what the client makes
+
+    @needs_cryptography
+    def test_round_trip_wrong_passphrase_and_tampering(self):
+        envelope = memory_sync.encrypt("a long passphrase", {"text": "I prefer dark mode"})
+        self.assertNotIn("dark", json.dumps(envelope))
+        self.assertEqual(memory_sync.decrypt("a long passphrase", envelope), {"text": "I prefer dark mode"})
+        self.assertNotEqual(memory_sync.encrypt("a long passphrase", 1)["iv"], memory_sync.encrypt("a long passphrase", 1)["iv"])
+        with self.assertRaises(SyncError):
+            memory_sync.decrypt("another passphrase", envelope)
+        raw = bytearray(base64.b64decode(envelope["ciphertext"]))
+        raw[0] ^= 1
+        with self.assertRaises(SyncError):
+            memory_sync.decrypt("a long passphrase", dict(envelope, ciphertext=base64.b64encode(bytes(raw)).decode()))
+        with self.assertRaises(SyncError):
+            memory_sync.decrypt(VECTOR_PASSPHRASE, dict(VECTOR, iv=base64.b64encode(b"\xa0" * 12).decode()))
+
+    def test_envelopes_that_arent_ours_or_are_weakened_are_refused(self):
+        for bad in ("plain text", {"v": 2}, dict(VECTOR, alg="HS256"), dict(VECTOR, kdf="MD5"),
+                    dict(VECTOR, iterations=1000), dict(VECTOR, iv="AAAA"), dict(VECTOR, ciphertext="%%%")):
+            with self.assertRaises(SyncError):
+                memory_sync.decrypt(VECTOR_PASSPHRASE, bad, cipher=CIPHER)
+        with self.assertRaises(SyncError):
+            memory_sync.encrypt("short", {}, cipher=CIPHER)
+
+    def test_without_the_cryptography_package_cloud_is_refused_and_local_private_work(self):
+        tmp = tempfile.mkdtemp()
+        server = FakeSyncServer()
+        try:
+            with mock.patch.dict(sys.modules, {"cryptography": None, "cryptography.hazmat.primitives.ciphers.aead": None}):
+                with self.assertRaises(SyncError) as caught:
+                    memory_sync.encrypt("a long passphrase", {})
+                self.assertIn("install python3-cryptography", str(caught.exception))
+                for mode in ("cloud", "hybrid"):
+                    device = Device(tmp, mode, mode, server)
+                    device.memory.remember("I prefer dark mode", "preference")
+                    device.storage._cipher = None                       # the real lookup, which fails
+                    with self.assertRaises(SyncError) as caught:
+                        device.storage.sync()
+                    self.assertIn("install python3-cryptography", str(caught.exception))
+                    self.assertIn("install python3-cryptography", device.storage.status()["problem"])
+                    self.assertFalse(os.path.exists(device.storage.key_path))
+                self.assertEqual(server.requests, [])                    # refused before anything was sent
+                local = Device(tmp, "local", "local", server)
+                local.memory.remember("I prefer dark mode", "preference")
+                self.assertFalse(local.storage.sync()["synced"])
+                private = Device(tmp, "private", "private", exportPath=os.path.join(tmp, "copy"))
+                private.storage._cipher = None
+                private.memory.remember("I prefer dark mode", "preference")
+                self.assertTrue(private.storage.sync()["exported"].endswith("hannah-memory.json"))
+        finally:
+            server.close()
+            shutil.rmtree(tmp)
+
+    def test_the_passphrase_file_is_private_and_reused(self):
         tmp = tempfile.mkdtemp()
         try:
             path = os.path.join(tmp, "k", "memory-sync.key")
-            self.assertIsNone(memory_sync.load_key(path, create=False))
-            key = memory_sync.load_key(path)
+            self.assertIsNone(memory_sync.load_passphrase(path, create=False))
+            passphrase = memory_sync.load_passphrase(path)
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
-            self.assertEqual(memory_sync.load_key(path), key)
+            self.assertEqual(memory_sync.load_passphrase(path), passphrase)
+            self.assertRegex(memory_sync.sync_id(passphrase), r"\Ahos-[0-9a-f]{40}\Z")
+            with open(path, "w") as handle:
+                handle.write("short\n")
+            with self.assertRaises(SyncError):
+                memory_sync.load_passphrase(path)
         finally:
             shutil.rmtree(tmp)
 
@@ -197,9 +312,10 @@ class StorageModesTest(unittest.TestCase):
         phone.memory.remember("asked: reboot -> done", "activity")
         phone.memory.remember("The laptop has 16 GB RAM", "system")
         self.assertEqual(phone.storage.sync()["pushed"], 1)
-        key = memory_sync.load_key(phone.storage.key_path)
-        blob = next(iter(self.server.store.values()))["blob"]
-        shared = json.loads(memory_sync.decrypt(key, blob))
+        passphrase = memory_sync.load_passphrase(phone.storage.key_path)
+        envelope = json.loads(next(iter(self.server.store.values()))["blob"])
+        self.assertEqual(set(envelope), CLIENT_FIELDS)
+        shared = memory_sync.decrypt(passphrase, envelope, cipher=CIPHER)
         self.assertEqual([m["text"] for m in shared["memories"]], ["I prefer dark mode"])
 
     def test_a_copy_made_with_another_key_is_never_overwritten(self):
@@ -207,12 +323,12 @@ class StorageModesTest(unittest.TestCase):
         a.memory.remember("I prefer dark mode", "preference")
         a.storage.sync()
         sync_id = next(iter(self.server.store))
-        self.server.store[sync_id]["blob"] = memory_sync.encrypt(os.urandom(32), b"{}")
+        self.server.store[sync_id]["blob"] = json.dumps(memory_sync.encrypt("someone else's passphrase", {}, cipher=CIPHER))
         before = dict(self.server.store[sync_id])
         posts = len([r for r in self.server.requests if r[0] == "POST"])
         with self.assertRaises(SyncError) as caught:
             a.storage.sync()
-        self.assertIn("doesn't open with this device's key", str(caught.exception))
+        self.assertIn("doesn't open with this device's sync passphrase", str(caught.exception))
         self.assertEqual(self.server.store[sync_id], before)
         self.assertEqual(len([r for r in self.server.requests if r[0] == "POST"]), posts)
         self.assertFalse(a.storage.status()["last"]["ok"])
@@ -261,6 +377,7 @@ class ServiceAndConfigTest(unittest.TestCase):
         env = Env(config={"memory": {"storage": "cloud", "autoSync": False, "server": {"endpoint": server.url, "token": "acct-key"}}})
         try:
             env.intelligence.storage.key_path = os.path.join(env.tmp, "sync.key")
+            env.intelligence.storage._cipher = CIPHER
             table = handlers(env.intelligence, env.memory)
             ctx = rpc.Context(peer=rpc.PeerCredentials(os.getuid(), os.getgid(), os.getpid()), server=None)
             table["memory.remember"](ctx, {"text": "I prefer dark mode", "kind": "preference"})

@@ -29,27 +29,36 @@ answers {blob, version} or 404; POST /api/sync/memory {syncId, blob, version}
 stores the blob, and answers 409 when the version is older than what it holds.
 The server only ever sees the blob, which is encrypted here:
 
-    key        32 random bytes in ~/.local/share/hannah/memory-sync.key (0600),
-               made on the first sync and never sent anywhere
-    syncId     "hos-" + HMAC-SHA256(key, "hannah-memory-sync/id"), so the id
-               reveals nothing and only this key's holder can find the blob
-    blob       JSON {"v": 1, "alg": "HS256-CTR+HS256", "nonce", "ct", "tag"}:
-               the plaintext XORed with HMAC-SHA256(encKey, nonce || counter)
-               blocks, then HMAC-SHA256(macKey, header || nonce || ct) over the
-               ciphertext (encrypt-then-MAC); encKey and macKey are derived
-               from the key with HMAC. Standard library only, so it runs on
-               every edition.
+    passphrase the sync passphrase, in ~/.local/share/hannah/memory-sync.key
+               (0600). A random one is made on the first sync; put your own
+               there to share the copy with other HANNAH clients. It is never
+               sent anywhere.
+    syncId     "hos-" + hex(PBKDF2-SHA-256(passphrase, "hannah-memory-sync/id",
+               310,000 iterations, 20 bytes)): reveals nothing, and is as slow
+               to guess from as the encryption key itself
+    blob       the JSON envelope every HANNAH client uses
+               (client/src/services/SyncService.ts encryptForSync):
+               {"v": 1, "alg": "AES-256-GCM", "kdf": "PBKDF2-SHA-256",
+                "iterations": 310000, "salt", "iv", "ciphertext"} with base64
+               salt (16 bytes), iv (12 bytes) and ciphertext (with the GCM tag
+               appended, as WebCrypto does); the key is PBKDF2-SHA-256 of the
+               passphrase with a fresh salt and IV for every upload, and the
+               plaintext is the JSON memory set.
+
+AES-256-GCM comes from the `cryptography` package (python3-cryptography),
+imported only when cloud or hybrid storage syncs. Without it those modes are
+refused with a message saying to install it; there is no weaker fallback.
+local and private storage never need it.
 
 A sync pulls the server copy, decrypts and merges it (new memories are added,
 forgotten ones are forgotten here too; memory.Memory.apply_remote), then
-uploads the merged set. A blob that doesn't decrypt with this device's key is
-never overwritten.
+uploads the merged set. A blob that doesn't decrypt with this device's
+passphrase is never overwritten.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import json
 import logging
 import os
@@ -67,8 +76,13 @@ log = logging.getLogger("hannah_os.memory_sync")
 
 STORAGE_MODES = ("local", "private", "cloud", "hybrid")
 HYBRID_KINDS = ("preference", "project", "application", "workflow", "agent")
-ALGORITHM = "HS256-CTR+HS256"
-HEADER = b"hannah-memory-sync/1"
+ALGORITHM = "AES-256-GCM"
+KDF = "PBKDF2-SHA-256"
+ITERATIONS = 310_000                      # the client's ITERATIONS
+MIN_ITERATIONS, MAX_ITERATIONS = 100_000, 10_000_000
+MIN_PASSPHRASE = 8                        # the client refuses shorter ones too
+NEED_CRYPTOGRAPHY = ("Cloud and hybrid memory storage encrypt with AES-256-GCM from the cryptography package, "
+                     "which isn't installed; install python3-cryptography (or set memory.storage to local or private).")
 MAX_BLOB = 2 * 1024 * 1024   # the server's limit (cloud-sync.js MAX_BLOB_BYTES)
 EXPORT_FILE = "hannah-memory.json"
 
@@ -79,45 +93,67 @@ class SyncError(Exception):
 
 # --- encryption ------------------------------------------------------------------
 
-def _derive(key: bytes, label: str) -> bytes:
-    return hmac.new(key, f"hannah-memory-sync/{label}".encode(), hashlib.sha256).digest()
-
-
-def _keystream_xor(enc_key: bytes, nonce: bytes, data: bytes) -> bytes:
-    out = bytearray(len(data))
-    for block in range(0, (len(data) + 31) // 32):
-        pad = hmac.new(enc_key, nonce + block.to_bytes(8, "big"), hashlib.sha256).digest()
-        start = block * 32
-        chunk = data[start:start + 32]
-        out[start:start + len(chunk)] = bytes(a ^ b for a, b in zip(chunk, pad))
-    return bytes(out)
-
-
-def encrypt(key: bytes, plaintext: bytes) -> str:
-    nonce = secrets.token_bytes(16)
-    ct = _keystream_xor(_derive(key, "enc"), nonce, plaintext)
-    tag = hmac.new(_derive(key, "mac"), HEADER + nonce + ct, hashlib.sha256).digest()
-    b64 = lambda raw: base64.b64encode(raw).decode("ascii")
-    return json.dumps({"v": 1, "alg": ALGORITHM, "nonce": b64(nonce), "ct": b64(ct), "tag": b64(tag)}, separators=(",", ":"))
-
-
-def decrypt(key: bytes, blob: str) -> bytes:
+def aesgcm():
+    """cryptography's AESGCM class, imported only when needed; SyncError when the package isn't installed."""
     try:
-        envelope = json.loads(blob)
-        if envelope.get("v") != 1 or envelope.get("alg") != ALGORITHM:
-            raise ValueError("unknown format")
-        nonce, ct, tag = (base64.b64decode(envelope[name], validate=True) for name in ("nonce", "ct", "tag"))
-    except (ValueError, TypeError, KeyError, AttributeError):
-        raise SyncError("The server copy isn't a HANNAH OS encrypted memory blob, so it was left alone.") from None
-    expected = hmac.new(_derive(key, "mac"), HEADER + nonce + ct, hashlib.sha256).digest()
-    if len(nonce) != 16 or not hmac.compare_digest(expected, tag):
-        raise SyncError("The server copy doesn't open with this device's key (another key made it, or it was changed), "
-                        "so it was left alone and nothing was uploaded.")
-    return _keystream_xor(_derive(key, "enc"), nonce, ct)
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError:
+        raise SyncError(NEED_CRYPTOGRAPHY) from None
+    return AESGCM
 
 
-def sync_id(key: bytes) -> str:
-    return "hos-" + _derive(key, "id").hex()[:40]
+def derive_key(passphrase: str, salt: bytes, iterations: int) -> bytes:
+    """The AES-256 key, exactly as the client's deriveKey: PBKDF2-SHA-256 over the UTF-8 passphrase."""
+    return hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, iterations, 32)
+
+
+def _b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode("ascii")
+
+
+def encrypt(passphrase: str, value: Any, iterations: int = ITERATIONS, cipher=None,
+            salt: Optional[bytes] = None, iv: Optional[bytes] = None) -> dict:
+    """The client's encryptForSync: an envelope dict (fresh salt and IV unless given, for test vectors)."""
+    if not isinstance(passphrase, str) or len(passphrase) < MIN_PASSPHRASE:
+        raise SyncError(f"The sync passphrase must be at least {MIN_PASSPHRASE} characters.")
+    cipher = cipher or aesgcm()
+    salt = salt if salt is not None else secrets.token_bytes(16)
+    iv = iv if iv is not None else secrets.token_bytes(12)
+    plaintext = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ciphertext = cipher(derive_key(passphrase, salt, iterations)).encrypt(iv, plaintext, None)
+    return {"v": 1, "alg": ALGORITHM, "kdf": KDF, "iterations": iterations, "salt": _b64(salt), "iv": _b64(iv),
+            "ciphertext": _b64(ciphertext)}
+
+
+def decrypt(passphrase: str, envelope: Any, cipher=None) -> Any:
+    """The client's decryptFromSync. SyncError for anything that isn't an envelope, a wrong passphrase or a changed byte."""
+    cipher = cipher or aesgcm()
+    try:
+        if not isinstance(envelope, dict) or envelope.get("v") != 1 or envelope.get("alg") != ALGORITHM:
+            raise ValueError("not an envelope")
+        if envelope.get("kdf", KDF) != KDF:
+            raise ValueError("unknown kdf")
+        iterations = envelope.get("iterations")
+        if not isinstance(iterations, int) or isinstance(iterations, bool) or not MIN_ITERATIONS <= iterations <= MAX_ITERATIONS:
+            raise ValueError("iterations out of range")
+        salt, iv, ciphertext = (base64.b64decode(envelope[name], validate=True) for name in ("salt", "iv", "ciphertext"))
+        if not salt or len(iv) != 12 or len(ciphertext) < 16:
+            raise ValueError("bad sizes")
+    except (ValueError, TypeError, KeyError):
+        raise SyncError("The server copy isn't a HANNAH encrypted sync envelope, so it was left alone.") from None
+    try:
+        plain = cipher(derive_key(passphrase, salt, iterations)).decrypt(iv, ciphertext, None)
+    except Exception:  # cryptography raises InvalidTag; anything else here is the same failure
+        raise SyncError("The server copy doesn't open with this device's sync passphrase (another passphrase made it, "
+                        "or it was changed), so it was left alone and nothing was uploaded.") from None
+    try:
+        return json.loads(plain.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise SyncError("The server copy decrypted to something that isn't JSON; it was left alone.") from None
+
+
+def sync_id(passphrase: str) -> str:
+    return "hos-" + hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), b"hannah-memory-sync/id", ITERATIONS, 20).hex()
 
 
 def default_key_path() -> str:
@@ -125,26 +161,25 @@ def default_key_path() -> str:
     return os.path.join(data_home, "hannah", "memory-sync.key")
 
 
-def load_key(path: str, create: bool = True) -> Optional[bytes]:
-    """The device's sync key; made (0600, O_EXCL) on first use when `create`."""
+def load_passphrase(path: str, create: bool = True) -> Optional[str]:
+    """The sync passphrase from its 0600 file; a random one is made (O_EXCL) on first use when `create`."""
     try:
-        with open(path, "rb") as handle:
-            raw = handle.read().strip()
-        key = bytes.fromhex(raw.decode("ascii"))
-        if len(key) != 32:
-            raise ValueError("wrong length")
-        return key
+        with open(path, encoding="utf-8") as handle:
+            passphrase = handle.read().strip()
+        if len(passphrase) < MIN_PASSPHRASE:
+            raise ValueError(f"it is shorter than {MIN_PASSPHRASE} characters")
+        return passphrase
     except FileNotFoundError:
         if not create:
             return None
     except (OSError, ValueError, UnicodeDecodeError) as error:
-        raise SyncError(f"The memory sync key at {path} can't be read ({error}); move it aside to make a new one.") from None
+        raise SyncError(f"The sync passphrase file {path} can't be used ({error}).") from None
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    key = secrets.token_bytes(32)
+    passphrase = secrets.token_hex(32)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as handle:
-        handle.write(key.hex() + "\n")
-    return key
+        handle.write(passphrase + "\n")
+    return passphrase
 
 
 # --- the storage setting ---------------------------------------------------------------
@@ -178,16 +213,26 @@ class MemoryStorage:
     """The storage mode for one user's Memory: exports, and the encrypted server sync."""
 
     def __init__(self, memory: Memory, config: Optional[dict] = None, redactor=None, key_path: Optional[str] = None,
-                 opener: Optional[Callable[..., Any]] = None, timeout: float = 15.0):
+                 opener: Optional[Callable[..., Any]] = None, timeout: float = 15.0, cipher=None):
         self.memory = memory
         self.config = settings(config)
         self.redactor = redactor
         self.key_path = key_path or default_key_path()
         self.opener = opener or urllib.request.urlopen
         self.timeout = timeout
+        self._cipher = cipher        # an AESGCM-compatible class; None: cryptography's, imported when syncing
+        self._ids: Dict[str, str] = {}
         self.last: Optional[dict] = None
         self._sync_lock = threading.Lock()
         self.thread: Optional[threading.Thread] = None
+
+    def cipher(self):
+        return self._cipher or aesgcm()
+
+    def _sync_id(self, passphrase: str) -> str:
+        if passphrase not in self._ids:
+            self._ids = {passphrase: sync_id(passphrase)}
+        return self._ids[passphrase]
 
     @property
     def mode(self) -> str:
@@ -203,13 +248,15 @@ class MemoryStorage:
                "server": server.get("endpoint") if self.syncs else None, "autoSync": self.config["autoSync"],
                "last": self.last}
         if self.syncs:
-            key = None
+            passphrase = None
             try:
-                key = load_key(self.key_path, create=False)
+                self.cipher()
+                passphrase = load_passphrase(self.key_path, create=False)
             except SyncError as error:
                 out["problem"] = str(error)
-            out["syncId"] = sync_id(key) if key else None
-            out["keyPath"] = self.key_path
+            out["encryption"] = f"{ALGORITHM}, {KDF} ({ITERATIONS} iterations)"
+            out["syncId"] = self._sync_id(passphrase) if passphrase else None
+            out["passphrasePath"] = self.key_path
         return out
 
     # --- private: a copy in a place the person chose --------------------------------
@@ -287,26 +334,28 @@ class MemoryStorage:
         return result
 
     def _sync_server(self) -> dict:
+        cipher = self.cipher()       # refused before anything else when cryptography isn't installed
         base = _check_endpoint(self.config["server"].get("endpoint"))
-        key = load_key(self.key_path, create=True)
+        passphrase = load_passphrase(self.key_path, create=True)
         for attempt in range(2):
-            result = self._round(base, key)
+            result = self._round(base, passphrase, cipher)
             if result is not None:
                 return result
         raise SyncError("Another device kept saving its copy at the same time; try the sync again.")
 
-    def _round(self, base: str, key: bytes) -> Optional[dict]:
+    def _round(self, base: str, passphrase: str, cipher) -> Optional[dict]:
         """Pull, merge, push. None when the server says another copy was saved in between (409)."""
-        ident = sync_id(key)
+        ident = self._sync_id(passphrase)
         url = f"{base}/api/sync/memory"
         status, payload = self._request("GET", f"{url}?{urllib.parse.urlencode({'syncId': ident})}")
         remote_version = int(payload.get("version") or 0) if status == 200 and isinstance(payload.get("version"), (int, float)) else 0
         merged = {"added": 0, "removed": 0, "skipped": 0}
         if status == 200 and isinstance(payload.get("blob"), str):
             try:
-                remote = json.loads(decrypt(key, payload["blob"]).decode("utf-8"))
-            except (ValueError, UnicodeDecodeError):
-                raise SyncError("The server copy decrypted to something that isn't a memory set; it was left alone.") from None
+                envelope = json.loads(payload["blob"])
+            except ValueError:
+                raise SyncError("The server copy isn't a HANNAH encrypted sync envelope, so it was left alone.") from None
+            remote = decrypt(passphrase, envelope, cipher)
             if not isinstance(remote, dict):
                 raise SyncError("The server copy isn't a memory set; it was left alone.")
             memories = remote.get("memories") if isinstance(remote.get("memories"), list) else []
@@ -319,8 +368,8 @@ class MemoryStorage:
         state = self.memory.sync_state()
         shared = [{k: item[k] for k in ("uid", "workspace", "kind", "text", "source", "created", "meta")}
                   for item in state["memories"] if self._shareable(item)]
-        plaintext = json.dumps({"version": 1, "memories": shared, "forgotten": state["forgotten"]}, separators=(",", ":")).encode()
-        blob = encrypt(key, plaintext)
+        envelope = encrypt(passphrase, {"version": 1, "memories": shared, "forgotten": state["forgotten"]}, cipher=cipher)
+        blob = json.dumps(envelope, separators=(",", ":"))
         if len(blob.encode()) > MAX_BLOB:
             raise SyncError("The encrypted memory set is larger than the server's 2 MB limit; forget some memories first.")
         version = max(int(time.time() * 1000), remote_version + 1)
