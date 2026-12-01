@@ -125,6 +125,8 @@ function createDeviceAccountRouter({ devices, engine, manuals = null }) {
   router.delete("/devices/automations/:id", anyAccount(async (req, res, db, account) => run(req, res, db, account, "hardware.delete_automation", { automation: req.params.id }, "Automation removed from the Devices screen")));
   if (manuals) manuals(router, { json, person, anyAccount });
   router.get("/devices", anyAccount(async (_req, res, db, account) => res.json({ devices: await devices.listDevices(db, account.id) })));
+  // Before /devices/:id, which would otherwise take "publishers" for a device id.
+  router.get("/devices/publishers", anyAccount(async (_req, res, db, account) => res.json({ keys: await devices.listPublisherKeys(db, account.id) })));
   router.post("/devices", json, person(async (req, res, db, account) => res.status(201).json({ device: await devices.addDevice(db, account.id, req.body || {}) })));
   router.get("/devices/:id", anyAccount(async (req, res, db, account) => {
     const device = await devices.getDevice(db, account.id, req.params.id);
@@ -163,7 +165,6 @@ function createDeviceAccountRouter({ devices, engine, manuals = null }) {
     res.json({ removed: true });
   }));
   router.post("/hubs/:id/discover", json, person(async (req, res, db, account) => res.json(await devices.discover(db, account.id, req.params.id, req.body || {}, { requestedBy: "a signed-in person" }))));
-  router.get("/devices/publishers", anyAccount(async (_req, res, db, account) => res.json({ keys: await devices.listPublisherKeys(db, account.id) })));
   router.post("/devices/publishers", json, person(async (req, res, db, account) => res.status(201).json(await devices.addPublisherKey(db, account.id, req.body || {}))));
   router.delete("/devices/publishers/:keyId", person(async (req, res, db, account) => res.json(await devices.revokePublisherKey(db, account.id, req.params.keyId))));
   router.post("/devices/profiles/install", json, person(async (req, res, db, account) => res.status(201).json(await devices.installSignedProfile(db, account.id, req.body?.profile))));
