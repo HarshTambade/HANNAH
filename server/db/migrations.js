@@ -2149,6 +2149,62 @@ const MIGRATIONS = [
       "CREATE INDEX IF NOT EXISTS hannah_ops_audit_subject ON hannah_ops_audit (subject_id, at)",
     ],
   },
+  {
+    version: 39,
+    name: "Robot traffic reservations, robot package installs and the package revocation list",
+    // Traffic: the path segments, nodes and zones a robot asked to use on its
+    // map, for a time window; granted, waiting in the queue, or ended (with
+    // why). Packages: robot packages sent to a robot as a signed install
+    // command and what the robot answered, and the account's revocation list
+    // (a publisher key or a package hash). Every row belongs to one account.
+    // Additive; no existing row is changed.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS hannah_robot_traffic (
+        user_id TEXT NOT NULL REFERENCES hannah_users(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        robot_id TEXT NOT NULL,
+        map TEXT NOT NULL,
+        resources TEXT NOT NULL,
+        priority INTEGER NOT NULL,
+        plan_id TEXT,
+        status TEXT NOT NULL,
+        reason TEXT,
+        requested_at BIGINT NOT NULL,
+        granted_at BIGINT,
+        expires_at BIGINT,
+        window_ms BIGINT NOT NULL,
+        wait_until BIGINT NOT NULL,
+        ended_at BIGINT,
+        PRIMARY KEY (user_id, id)
+      )`,
+      "CREATE INDEX IF NOT EXISTS hannah_robot_traffic_map ON hannah_robot_traffic (user_id, map, status)",
+      `CREATE TABLE IF NOT EXISTS hannah_robot_package_installs (
+        user_id TEXT NOT NULL REFERENCES hannah_users(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        robot_id TEXT NOT NULL,
+        package_id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        package_hash TEXT NOT NULL,
+        key_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        command_id TEXT,
+        reason TEXT,
+        created_at BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        PRIMARY KEY (user_id, id)
+      )`,
+      "CREATE INDEX IF NOT EXISTS hannah_robot_package_installs_robot ON hannah_robot_package_installs (user_id, robot_id)",
+      "CREATE INDEX IF NOT EXISTS hannah_robot_package_installs_command ON hannah_robot_package_installs (command_id)",
+      `CREATE TABLE IF NOT EXISTS hannah_robot_package_revocations (
+        user_id TEXT NOT NULL REFERENCES hannah_users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        value TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        revoked_at BIGINT NOT NULL,
+        PRIMARY KEY (user_id, kind, value)
+      )`,
+    ],
+  },
 ];
 
 module.exports = { MIGRATIONS };

@@ -126,4 +126,4 @@ async function safeRequest(rawUrl, { method = "GET", headers = {}, body, timeout
   throw new Error("Too many redirects.");
 }
 
-module.exports = { RequestBlockedError, addressBlocked, checkUrl, safeRequest };
+module.exports = { RequestBlockedError, addressBlocked, checkUrl, guardedLookup, safeRequest };

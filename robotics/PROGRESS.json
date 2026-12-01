@@ -957,8 +957,20 @@
    "id": "7.5c",
    "stage": "7",
    "feature": "Traffic coordination between robots in motion",
-   "status": "NOT_STARTED",
-   "note": "A destination reservation exists; routes are not coordinated."
+   "status": "VERIFIED",
+   "note": "Implemented; unit and server tests only, never hardware-verified. Server coordinator: time-windowed reservations of path segments, nodes and zones per account and map; conflicts queue by plan priority then earliest request (or are refused with wait: false); window expiry, offline or removed robots release; wait-for cycles are broken by the lowest-ranked robot yielding. Grants permission to enter only; sends no motion; each robot's own safety chain still applies. Tested with a stand-in robot registry, not robots in motion.",
+   "where": [
+    "unit",
+    "server"
+   ],
+   "tests": [
+    "server/robotics.traffic.test.js",
+    "server/robotics.traffic.pglite.test.js"
+   ],
+   "files": [
+    "server/robotics/traffic.js",
+    "server/robotics/router.js"
+   ]
   },
   {
    "id": "7.6",
@@ -1091,8 +1103,21 @@
    "id": "D3b",
    "stage": "D",
    "feature": "Installing a package on a robot; marketplace listing; revocation list",
-   "status": "NOT_STARTED",
-   "note": "Installing code on a robot needs sandboxing that can't be tested without one."
+   "status": "VERIFIED",
+   "note": "Implemented; unit and server tests only, never hardware-verified. A verified robot package is sent as a signed Robot OS package.install command; the robot re-verifies it (Ed25519 with its own pinned keys, file hashes, revocation list) and stores the files. Revocation list (publisher key id or package hash) is sent to every robot as a signed package.revocations command; robots refuse revoked packages and report installed revoked ones. Installed code is stored, never run: no sandbox. The marketplace listing is the existing hardware-packages store.",
+   "where": [
+    "unit",
+    "server"
+   ],
+   "tests": [
+    "server/robotics.robot_packages.test.js",
+    "server/robotics.robot_packages.pglite.test.js",
+    "robot-os/tests/unit/test_robot_package.py"
+   ],
+   "files": [
+    "server/robotics/robot_package_install.js",
+    "robot-os/src/hannah_robot_os/updates/robot_package.py"
+   ]
   },
   {
    "id": "D4",

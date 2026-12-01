@@ -22,7 +22,8 @@
  *
  * What this is not: an installer. Nothing here copies code onto a robot or
  * runs it. Installing a driver on a physical robot is a decision for a person
- * after review, and that step is not built.
+ * after review; robot_package_install.js sends a verified package to a robot
+ * as a signed command, and the robot stores it without running it.
  */
 const crypto = require("node:crypto");
 const contract = require("./contract");

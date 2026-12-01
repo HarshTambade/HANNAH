@@ -33,6 +33,11 @@
  *   POST   /api/robotops/rollouts/:id/robots/:robot/rollback { reason }                               (person)
  *   POST   /api/robotops/rollouts/:id/cancel                                                          (person)
  *
+ *   GET    /api/robotops/robot-packages                  ?robot=   installs sent to robots and what each robot answered
+ *   POST   /api/robotops/robot-packages/install          { robotId, manifest, files: { path: base64 } } → a signed package.install command   (person)
+ *   GET    /api/robotops/robot-packages/revocations      the revocation list as robots receive it
+ *   POST   /api/robotops/robot-packages/revocations      { kind: "key" | "package", value, reason } → sent to every robot   (person)
+ *
  *   GET    /api/robotops/firmware
  *   POST   /api/robotops/firmware                        { robotId, packageId, request }              (person)
  *   GET    /api/robotops/firmware/:id
@@ -102,6 +107,11 @@ function createRobotOpsRouter({ robotops, simulator }) {
   router.post("/robotops/rollouts/:id/waves/:index/approve", json, person(async (req, res, db, account) => res.json({ rollout: await robotops.approveWave(db, account.id, account, req.params.id, req.params.index, body(req)) })));
   router.post("/robotops/rollouts/:id/robots/:robot/rollback", json, person(async (req, res, db, account) => res.json({ rollout: await robotops.rollbackTarget(db, account.id, account, req.params.id, req.params.robot, body(req)) })));
   router.post("/robotops/rollouts/:id/cancel", person(async (req, res, db, account) => res.json({ rollout: await robotops.cancelRollout(db, account.id, account, req.params.id) })));
+
+  router.get("/robotops/robot-packages", any(async (req, res, db, account) => res.json({ installs: await robotops.robotPackages.listInstalls(db, account.id, { robotId: req.query.robot }) })));
+  router.post("/robotops/robot-packages/install", json, person(async (req, res, db, account) => res.status(202).json(await robotops.robotPackages.install(db, account.id, account, { robotId: body(req).robotId, manifest: body(req).manifest, files: body(req).files }))));
+  router.get("/robotops/robot-packages/revocations", any(async (_req, res, db, account) => res.json({ revocations: await robotops.robotPackages.revocationList(db, account.id) })));
+  router.post("/robotops/robot-packages/revocations", json, person(async (req, res, db, account) => res.status(201).json(await robotops.robotPackages.revoke(db, account.id, account, { kind: body(req).kind, value: body(req).value, reason: body(req).reason }))));
 
   router.get("/robotops/firmware", any(async (_req, res, db, account) => res.json({ operations: await robotops.listFirmwareOps(db, account.id) })));
   router.post("/robotops/firmware", json, person(async (req, res, db, account) => res.status(201).json({ operation: await robotops.createFirmwareOp(db, account.id, account, body(req)) })));

@@ -31,6 +31,11 @@
  *   POST   /api/robots/:id/stop                { reason? } → the action's record and the stop mission; never needs approval
  *   GET    /api/robots/:id/telemetry           ?minutes=
  *   GET    /api/robots/:id/resources           ?hours= &task= &context=   edge resources report, history, model advice
+ *   GET    /api/robots/traffic                 ?map=   reservations granted and queued per map (traffic.js)
+ *   POST   /api/robots/traffic/reservations    { robotId, resources, windowMs?, priority?, planId?, wait?, waitMs? } → granted | waiting | refused
+ *   GET    /api/robots/traffic/reservations/:id   where it stands now (a robot polls this before entering)
+ *   POST   /api/robots/traffic/reservations/:id/release
+ *   POST   /api/robots/:id/traffic/release     everything the robot holds or waits for
  *
  * Starting a mission is not here: it is an action (POST /api/actions with
  * robots.navigate_to and so on), so it goes through the permission manager,
@@ -43,6 +48,7 @@ const contract = require("./contract");
 const fleet = require("./fleet");
 const plans = require("./plans");
 const safety = require("./safety");
+const { createTrafficCoordinator } = require("./traffic");
 const { missionText } = require("../actions/catalog/robots");
 const { outcomeText } = require("../actions/engine");
 const { resourcesView } = require("../edge/view");
@@ -120,8 +126,9 @@ function createRobotDeviceRouter({ robotics, enrollLimiter = null }) {
   return router;
 }
 
-function createRobotAccountRouter({ robotics, engine, robotOSEnvelopes = null, robotOSCommands = null, blackbox = null }) {
+function createRobotAccountRouter({ robotics, engine, robotOSEnvelopes = null, robotOSCommands = null, blackbox = null, traffic = null }) {
   const router = express.Router();
+  const coordinator = traffic || createTrafficCoordinator({ robotics });
   const json = express.json({ limit: "200kb" });
   const guard = ({ session = false } = {}) => (handler) => async (req, res) => {
     const account = res.locals.hannahAccount;
@@ -194,6 +201,17 @@ function createRobotAccountRouter({ robotics, engine, robotOSEnvelopes = null, r
     const rows = await db.query("SELECT id, robot_id, capability, status, ack_reason, issued_at, expires_at FROM hannah_robot_os_commands WHERE user_id = $1 ORDER BY issued_at DESC LIMIT $2", [account.id, Math.max(1, Math.min(200, Number(req.query.limit) || 50))]);
     res.json({ commands: (rows.rows || []).map((row) => ({ id: row.id, robotId: row.robot_id, capability: row.capability, status: row.status, ackReason: row.ack_reason || "", issuedAt: Number(row.issued_at), expiresAt: Number(row.expires_at) })) });
   }));
+
+  // ---------- Traffic: permission to enter pieces of a shared map (never a motion command) ----------
+  router.get("/robots/traffic", anyAccount(async (req, res, db, account) => res.json(await coordinator.list(db, account.id, { map: req.query.map, recent: req.query.recent }))));
+  router.post("/robots/traffic/reservations", json, anyAccount(async (req, res, db, account) => {
+    const body = req.body || {};
+    const result = await coordinator.reserve(db, account.id, { robotId: body.robotId, resources: body.resources, windowMs: body.windowMs, priority: body.priority, planId: body.planId, wait: body.wait, waitMs: body.waitMs });
+    res.status(result.status === "granted" ? 201 : result.status === "refused" ? 409 : 202).json(result);
+  }));
+  router.get("/robots/traffic/reservations/:id", anyAccount(async (req, res, db, account) => res.json(await coordinator.get(db, account.id, req.params.id))));
+  router.post("/robots/traffic/reservations/:id/release", anyAccount(async (req, res, db, account) => res.json(await coordinator.release(db, account.id, { reservationId: req.params.id }))));
+  router.post("/robots/:id/traffic/release", anyAccount(async (req, res, db, account) => res.json(await coordinator.release(db, account.id, { robotId: req.params.id }))));
 
   // ---------- Safety and Autonomy Manager ----------
   const who = (account) => account.email || account.displayName || `account ${String(account.id).slice(0, 8)}`;

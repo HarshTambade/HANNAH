@@ -21,6 +21,7 @@ from hannah_robot_os.network.command_guard import CommandGuard  # noqa: E402
 from hannah_robot_os.network.dispatcher import RobotOSCommandDispatcher  # noqa: E402
 from hannah_robot_os.safety.gateway import SafetyGateway  # noqa: E402
 from hannah_robot_os.updates.package import load_trusted_keys  # noqa: E402
+from hannah_robot_os.updates.robot_package import RobotPackageStore  # noqa: E402
 from hannah_robot_os.updates.state import UpdateState  # noqa: E402
 
 
@@ -50,6 +51,7 @@ def main() -> int:
         backup_files=[config],
         validate_backup=lambda path: json.loads(path.read_text(encoding="utf-8")),
         health_checks={name: (lambda ok=ok: ok) for name, ok in (request.get("healthChecks") or {}).items()},
+        robot_packages=RobotPackageStore(root=state_dir / "packages", trusted_keys=load_trusted_keys(keys_path)),
     )
     ack = dispatcher.handle(request["command"])
     state.save(state_path)

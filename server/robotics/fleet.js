@@ -18,7 +18,8 @@
  * One reservation rule: a goal within RESERVE_M of where another robot on the
  * same map is already heading is refused. It does not plan routes for several
  * robots or keep them out of each other's way in a corridor: that is traffic
- * management, and it is not built.
+ * management, done separately by traffic.js (reservations of path segments,
+ * nodes and zones before a robot enters them).
  */
 const contract = require("./contract");
 

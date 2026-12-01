@@ -6,11 +6,11 @@ Updated 2026-12-01. **Nothing here has run in Gazebo, with ROS 2, or on a physic
 
 | Status | Count | Meaning |
 |---|---|---|
-| NOT_STARTED | 2 | Nothing exists |
+| NOT_STARTED | 0 | Nothing exists |
 | IN_PROGRESS | 0 | Being built; not usable yet |
 | IMPLEMENTED | 6 | Code exists; it has not been run or has no test that proves it |
 | TESTING | 0 | Tests exist and are not all passing |
-| VERIFIED | 76 | Implemented and its tests pass, at the level named |
+| VERIFIED | 78 | Implemented and its tests pass, at the level named |
 | BLOCKED_EXTERNAL_DEPENDENCY | 23 | Can't go further without something only the owner can provide |
 
 ## Milestones
@@ -124,7 +124,7 @@ Updated 2026-12-01. **Nothing here has run in Gazebo, with ROS 2, or on a physic
 | 7.4 | Task allocation with reasons; incompatible assignments refused | VERIFIED | server | `robotics.fleet.test.js` | By capability, readiness, destination on the map, distance, battery. No task duration estimate. |
 | 7.5a | Conflict detection: two robots aren't sent to the same spot | VERIFIED | server | `robotics.fleet.test.js` |  |
 | 7.5b | Mission queues | VERIFIED | server | `robotics.plans.test.js` | A queue of plans per robot with priorities. No queue shared between robots. |
-| 7.5c | Traffic coordination between robots in motion | NOT_STARTED | — | — | A destination reservation exists; routes are not coordinated. |
+| 7.5c | Traffic coordination between robots in motion | VERIFIED | unit, server | `robotics.traffic.test.js`, `robotics.traffic.pglite.test.js` | Implemented; unit and server tests only, never hardware-verified. Server coordinator: time-windowed reservations of path segments, nodes and zones per account and map; conflicts queue by plan priority then earliest request (or are refused with wait: false); window expiry, offline or removed robots release; wait-for cycles are broken by the lowest-ranked robot yielding. Grants permission to enter only; sends no motion; each robot's own safety chain still applies. Tested with a stand-in robot registry, not robots in motion. |
 | 7.6 | Fleet agent | VERIFIED | unit | `Robotics.test.ts` |  |
 | 7.7 | Resilience: offline robots never commanded; an unfinished task handed on only when asked, and revalidated | VERIFIED | server | `robotics.test.js`, `robotics.fleet.test.js` | robots.reassign: the first mission must be over and not succeeded; another robot is chosen and checked against its state now and approved by name. Never automatic. |
 | 7.8 | Fleet analytics from real records | VERIFIED | unit, server, browser | `robotics.fleet.test.js`, `robotics.plans.test.js`, `robotics.spec.ts` | A figure with no records behind it is empty, not zero. |
@@ -139,7 +139,7 @@ Updated 2026-12-01. **Nothing here has run in Gazebo, with ROS 2, or on a physic
 | D2a | HTTP API for robots | VERIFIED | server | `robotics.test.js`, `robotics.stage2.test.js`, `robotics.plans.test.js` |  |
 | D2b | Typed SDK for the robot API | VERIFIED | server | `robotics.sdk.test.js` | JavaScript, typed, no dependencies, in the repository (not published). No Python client. |
 | D3a | Signed robot packages: manifest, signature, integrity, permission review | VERIFIED | unit | `robotics.packages.test.js` |  |
-| D3b | Installing a package on a robot; marketplace listing; revocation list | NOT_STARTED | — | — | Installing code on a robot needs sandboxing that can't be tested without one. |
+| D3b | Installing a package on a robot; marketplace listing; revocation list | VERIFIED | unit, server | `robotics.robot_packages.test.js`, `robotics.robot_packages.pglite.test.js`, `test_robot_package.py` | Implemented; unit and server tests only, never hardware-verified. A verified robot package is sent as a signed Robot OS package.install command; the robot re-verifies it (Ed25519 with its own pinned keys, file hashes, revocation list) and stores the files. Revocation list (publisher key id or package hash) is sent to every robot as a signed package.revocations command; robots refuse revoked packages and report installed revoked ones. Installed code is stored, never run: no sandbox. The marketplace listing is the existing hardware-packages store. |
 | D4 | Industrial and IoT adapters: Home Assistant, MQTT, Modbus, OPC UA, PLCs, CAN | IMPLEMENTED | — | — | Evaluated in a document; no connector is built. A connector needs a named system and a test instance (B4). |
 
 ## Part E — Security and safety
