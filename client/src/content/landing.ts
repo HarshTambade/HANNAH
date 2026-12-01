@@ -261,15 +261,16 @@ export const DEVICES = {
     ["You choose what may be changed", "Reading is separate from changing. HANNAH can change only what you allowed, inside its range, and a change counts as done only when the device itself reports the new value."],
     ["Automations with no AI in them", "“When the temperature is above 28, switch the fan on” is approved once. After that the hub runs it by itself, and keeps running it without the internet."],
   ],
-  protocols: [{ id: "mqtt", label: "MQTT" }, { id: "modbus-tcp", label: "Modbus TCP" }, { id: "http", label: "HTTP on the local network" }, { id: "opcua", label: "OPC UA (unencrypted endpoints)" }, { id: "matter", label: "Matter, through a Matter server" }, { id: "zwave", label: "Z-Wave, through Z-Wave JS" }],
-  notBuilt: [{ id: "zigbee", label: "Zigbee" }, { id: "ble", label: "Bluetooth" }, { id: "modbus-rtu", label: "Modbus over a serial line" }],
+  protocols: [{ id: "mqtt", label: "MQTT" }, { id: "modbus-tcp", label: "Modbus TCP" }, { id: "http", label: "HTTP on the local network" }, { id: "opcua", label: "OPC UA (unencrypted endpoints)" }, { id: "matter", label: "Matter, through a Matter server" }, { id: "zwave", label: "Z-Wave, through Z-Wave JS" }, { id: "modbus-rtu", label: "Modbus over a serial line (RTU)" }, { id: "zigbee", label: "Zigbee, through Zigbee2MQTT" }, { id: "ble", label: "Bluetooth LE (Linux hubs)" }],
+  notBuilt: [{ id: "coap", label: "CoAP" }, { id: "gpio", label: "GPIO, I2C and SPI on the hub's own board" }, { id: "usb", label: "Raw USB and serial device drivers" }],
   also: ["A manual's values come with the page and the line each was read from, and every one starts as unverified", "Each device shows how far its description was tested", "A value says whether it is live or only the last one known, and how old it is"],
   limits: [
     "Tested with HANNAH's own simulated devices, which speak MQTT and Modbus TCP over real sockets. No physical device has been connected.",
     "No description of a real product ships yet, and none is called plug and play.",
     "OPC UA works only with endpoints that allow anonymous, unencrypted access; signed or encrypted endpoints are refused, never downgraded.",
     "Matter and Z-Wave go through their own controller programs (python-matter-server, Z-Wave JS), which pair the devices. Both are tested only against simulated controllers and need checking with real radios.",
-    "Zigbee, Bluetooth and Modbus over a serial line are not built.",
+    "Zigbee goes through Zigbee2MQTT, which pairs the devices; Bluetooth LE works on Linux hubs through BlueZ; Modbus over a serial line runs on the hub's own serial port. All three are tested only against simulators and fakes and need checking with real hardware.",
+    "CoAP, GPIO, I2C and SPI on the hub's own board, and raw USB or serial devices without a profile are not built.",
     "No HANNAH OS image has been released yet: the hub is a program you start on a computer you already have.",
     "HANNAH is not a safety system. A lock, a heater or a machine keeps its own protections.",
   ],
@@ -309,7 +310,7 @@ export const HANNAH_OS = {
       id: "iot",
       title: "IoT",
       for: "A small box next to your devices",
-      text: "HANNAH Edge, the hub for lights, plugs, sensors and meters over MQTT, Modbus TCP and HTTP, with a local MQTT broker. Approved automations keep running without the internet.",
+      text: "HANNAH Edge, the hub for lights, plugs, sensors, meters and machines over MQTT, Modbus (TCP and serial), HTTP, OPC UA, Matter, Z-Wave, Zigbee and Bluetooth LE, with a local MQTT broker. Approved automations keep running without the internet.",
       points: ["Headless and unattended", "Also planned as an Ubuntu Core 26 image"],
     },
     {
@@ -384,7 +385,7 @@ export const HANNAH_OS = {
 } as const;
 
 export const ROADMAP = [
-  ["Real devices and more ways to reach them", "Today devices work with HANNAH's own simulated ones over MQTT, Modbus TCP and HTTP. Next: the same checks against real products and real Matter and Z-Wave radios, then Zigbee, then released images that make an edge computer a hub from first boot."],
+  ["Real devices and more ways to reach them", "Today devices work with HANNAH's own simulated ones and simulated controllers across nine protocols. Next: the same checks against real products and real Matter, Z-Wave, Zigbee and Bluetooth radios, then released images that make an edge computer a hub from first boot."],
   ["Robots in Gazebo and on real hardware", "Today robots work with HANNAH's built-in simulators. Running the ROS 2 adapter with Nav2 in Gazebo comes first, then a supervised physical robot, then arms with MoveIt 2."],
   ["Computer use in the desktop app", "Seeing the screen and using the mouse and keyboard, with approval for each action. Today it needs a desktop app you build yourself (see the README)."],
   ["Signed store releases", "Notarized macOS, signed Windows, Google Play and TestFlight builds."],
@@ -399,7 +400,7 @@ export const FAQS = [
   },
   {
     q: "Can HANNAH control my lights, plugs and sensors?",
-    a: "With simulated devices, yes; with real ones it is untested. You run a hub (HANNAH Edge) on a computer on your network, add a device by picking it from a list, giving HANNAH its manual or describing it with a form, and the hub checks the connection before you switch it on. HANNAH speaks MQTT, Modbus TCP, HTTP and OPC UA (unencrypted endpoints), and reaches Matter and Z-Wave devices through a Matter server or Z-Wave JS. It has been tested only with its own simulated devices and controllers; Zigbee and Bluetooth are not built. HANNAH is not a safety system.",
+    a: "With simulated devices, yes; with real ones it is untested. You run a hub (HANNAH Edge) on a computer on your network, add a device by picking it from a list, giving HANNAH its manual or describing it with a form, and the hub checks the connection before you switch it on. HANNAH speaks MQTT, Modbus (TCP and serial), HTTP, OPC UA (unencrypted endpoints) and Bluetooth LE (Linux hubs), and reaches Matter, Z-Wave and Zigbee devices through a Matter server, Z-Wave JS or Zigbee2MQTT. It has been tested only with its own simulated devices and controllers. HANNAH is not a safety system.",
   },
   {
     q: "Can HANNAH control a robot?",
