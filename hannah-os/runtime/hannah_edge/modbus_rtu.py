@@ -158,9 +158,14 @@ class SerialPort:
         cc[termios.VTIME] = 0
         try:
             termios.tcsetattr(fd, termios.TCSANOW, [iflag, oflag, cflag, lflag, speed, speed, cc])
+        except termios.error as error:
+            code = errno.errorcode.get(error.args[0], str(error.args[0])) if error.args else "error"
+            raise ModbusError(f"{self.path} refused the line settings ({code}).", "bad-setting") from None
+        try:
             termios.tcflush(fd, termios.TCIOFLUSH)
         except termios.error:
-            raise ModbusError(f"{self.path} refused the line settings.", "bad-setting") from None
+            # Some drivers (and pseudo-terminals) refuse a flush; the stale bytes are read off before each request anyway.
+            pass
 
     def settings(self) -> dict:
         """What the line is actually set to, read back from the driver."""

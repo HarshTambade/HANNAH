@@ -5,10 +5,12 @@ tests show the framing, the CRC, the timing logic and the error handling; they
 don't show that a real device on a real line works. That needs hardware validation.
 """
 import os
+import termios
 import struct
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from hannah_edge import adapters, modbus
 from hannah_edge.adapters.base import AdapterError
@@ -87,20 +89,36 @@ class ClientAndSlave(unittest.TestCase):
         self.slave.close()
 
     def test_the_line_is_raw_eight_bits_with_the_parity_and_speed_asked_for(self):
-        line = self.client.line_settings()
-        self.assertTrue(line["cs8"] and line["parenb"])
-        self.assertFalse(line["parodd"] or line["cstopb"] or line["icanon"] or line["echo"] or line["ixon"])
-        self.assertEqual(line["ospeed"], 19200)
+        # What the client asks the driver for. (A pseudo-terminal doesn't keep parity, stop bits or speed on
+        # every system, so the settings are taken from the request, not read back from the test line.)
+        requested = []
+        real = termios.tcsetattr
+
+        def capture(fd, when, attributes):
+            requested.append(attributes)
+            return real(fd, when, attributes)
+
         other = meter(unit=2)
         try:
-            client = RtuClient(other.port, 4800, "odd", 2, unit=2)
-            client.connect()
-            line = client.line_settings()
-            self.assertTrue(line["parodd"] and line["cstopb"])
-            self.assertEqual(line["ispeed"], 4800)
-            client.close()
+            with mock.patch.object(termios, "tcsetattr", capture):
+                for baud, parity, stop_bits in ((19200, "even", 1), (4800, "odd", 2)):
+                    client = RtuClient(other.port, baud, parity, stop_bits, unit=2)
+                    client.connect()
+                    client.close()
         finally:
             other.close()
+        (iflag, oflag, cflag, lflag, ispeed, ospeed, cc), second = requested[0], requested[1]
+        self.assertEqual(cflag & termios.CSIZE, termios.CS8)
+        self.assertTrue(cflag & termios.PARENB and cflag & termios.CREAD and cflag & termios.CLOCAL)
+        self.assertFalse(cflag & termios.PARODD or cflag & termios.CSTOPB)
+        self.assertFalse(lflag & (termios.ICANON | termios.ECHO | termios.ISIG) or iflag & (termios.IXON | termios.ICRNL) or oflag & termios.OPOST)
+        self.assertEqual((ispeed, ospeed), (termios.B19200, termios.B19200))
+        self.assertEqual((cc[termios.VMIN], cc[termios.VTIME]), (0, 0))
+        self.assertTrue(second[2] & termios.PARODD and second[2] & termios.CSTOPB)
+        self.assertEqual(second[4], termios.B4800)
+        # The test line itself still reads back as raw.
+        line = self.client.line_settings()
+        self.assertFalse(line["icanon"] or line["echo"])
 
     def test_reads_every_table_and_writes(self):
         self.assertEqual(self.client.read("input", 0, 3), [2301, 0, 1500])
