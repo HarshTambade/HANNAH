@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from typing import Dict, List, Optional
 
@@ -181,8 +182,21 @@ def _process_snapshot(root: str) -> Dict[int, dict]:
             stat["rssBytes"] = stat["rssPages"] * PAGE_SIZE
         cmdline = read_text(os.path.join(base, "cmdline"), 8192) or ""
         stat["cmdline"] = " ".join(part for part in cmdline.split("\0") if part)[:300]
+        cgroup = read_text(os.path.join(base, "cgroup"), 8192)
+        stat["cgroup"] = parse_cgroup(cgroup) if cgroup is not None else None
         out[stat["pid"]] = stat
     return out
+
+
+def _cpu_used(before: Optional[dict], now: dict, cpus: int, elapsed: int) -> Optional[float]:
+    """Percent of one CPU used between two snapshots, like top; None when no time passed."""
+    if elapsed <= 0:
+        return None
+    same = before is not None and before["starttime"] == now["starttime"]
+    # A process that started between the samples used all of its time inside the window.
+    used = now["utime"] + now["stime"] - ((before["utime"] + before["stime"]) if same else 0)
+    # Total jiffies cover all CPUs.
+    return round(100.0 * used * cpus / elapsed, 1)
 
 
 def processes(root: str = "/", sort: str = "memory", limit: int = 10, interval: float = 0.5,
@@ -204,14 +218,7 @@ def processes(root: str = "/", sort: str = "memory", limit: int = 10, interval: 
     elapsed = (second_total - first_total) if (first_total is not None and second_total is not None) else 0
     rows = []
     for pid, now in second.items():
-        before = first.get(pid)
-        cpu = None
-        if elapsed > 0:
-            same = before is not None and before["starttime"] == now["starttime"]
-            # A process that started between the samples used all of its time inside the window.
-            used = now["utime"] + now["stime"] - ((before["utime"] + before["stime"]) if same else 0)
-            # Percent of one CPU, like top: total jiffies cover all CPUs.
-            cpu = round(100.0 * used * cpus / elapsed, 1)
+        cpu = _cpu_used(first.get(pid), now, cpus, elapsed)
         rss = now.get("rssBytes")
         rows.append({
             "pid": pid, "name": now["comm"], "user": names.get(now["uid"], str(now["uid"])), "uid": now["uid"],
@@ -222,6 +229,141 @@ def processes(root: str = "/", sort: str = "memory", limit: int = 10, interval: 
     key = (lambda row: row["cpuPercent"] or 0.0) if sort == "cpu" else (lambda row: row["rssBytes"] or 0)
     rows.sort(key=key, reverse=True)
     return {"sort": sort, "sampleSeconds": interval, "cpuCount": cpus, "processCount": len(rows), "processes": rows[:limit]}
+
+
+def boot_id(root: str = "/") -> Optional[str]:
+    """This boot's random id (changes at every boot); the journal tags entries with it."""
+    value = read_line(under(root, "/proc/sys/kernel/random/boot_id"))
+    return value or None
+
+
+def boot_time(stat_text: str) -> Optional[int]:
+    """The `btime` line of /proc/stat: when this boot started, in seconds since the epoch."""
+    for line in stat_text.splitlines():
+        if line.startswith("btime "):
+            try:
+                return int(line.split()[1])
+            except (IndexError, ValueError):
+                return None
+    return None
+
+
+def parse_cgroup(text: str) -> Optional[str]:
+    """/proc/PID/cgroup -> the unified (v2) hierarchy's path, or the systemd v1 one on an older system."""
+    fallback = None
+    for line in text.splitlines():
+        hierarchy, _, rest = line.partition(":")
+        controllers, _, path = rest.partition(":")
+        if hierarchy == "0" and controllers == "":
+            return path or None
+        if controllers == "name=systemd":
+            fallback = path or None
+    return fallback
+
+
+# systemd's naming for desktop apps (the XDG standardization that GNOME, KDE and Flatpak follow):
+#   app[-<launcher>]-<ApplicationID>-<RANDOM>.scope, app[-<launcher>]-<ApplicationID>[@<RANDOM>].service,
+#   app[-<launcher>]-<ApplicationID>.slice; '-' inside the id is escaped as \x2d. Snap uses snap.<snap>.<app>-<uuid>.scope.
+LAUNCHERS = ("gnome", "flatpak", "kde", "dbus", "xfce", "cinnamon", "plasma", "systemd")
+
+
+def _unescape(name: str) -> str:
+    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), name)
+
+
+def app_from_cgroup(path: Optional[str]) -> dict:
+    """Which app (or which part of the system) a cgroup path belongs to.
+
+    {"kind": "app", "appId", "launcher", "unit"} for a desktop app; otherwise
+    kind is "system" (system.slice, init.scope), "session" (the desktop
+    session's own services) or "unattributed" (no path, or a layout not known here).
+    """
+    if not path:
+        return {"kind": "unattributed", "appId": None, "launcher": None, "unit": None}
+    parts = [part for part in path.split("/") if part]
+    for unit in reversed(parts):
+        if unit.startswith("snap.") and unit.endswith(".scope"):
+            pieces = unit[len("snap."):-len(".scope")].split(".")
+            return {"kind": "app", "appId": pieces[0], "launcher": "snap", "unit": unit}
+        if not unit.startswith("app-"):
+            continue
+        if unit.endswith(".scope"):
+            body = unit[4:-6].rsplit("-", 1)[0] if "-" in unit[4:-6] else unit[4:-6]
+        elif unit.endswith(".service"):
+            body = unit[4:-8].split("@", 1)[0]
+        elif unit.endswith(".slice"):
+            body = unit[4:-6]
+        else:
+            continue
+        segments = body.split("-")
+        launcher = None
+        if len(segments) > 1 and segments[0] in LAUNCHERS:
+            launcher, segments = segments[0], segments[1:]
+        app_id = _unescape("-".join(segments))
+        # D-Bus activated: app-dbus-:1.2-org.gnome.Nautilus (the launcher's dashes may be escaped too).
+        bus_name = re.match(r"^(dbus-)?:[0-9.]+-", app_id) if launcher in (None, "dbus") else None
+        if bus_name and (launcher == "dbus" or bus_name.group(1)):
+            launcher, app_id = "dbus", app_id[bus_name.end():]
+        if app_id:
+            return {"kind": "app", "appId": app_id, "launcher": launcher, "unit": _unescape(unit)}
+    if parts[:1] == ["system.slice"] or parts == ["init.scope"]:
+        return {"kind": "system", "appId": None, "launcher": None, "unit": parts[-1]}
+    if parts[:1] == ["user.slice"]:
+        return {"kind": "session", "appId": None, "launcher": None, "unit": parts[-1]}
+    return {"kind": "unattributed", "appId": None, "launcher": None, "unit": parts[-1] if parts else None}
+
+
+def app_usage(root: str = "/", interval: float = 0.5, sleep=time.sleep, limit: int = 15) -> Optional[dict]:
+    """CPU and memory per desktop app, grouping processes by their systemd app unit (GNOME, Flatpak, snap).
+
+    CPU is measured over `interval` seconds from two samples. `rssBytes` adds
+    up each process's resident memory, so pages shared between an app's
+    processes are counted more than once: an upper bound, said so in `memoryNote`.
+    """
+    stat_path = under(root, "/proc/stat")
+    first_stat = read_text(stat_path)
+    if first_stat is None:
+        return None
+    first = _process_snapshot(root)
+    first_total = total_jiffies(first_stat)
+    sleep(interval)
+    second = _process_snapshot(root)
+    second_total = total_jiffies(read_text(stat_path) or "")
+    cpus = parse_cpu_count(first_stat) or 1
+    elapsed = (second_total - first_total) if (first_total is not None and second_total is not None) else 0
+    apps: Dict[str, dict] = {}
+    other: Dict[str, dict] = {kind: {"processCount": 0, "cpuPercent": None, "rssBytes": 0}
+                              for kind in ("system", "session", "unattributed")}
+    for pid, now in sorted(second.items()):
+        owner = app_from_cgroup(now.get("cgroup"))
+        cpu = _cpu_used(first.get(pid), now, cpus, elapsed)
+        if owner["kind"] == "app":
+            bucket = apps.setdefault(owner["appId"], {
+                "appId": owner["appId"], "launcher": owner["launcher"], "units": [], "processCount": 0,
+                "cpuPercent": None, "rssBytes": 0, "pids": [], "names": []})
+            if owner["unit"] not in bucket["units"]:
+                bucket["units"].append(owner["unit"])
+            if len(bucket["pids"]) < 20:
+                bucket["pids"].append(pid)
+            if now["comm"] not in bucket["names"] and len(bucket["names"]) < 10:
+                bucket["names"].append(now["comm"])
+        else:
+            bucket = other[owner["kind"]]
+        bucket["processCount"] += 1
+        if cpu is not None:
+            bucket["cpuPercent"] = round((bucket["cpuPercent"] or 0.0) + cpu, 1)
+        bucket["rssBytes"] += now.get("rssBytes") or 0
+    rows = sorted(apps.values(), key=lambda row: (row["cpuPercent"] or 0.0, row["rssBytes"]), reverse=True)
+    reason = None
+    if elapsed <= 0:
+        reason = "No CPU time passed between the two samples, so CPU use per app couldn't be measured."
+    if not rows and not any(item["processCount"] for item in other.values()):
+        reason = "No process could be read."
+    elif not rows:
+        reason = (reason + " " if reason else "") + "No process runs in a desktop app unit (app-*.scope, Flatpak or snap)."
+    return {"sampleSeconds": interval, "cpuCount": cpus, "cpuMeasured": elapsed > 0, "apps": rows[:limit],
+            "appCount": len(rows), "other": other, "reason": reason,
+            "memoryNote": "rssBytes adds up each process's resident memory, so memory shared between them is counted more than once."}
 
 
 def process_owner(pid: int, root: str = "/") -> Optional[int]:

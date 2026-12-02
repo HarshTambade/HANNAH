@@ -1,7 +1,9 @@
-"""systemd's tools: `systemctl show`, `systemctl list-units --plain --no-legend`, `journalctl -o json`, `timedatectl show`."""
+"""systemd's tools: `systemctl show`, `systemctl list-units --plain --no-legend`, `journalctl -o json`, `timedatectl show`,
+`systemd-analyze time`."""
 from __future__ import annotations
 
 import json
+import re
 from typing import Dict, List, Optional
 
 SHOW_PROPERTIES = ("Id", "Description", "LoadState", "ActiveState", "SubState", "UnitFileState", "MainPID",
@@ -106,3 +108,44 @@ def parse_timedatectl(text: str) -> dict:
     return {"timezone": props.get("Timezone"), "localRtc": flag("LocalRTC"), "ntpEnabled": flag("NTP"),
             "ntpSynchronized": flag("NTPSynchronized"), "canNtp": flag("CanNTP"),
             "timeUsec": props.get("TimeUSec"), "rtcTimeUsec": props.get("RTCTimeUSec") or None}
+
+
+ANALYZE_TIME = ["systemd-analyze", "time"]
+FAILED_UNITS = ["systemctl", "list-units", "--failed", "--plain", "--no-legend", "--no-pager"]
+
+_DURATION_UNITS = {"y": 31557600.0, "month": 2629800.0, "w": 604800.0, "d": 86400.0, "h": 3600.0, "min": 60.0,
+                   "s": 1.0, "ms": 1e-3, "us": 1e-6, "μs": 1e-6, "ns": 1e-9}
+_DURATION_PART = re.compile("(\\d+(?:\\.\\d+)?)(month|min|ms|us|μs|ns|y|w|d|h|s)")
+
+
+def parse_duration(text: str) -> Optional[float]:
+    """systemd's time spans ("1min 2.345s", "856ms", "1h 2min") -> seconds; None if it isn't one."""
+    text = text.strip()
+    parts = _DURATION_PART.findall(text)
+    if not parts or _DURATION_PART.sub("", text).strip():
+        return None
+    return round(sum(float(number) * _DURATION_UNITS[unit] for number, unit in parts), 6)
+
+
+_PHASE = re.compile("(\\d[0-9a-zμ. ]*?)\\s*\\((firmware|loader|kernel|initrd|userspace)\\)")
+
+
+def parse_analyze_time(text: str) -> Optional[dict]:
+    """`systemd-analyze time`. None when boot hasn't finished yet or the text isn't recognised.
+
+    Firmware and loader times are only known on EFI machines whose boot loader
+    reports them (systemd-boot, recent GRUB); a phase that isn't printed is None.
+    """
+    first = next((line for line in text.splitlines() if line.startswith("Startup finished in ")), None)
+    if first is None:
+        return None
+    phases = {name: parse_duration(value) for value, name in _PHASE.findall(first)}
+    _, sep, total = first.rpartition("=")
+    target = re.search(r"^(\S+) reached after (.+?) in userspace", text, re.M)
+    return {
+        "firmwareSeconds": phases.get("firmware"), "loaderSeconds": phases.get("loader"),
+        "kernelSeconds": phases.get("kernel"), "initrdSeconds": phases.get("initrd"),
+        "userspaceSeconds": phases.get("userspace"), "totalSeconds": parse_duration(total) if sep else None,
+        "target": target.group(1) if target else None,
+        "targetReachedSeconds": parse_duration(target.group(2)) if target else None,
+    }
