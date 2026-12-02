@@ -20,6 +20,9 @@ CPU-only speed is an estimate, not a measurement: decoding a token reads every
 weight once, so tokens per second is roughly usable memory bandwidth divided
 by the weights' size. `measure_latency` times one tiny completion on a local
 server, only when called, and reports it as measured with the time it ran.
+It is library code for now: no RPC, CLI command or catalog action calls it,
+and the Intelligence Service's models.recommend doesn't pass `latencies`, so
+every recommendation it returns says latency is "not measured" and why.
 
 Essential workloads come first: a model is never recommended if loading it
 would leave less than the OS reserve free, which is the larger of 2 GB and
@@ -40,6 +43,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
@@ -269,7 +273,9 @@ def read_resources(check_network: bool = True) -> Resources:
             res.gpus.append(Gpu("apple", "Apple silicon GPU (shares system memory)"))
     else:
         res.notes.append("Memory couldn't be measured.")
-    res.gpus += _nvidia() + _drm()
+    cards, gpu_notes = gpu_state.gpus("/", gpu_state.run_tool)
+    res.gpus += [_as_gpu(card) for card in cards]
+    res.notes += [note for note in gpu_notes if note != gpu_state.NVIDIA_NOT_INSTALLED]
     try:
         res.disk_free = shutil.disk_usage(os.path.expanduser("~")).free
     except OSError:
@@ -298,7 +304,7 @@ def detect_servers(servers=None, timeout: float = 0.5) -> List[dict]:
     found = []
     for name, base, probe, openai_base in servers or LOCAL_SERVERS:
         try:
-            with urllib.request.urlopen(base + probe, timeout=timeout) as answer:
+            with _local_opener().open(base + probe, timeout=timeout) as answer:
                 body = json.loads(answer.read(1 << 20) or b"{}")
         except (OSError, ValueError):
             continue
@@ -315,9 +321,33 @@ def detect_servers(servers=None, timeout: float = 0.5) -> List[dict]:
 LATENCY_PROMPT = "Reply with the single word: ok"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A loopback request must not be sent on somewhere else: a redirect is an error, never followed."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"redirect to {newurl} refused (local servers only)", headers, fp)
+
+
+def _local_opener() -> urllib.request.OpenerDirector:
+    """An opener for loopback servers: no proxies (HTTP(S)_PROXY is ignored) and no redirects."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _loopback_url(url: str) -> str:
+    """'localhost' is pinned to 127.0.0.1, so a hosts-file or resolver entry can't send it elsewhere."""
+    parts = urllib.parse.urlsplit(url)
+    if (parts.hostname or "").lower() == "localhost":
+        netloc = "127.0.0.1" + (f":{parts.port}" if parts.port else "")
+        return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
+    return url
+
+
 def _post_json(url: str, body: dict, timeout: float) -> dict:
-    request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=timeout) as answer:
+    if not _is_loopback(url):
+        raise ValueError(f"{url} isn't on this computer; only loopback servers are contacted.")
+    request = urllib.request.Request(_loopback_url(url), data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+    with _local_opener().open(request, timeout=timeout) as answer:
         return json.loads(answer.read(1 << 20) or b"{}")
 
 
@@ -337,7 +367,8 @@ def measure_latency(server, model: str, runner: Optional[Callable[[str, dict, fl
     """Time one tiny completion (a few tokens) on a local server. Runs only when called; nothing calls it on a schedule.
 
     `server` is an item from detect_servers() or an OpenAI-compatible base URL. Only loopback servers are
-    timed, so the prompt never leaves this computer. The result is "measured" with the time it ran, or
+    timed, and the request is sent with no proxy and no redirects ("localhost" pinned to 127.0.0.1), so the
+    prompt goes only to this computer. Nothing in the product calls this yet (see the module notes). The result is "measured" with the time it ran, or
     "failed" with the reason; the latency includes loading the model if it wasn't loaded yet.
     """
     endpoint = server.get("endpoint") if isinstance(server, dict) else str(server)
@@ -399,6 +430,9 @@ def power_mode(res: Resources) -> str:
         return "performance"
     return "normal"
 
+
+LATENCY_NOT_MEASURED = ("No latency was measured: nothing timed this model on this computer "
+                        "(HANNAH doesn't run latency measurements on its own yet).")
 
 PRIVATE_MODE_HINT = ("Use private mode: a HANNAH server you run on another computer you own. "
                      "Nothing is sent to a cloud model unless you switch to cloud or hybrid mode yourself.")
@@ -498,7 +532,7 @@ def recommend(res: Resources, preferences: Optional[dict] = None, servers: Optio
                        "throughput": throughput if throughput else
                        {"class": None, "status": "not estimated", "basis": f"runs on the {place}; only CPU-only speed is estimated"},
                        "latency": {k: latency[k] for k in ("status", "latencyMs", "measuredAt", "server")} if latency else
-                       {"status": "not measured", "latencyMs": None, "measuredAt": None},
+                       {"status": "not measured", "latencyMs": None, "measuredAt": None, "reason": LATENCY_NOT_MEASURED},
                        "score": round(score, 1), "reasons": reasons})
     ranked.sort(key=lambda item: item["score"], reverse=True)
     if prefs["privacy"] in ("local", "private"):

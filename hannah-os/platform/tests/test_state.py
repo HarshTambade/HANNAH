@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 import fakeroot  # noqa: E402
@@ -354,6 +355,67 @@ class ResourcesTest(unittest.TestCase):
         self.assertNotIn("gpus", summary["reasons"])
         no_tools = system_state.summary(self.root, run=recorded({}), sleep=lambda _s: None)
         self.assertEqual([card["vendor"] for card in no_tools["gpus"]], ["intel", "amd"])
+
+    def test_nvidia_smi_failure_keeps_the_card_with_the_reason(self):
+        # nvidia-smi is installed but broken (driver/library mismatch): the NVIDIA card in DRM stays listed.
+        fakeroot.write(self.root, "/sys/class/drm/card2/device/vendor", "0x10de\n")
+        fakeroot.write(self.root, "/sys/class/drm/card2/device/device", "0x2786\n")
+        mismatch = {tuple(gpu.NVIDIA_QUERY): (18, "", "Failed to initialize NVML: Driver/library version mismatch")}
+        cards, notes = gpu.gpus(self.root, recorded(mismatch))
+        nvidia = [card for card in cards if card["vendor"] == "nvidia"]
+        self.assertEqual(len(nvidia), 1)
+        self.assertIsNone(nvidia[0]["vramTotalBytes"])
+        self.assertIn("version mismatch", nvidia[0]["vramReason"])
+        self.assertTrue(any("version mismatch" in note for note in notes))
+        summary = system_state.summary(self.root, run=recorded({**TOOLS, **mismatch}), sleep=lambda _s: None)
+        index = next(i for i, card in enumerate(summary["gpus"]) if card["vendor"] == "nvidia")
+        self.assertIn("version mismatch", summary["reasons"][f"gpus.{index}.vram"])
+        # When nvidia-smi does report the cards, the DRM entry isn't listed twice.
+        working = {tuple(gpu.NVIDIA_QUERY): (0, fixture("nvidia-smi-gpus.csv"), "")}
+        cards, notes = gpu.gpus(self.root, recorded(working))
+        self.assertEqual([card["source"] for card in cards if card["vendor"] == "nvidia"], ["nvidia-smi", "nvidia-smi"])
+        self.assertEqual(notes, [])
+
+    def test_summary_has_one_time_budget_and_lists_its_commands(self):
+        now = [100.0]
+        tools = {**TOOLS, tuple(gpu.NVIDIA_QUERY): (0, fixture("nvidia-smi-gpus.csv"), "")}
+
+        def slow(argv):  # every tool takes 3 s
+            now[0] += 3.0
+            return tools.get(tuple(argv))
+        summary = system_state.summary(self.root, run=slow, sleep=lambda _s: None, budget=4.0, clock=lambda: now[0])
+        ran = [(command["argv"][0], command.get("skipped")) for command in summary["commands"]]
+        self.assertEqual(ran, [("nvidia-smi", None), ("systemd-analyze", None), ("systemctl", "deadline")])
+        self.assertIsNone(summary["failedServices"])
+        self.assertIn("wasn't measured in time", summary["reasons"]["failedServices"])
+        self.assertIsNone(summary["apps"])
+        self.assertIn("wasn't measured in time", summary["reasons"]["apps"])
+        self.assertEqual(summary["boot"]["totalSeconds"], 79.751)
+        quick = system_state.summary(self.root, run=recorded(TOOLS), sleep=self.tick)
+        self.assertEqual([c["argv"][0] for c in quick["commands"]], ["nvidia-smi", "systemd-analyze", "systemctl"])
+        self.assertEqual(quick["commands"][0]["skipped"], "not installed")
+        self.assertIsNotNone(quick["apps"])
+
+    def test_boot_times_are_kept_per_boot(self):
+        cache = {}
+        first = system_state.summary(self.root, run=recorded(TOOLS), sleep=lambda _s: None, boot_cache=cache)
+        self.assertEqual(first["boot"]["totalSeconds"], 79.751)
+        again = system_state.summary(self.root, run=recorded({}), sleep=lambda _s: None, boot_cache=cache)
+        self.assertEqual(again["boot"]["totalSeconds"], 79.751)
+        self.assertNotIn("systemd-analyze", [c["argv"][0] for c in again["commands"]])
+
+    def test_run_tool_uses_the_scrubbed_runner(self):
+        from hannah_os import syscmd
+        recorder = syscmd.Recorder({("nvidia-smi",): (0, "ok\n", "")})
+        old = syscmd.set_runner(recorder)
+        try:
+            with unittest.mock.patch("shutil.which", lambda tool, path=None: f"/usr/bin/{tool}" if path == syscmd.SAFE_PATH else None):
+                self.assertEqual(gpu.run_tool(["nvidia-smi"], timeout=1.0), (0, "ok\n", ""))
+                self.assertEqual(recorder.calls, [["nvidia-smi"]])
+            with unittest.mock.patch("shutil.which", lambda tool, path=None: None):
+                self.assertIsNone(gpu.run_tool(["nvidia-smi"]))
+        finally:
+            syscmd.set_runner(old)
 
     def test_cgroup_paths_name_the_app(self):
         def app(name):

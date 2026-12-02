@@ -2,21 +2,26 @@
 
 The parsers take text or a root directory, like the rest of this package. The
 one tool these readers need (nvidia-smi) is run through a `run` callable so
-tests hand in recorded output; `run_tool` is the default for the live system:
-a fixed argument list, no shell, a timeout, the C locale, and None when the
-tool isn't installed.
+tests hand in recorded output. On the live system the default is `run_tool`,
+which goes through the package's one command runner (`syscmd.runner()`): a
+fixed argument list, no shell, a timeout, the C locale and a scrubbed
+environment with the fixed system PATH. It returns None when the tool isn't
+installed. `ToolBudget` wraps a runner with one deadline for a whole read
+and records every command it ran, so a caller can report them.
 
 Anything a card doesn't report is None (an Intel iGPU has no VRAM of its own;
 nvidia-smi says "[N/A]" for power on some boards), never a guess.
 """
 from __future__ import annotations
 
+import inspect
 import os
 import re
 import shutil
-import subprocess
+import time
 from typing import Callable, List, Optional, Tuple
 
+from .. import syscmd
 from . import link_name, listdir, read_int, read_line, under
 
 MIB = 1024 * 1024
@@ -25,17 +30,68 @@ MIB = 1024 * 1024
 RunResult = Optional[Tuple[int, str, str]]
 Runner = Callable[[List[str]], RunResult]
 
+# The return code a ToolBudget gives a command it didn't start because the deadline had passed.
+NOT_RUN = -2
+
 
 def run_tool(argv: List[str], timeout: float = 5.0) -> RunResult:
-    """Run one read-only tool by name; None if it isn't on PATH. Never a shell."""
-    if not shutil.which(argv[0]):
+    """Run one read-only tool through syscmd's runner; None if it isn't on the system PATH. Never a shell."""
+    if not shutil.which(argv[0], path=syscmd.SAFE_PATH):
         return None
-    env = dict(os.environ, LC_ALL="C", LANG="C")
-    try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return (-1, "", str(error))
-    return (done.returncode, done.stdout, done.stderr)
+    result = syscmd.runner().run(argv, timeout=timeout)
+    if result.returncode == 127 and not result.stdout and "not found" in (result.stderr or ""):
+        return None
+    return (result.returncode, result.stdout, result.stderr)
+
+
+class ToolBudget:
+    """A runner with one deadline for every command it runs, and a record of them.
+
+    Each command gets at most `per_call` seconds and never more than what is left of `total`.
+    Once the deadline has passed nothing more is started: the call answers (NOT_RUN, "", why),
+    which reason helpers report as "not measured in time". `commands` lists what was run
+    ({argv, returncode, durationMs}), so a result can say which tools it used.
+    """
+
+    def __init__(self, run: Optional[Callable[..., RunResult]] = None, total: float = 4.0, per_call: float = 2.0,
+                 clock: Callable[[], float] = time.monotonic):
+        self._run = run or run_tool
+        try:
+            self._timed = "timeout" in inspect.signature(self._run).parameters
+        except (TypeError, ValueError):
+            self._timed = False
+        self.total = total
+        self.per_call = per_call
+        self._clock = clock
+        self.deadline = clock() + total
+        self.commands: List[dict] = []
+
+    def remaining(self) -> float:
+        return self.deadline - self._clock()
+
+    def __call__(self, argv: List[str]) -> RunResult:
+        left = self.remaining()
+        if left <= 0.05:
+            self.commands.append({"argv": list(argv), "returncode": None, "durationMs": 0, "skipped": "deadline"})
+            return (NOT_RUN, "", f"not run: the {self.total:g}s budget for reading the system was used up")
+        started = self._clock()
+        # A recorded runner (tests) takes only argv; the live one is told how long it may take.
+        result = self._run(list(argv), timeout=min(self.per_call, left)) if self._timed else self._run(list(argv))
+        self.commands.append({"argv": list(argv), "returncode": None if result is None else result[0],
+                              "durationMs": int((self._clock() - started) * 1000),
+                              **({"skipped": "not installed"} if result is None else {})})
+        return result
+
+
+def tool_reason(result: RunResult, tool: str) -> str:
+    """Why a tool gave no answer: not installed, not run in time, or failed (with its message)."""
+    if result is None:
+        return f"{tool} isn't installed here."
+    code, stdout, stderr = result
+    detail = (stderr or stdout).strip()[:200]
+    if code == NOT_RUN:
+        return f"{tool} wasn't measured in time ({detail})."
+    return f"{tool} failed: {detail or f'exit {code}'}"
 
 
 NVIDIA_FIELDS = ("index", "name", "memory.total", "memory.used", "memory.free", "utilization.gpu", "temperature.gpu",
@@ -92,11 +148,13 @@ def nvidia(run: Runner = run_tool) -> Tuple[List[dict], Optional[str]]:
     """NVIDIA cards and, when there are none, why (not installed, or nvidia-smi failed)."""
     result = run(NVIDIA_QUERY)
     if result is None:
-        return [], "nvidia-smi isn't installed (no NVIDIA driver)."
-    code, stdout, stderr = result
-    if code != 0:
-        return [], f"nvidia-smi failed: {(stderr or stdout).strip()[:200] or f'exit {code}'}"
-    return parse_nvidia_smi(stdout), None
+        return [], NVIDIA_NOT_INSTALLED
+    if result[0] != 0:
+        return [], tool_reason(result, "nvidia-smi")
+    return parse_nvidia_smi(result[1]), None
+
+
+NVIDIA_NOT_INSTALLED = "nvidia-smi isn't installed (no NVIDIA driver)."
 
 
 DRM_VENDORS = {"0x1002": "amd", "0x8086": "intel", "0x10de": "nvidia", "0x1af4": "virtio", "0x15ad": "vmware",
@@ -142,15 +200,26 @@ def drm_dir(base: str, skip_nvidia: bool = True) -> List[dict]:
 
 
 def gpus(root: str = "/", run: Optional[Runner] = None) -> Tuple[List[dict], List[str]]:
-    """Every card that can be seen, NVIDIA via nvidia-smi (when `run` is given) and the rest via DRM; plus notes."""
+    """Every card that can be seen, NVIDIA via nvidia-smi (when `run` is given) and the rest via DRM; plus notes.
+
+    NVIDIA cards in DRM are left out only when nvidia-smi actually reported cards. When nvidia-smi
+    is installed but fails (a driver/library mismatch, say), the card stays in the list from DRM,
+    its VRAM is None with nvidia-smi's failure as the reason, and the failure is also a note.
+    """
     notes: List[str] = []
     found: List[dict] = []
+    reason = None
     if run is not None:
         cards, reason = nvidia(run)
         found += cards
-        if reason and not os.path.isdir(under(root, "/sys/class/drm")):
+        if reason and (reason != NVIDIA_NOT_INSTALLED or not os.path.isdir(under(root, "/sys/class/drm"))):
             notes.append(reason)
+        skip = bool(cards)
     else:
         notes.append("nvidia-smi wasn't run (no runner for a recorded tree).")
-    found += drm(root, skip_nvidia=run is not None)
+        skip = False
+    for card in drm(root, skip_nvidia=skip):
+        if card["vendor"] == "nvidia" and card["vramTotalBytes"] is None:
+            card["vramReason"] = card["vramReason"].rstrip(".") + "; " + (reason or "nvidia-smi wasn't run.")
+        found.append(card)
     return found, notes

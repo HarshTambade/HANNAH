@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from hannah_os import models
@@ -45,7 +46,8 @@ class RecommendTest(unittest.TestCase):
         self.assertEqual(names(out)[0], "qwen2.5:14b")
         top = out["recommendations"][0]
         self.assertEqual(top["throughput"]["status"], "not estimated")  # only CPU-only speed is estimated
-        self.assertEqual(top["latency"], {"status": "not measured", "latencyMs": None, "measuredAt": None})
+        self.assertEqual(top["latency"], {"status": "not measured", "latencyMs": None, "measuredAt": None,
+                                          "reason": models.LATENCY_NOT_MEASURED})
 
     def test_context_decides_whether_the_14b_fits_an_11_gb_card(self):
         # 9 GB of weights + 0.4 GB runtime + KV (48 layers x 8 KV heads x 128 x 2 x 2 bytes = 192 KiB per token);
@@ -227,6 +229,57 @@ class MeasureLatencyTest(unittest.TestCase):
             refused = models.measure_latency({"server": "x", "endpoint": endpoint}, "m", never)
             self.assertEqual(refused["status"], "refused", endpoint)
         self.assertEqual(models.measure_latency("http://[::1]:1234/v1", "m", lambda u, b, t: {})["status"], "measured")
+
+
+class LoopbackOnlyRequestsTest(unittest.TestCase):
+    """The latency request ignores HTTP(S)_PROXY and never follows a redirect."""
+
+    def setUp(self):
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.path == "/away/chat/completions":
+                    self.send_response(307)
+                    self.send_header("Location", "http://203.0.113.9/v1/chat/completions")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                data = json.dumps({"usage": {"completion_tokens": 1}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.port = self.httpd.server_address[1]
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def test_proxy_ignored_redirect_refused(self):
+        proxy = "http://127.0.0.1:9"  # nothing listens there: going through it would fail
+        with mock.patch.dict(os.environ, {"HTTP_PROXY": proxy, "http_proxy": proxy, "NO_PROXY": "", "no_proxy": ""}):
+            ok = models.measure_latency(f"http://localhost:{self.port}/v1", "m")
+            self.assertEqual(ok["status"], "measured", ok.get("reason"))
+            moved = models.measure_latency(f"http://127.0.0.1:{self.port}/away", "m")
+        self.assertEqual(moved["status"], "failed")
+        self.assertIn("redirect", moved["reason"])
+        with self.assertRaises(ValueError):
+            models._post_json("http://203.0.113.9/v1/chat/completions", {}, 1.0)
+        self.assertEqual(models._loopback_url("http://localhost:11434/v1"), "http://127.0.0.1:11434/v1")
+
+    def test_recommendations_say_why_latency_is_not_measured(self):
+        res = Resources(ram_total=32 * GB, ram_available=24 * GB, cpu_count=8, disk_free=200 * GB)
+        out = recommend(res)
+        self.assertTrue(out["recommendations"])
+        for item in out["recommendations"]:
+            self.assertEqual(item["latency"]["status"], "not measured")
+            self.assertIn("doesn't run latency measurements", item["latency"]["reason"])
 
 
 class PowerAndGpuReadersTest(unittest.TestCase):

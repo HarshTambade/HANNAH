@@ -188,6 +188,34 @@ class HalTest(unittest.TestCase):
         self.assertIsNone(inputs.classify(device, word_bits=64))
         self.assertIsNone(inputs.input_devices(os.path.join(self.root, "nothing-here")))
 
+    def test_absolute_pointers_touchscreens_and_pens(self):
+        from hannah_os.state import inputs
+
+        def kind(name, bitmaps):
+            text = f"I: Bus=0003 Vendor=0627 Product=0001 Version=0001\nN: Name=\"{name}\"\nH: Handlers=event5\n" + \
+                "".join(f"B: {key}={value}\n" for key, value in bitmaps.items())
+            return inputs.classify(inputs.parse_devices(text)[0])
+        # QEMU's USB tablet (the default VM pointer): absolute X/Y and mouse buttons, no relative axes.
+        self.assertEqual(kind("QEMU QEMU USB Tablet", {"PROP": "0", "EV": "1f", "KEY": "1f0000 0 0 0 0", "REL": "900",
+                                                        "ABS": "3", "MSC": "10"}), "mouse")
+        # A touchscreen: INPUT_PROP_DIRECT, BTN_TOUCH, absolute and multitouch X/Y.
+        self.assertEqual(kind("ELAN Touchscreen", {"PROP": "2", "EV": "b", "KEY": "400 0 0 0 0 0",
+                                                   "ABS": "60000000000003"}), "touchscreen")
+        # A multitouch-only direct device (no ABS_X/ABS_Y) is still a touchscreen.
+        self.assertEqual(kind("MT panel", {"PROP": "2", "EV": "b", "KEY": "400 0 0 0 0 0", "ABS": "60000000000000"}),
+                         "touchscreen")
+        # A pen tablet: BTN_TOOL_PEN (0x140), BTN_TOUCH and BTN_STYLUS; a pen isn't a touchpad.
+        self.assertEqual(kind("Wacom Intuos Pen", {"PROP": "1", "EV": "b", "KEY": "c01 0 0 0 0 0", "ABS": "3"}), "tablet")
+        # BTN_TOOL_PEN alone (no BTN_STYLUS) is enough for udev, and so here.
+        self.assertEqual(kind("Pen only", {"EV": "b", "KEY": "1 0 0 0 0 0", "ABS": "3"}), "tablet")
+        # A finger tool on a direct device is a touchscreen, not a touchpad.
+        self.assertEqual(kind("Direct finger", {"PROP": "2", "EV": "b", "KEY": "420 0 0 0 0 0", "ABS": "3"}), "touchscreen")
+
+    def test_device_list_names_the_commands_it_ran(self):
+        found = hal.enumerate_devices(self.root, self.alex, run=self.run)
+        self.assertEqual([c["argv"] for c in found["commands"]], [["lpstat", "-e"], ["lpstat", "-p"], ["lpstat", "-d"]])
+        self.assertEqual(hal.enumerate_devices(os.path.join(self.root, "nothing-here"), self.alex)["commands"], [])
+
     def test_printers_from_lpstat(self):
         devices = self.devices()
         printers = {k: d for k, d in devices.items() if d["bus"] == "printer"}

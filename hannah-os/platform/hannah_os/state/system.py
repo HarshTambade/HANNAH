@@ -3,9 +3,21 @@
 Most of it is read from /proc, /sys and statvfs. Three parts need a tool:
 GPUs (nvidia-smi, for NVIDIA cards), boot timing (`systemd-analyze time`) and
 failed services (`systemctl list-units --failed`). Those are run through `run`
-(default: `gpu.run_tool` on the live system, a fixed argument list with a
-timeout and no shell); against a recorded tree nothing is run unless a runner
-is passed, and the reasons say so.
+(default: `gpu.run_tool` on the live system, which uses syscmd's runner: a
+fixed argument list, the fixed system PATH, the C locale, a scrubbed
+environment, a timeout and no shell); against a recorded tree nothing is run
+unless a runner is passed, and the reasons say so.
+
+The whole read has one time budget (`budget`, 4 s by default): each tool gets
+at most 2 s of what is left, a tool that would start after the budget is spent
+isn't started, and the 0.5 s per-app sample is skipped when there isn't time
+for it. Whatever is skipped is None with "not measured in time" as the reason.
+Every tool that was run is listed in `commands` (argv, exit status, duration).
+Boot phase times don't change during a boot, so on the live system they are
+kept per boot id after the first successful read.
+
+Unverified on a real Linux system: tested with recorded tool output and
+fixture trees only.
 """
 from __future__ import annotations
 
@@ -29,25 +41,30 @@ BOOT_PHASES = {
 }
 
 
-def _tool_reason(result, tool: str) -> str:
-    if result is None:
-        return f"{tool} isn't installed here."
-    code, stdout, stderr = result
-    return f"{tool} failed: {(stderr or stdout).strip()[:200] or f'exit {code}'}"
+_tool_reason = gpu.tool_reason
+
+# (root, boot id) -> parsed `systemd-analyze time`; the phases are fixed for the life of a boot.
+_BOOT_TIMES: dict = {}
 
 
-def _boot(root: str, stat_text: Optional[str], run, reasons: dict) -> dict:
+def _boot(root: str, stat_text: Optional[str], run, reasons: dict, cache: Optional[dict] = None) -> dict:
     boot = {"bootId": procfs.boot_id(root), "lastBoot": procfs.boot_time(stat_text) if stat_text else None,
             **{phase: None for phase in BOOT_PHASES}, "target": None, "targetReachedSeconds": None}
     if boot["bootId"] is None:
         reasons["boot.bootId"] = "/proc/sys/kernel/random/boot_id isn't readable."
     if boot["lastBoot"] is None:
         reasons["boot.lastBoot"] = "/proc/stat has no btime line here."
-    if run is None:
+    cache_key = (root, boot["bootId"])
+    parsed = cache.get(cache_key) if cache is not None and boot["bootId"] else None
+    if parsed is None and run is None:
         reasons["boot.times"] = "systemd-analyze wasn't run (no runner for a recorded tree)."
         return boot
-    result = run(systemd.ANALYZE_TIME)
-    parsed = systemd.parse_analyze_time(result[1]) if result and result[0] == 0 else None
+    result = None
+    if parsed is None:
+        result = run(systemd.ANALYZE_TIME)
+        parsed = systemd.parse_analyze_time(result[1]) if result and result[0] == 0 else None
+        if parsed is not None and boot["bootId"] and cache is not None:
+            cache[cache_key] = parsed
     if parsed is None:
         text = (result[2] or result[1]) if result else ""
         reasons["boot.times"] = ("Boot hasn't finished yet (systemd-analyze reports times once every startup job is done)."
@@ -61,15 +78,23 @@ def _boot(root: str, stat_text: Optional[str], run, reasons: dict) -> dict:
 
 
 def summary(root: str = "/", statvfs: Callable = os.statvfs, run: Optional[gpu.Runner] = None,
-            sleep: Callable = time.sleep, interval: float = 0.5) -> dict:
+            sleep: Callable = time.sleep, interval: float = 0.5, budget: float = 4.0,
+            clock: Callable[[], float] = time.monotonic, boot_cache: Optional[dict] = None) -> dict:
+    """The summary. `boot_cache` keeps boot phase times per boot id (the live system uses a module-wide one)."""
     live = root in ("", "/")
+    if boot_cache is None and live:
+        boot_cache = _BOOT_TIMES
     if run is None and live:
         run = gpu.run_tool
+    deadline = clock() + budget
+    tools = gpu.ToolBudget(run, total=budget, clock=clock) if run is not None else None
+    run = tools
     reasons = {}
     out = {"measuredAt": time.time(), "platform": sys.platform if live else "linux",
            "hostname": None, "cpu": None, "memory": None, "swap": None, "disks": None, "temperatures": None,
            "battery": None, "uptimeSeconds": None, "network": None, "gpus": None, "boot": None,
-           "failedServices": None, "apps": None, "reasons": reasons}
+           "failedServices": None, "apps": None, "commands": tools.commands if tools else [], "budgetSeconds": budget,
+           "reasons": reasons}
 
     hostname = (read_text(under(root, "/proc/sys/kernel/hostname")) or "").strip()
     out["hostname"] = hostname or (socket.gethostname() if live else None)
@@ -157,7 +182,7 @@ def summary(root: str = "/", statvfs: Callable = os.statvfs, run: Optional[gpu.R
     if live and not os.path.isdir("/proc/sys/kernel") and not stat:
         reasons["boot"] = "There's no /proc here (not Linux), so boot information isn't measurable."
     else:
-        out["boot"] = _boot(root, stat, run, reasons)
+        out["boot"] = _boot(root, stat, run, reasons, boot_cache)
 
     if run is None:
         reasons["failedServices"] = "systemctl wasn't run (no runner for a recorded tree)."
@@ -168,6 +193,10 @@ def summary(root: str = "/", statvfs: Callable = os.statvfs, run: Optional[gpu.R
         else:
             reasons["failedServices"] = _tool_reason(result, "systemctl")
 
+    if deadline - clock() < interval:
+        reasons["apps"] = (f"Per-app use wasn't measured in time: it needs a {interval:g}s sample and the "
+                           f"{budget:g}s budget for this summary was used up by the tools above.")
+        return out
     apps = procfs.app_usage(root, interval=interval, sleep=sleep)
     if apps is None:
         reasons["apps"] = "/proc/stat isn't readable, so per-app use isn't measurable."

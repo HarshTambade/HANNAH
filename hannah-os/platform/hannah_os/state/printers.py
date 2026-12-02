@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Optional
 
-from .gpu import Runner
+from .gpu import NOT_RUN, Runner, tool_reason
 
 LIST_QUEUES = ["lpstat", "-e"]
 QUEUE_STATES = ["lpstat", "-p"]
@@ -60,6 +60,8 @@ def printers(run: Runner) -> dict:
     if listed is None:
         return {"printers": [], "default": None, "reason": NOT_INSTALLED}
     code, stdout, stderr = listed
+    if code == NOT_RUN:
+        return {"printers": [], "default": None, "reason": tool_reason(listed, "lpstat -e")}
     if code != 0:
         detail = (stderr or stdout).strip()
         if "scheduler is not running" in detail.lower():

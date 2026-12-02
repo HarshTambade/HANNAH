@@ -7,7 +7,7 @@ tests run against a recorded tree.
 Each device record:
     id             stable within one boot: "<bus>:<kernel name>"
     bus            usb | serial | i2c | spi | gpio | can | ethernet | wifi | bluetooth | camera | audio
-                   | keyboard | mouse | touchpad | printer
+                   | keyboard | mouse | touchpad | touchscreen | tablet | printer
     name           what the kernel or the device says it is
     path           the device node (or interface name) HANNAH would use
     sysfs          the sysfs directory it was read from, if any
@@ -30,7 +30,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from ..state import link_name, listdir, read_int, read_line, read_text, under
 from ..state import inputs, procfs
 from ..state import printers as printer_state
-from ..state.gpu import Runner, run_tool
+from ..state.gpu import Runner, ToolBudget, run_tool
 
 CLAIMS_PATH = "/etc/hannah/hardware-claims.json"
 SERIAL_NODE = re.compile(r"/dev/tty(USB|ACM|S|AMA)\d+")
@@ -383,7 +383,7 @@ def audio(root: str = "/") -> List[dict]:
 
 
 def input_devices(root: str = "/", caller: Optional[Caller] = None) -> List[dict]:
-    """Keyboards, mice and touchpads from /proc/bus/input/devices. Listed only: HANNAH never reads input events."""
+    """Keyboards, mice, touchpads, touchscreens and pen tablets from /proc/bus/input/devices. Listed only: HANNAH never reads input events."""
     out = []
     for item in inputs.input_devices(root) or []:
         kernel_name = item["event"] or re.sub(r"\W+", "-", item["name"]).strip("-")
@@ -424,12 +424,16 @@ def printers(run: Optional[Runner]) -> Tuple[List[dict], Optional[str]]:
 def enumerate_devices(root: str = "/", caller: Optional[Caller] = None, run: Optional[Runner] = None) -> dict:
     """Everything above, plus which sources weren't readable (so an empty list is never mistaken for 'nothing there').
 
-    Print queues need `lpstat`. It is run through `run` (default: the read-only tool runner) on the live
-    system, and against a recorded tree only when a runner is passed.
+    Print queues need `lpstat`. It is run through `run` (default: `run_tool`, syscmd's runner with the fixed
+    system PATH, the C locale and a scrubbed environment) on the live system, and against a recorded tree
+    only when a runner is passed. All lpstat calls share one 4 s budget (2 s each at most), and every
+    command run is listed in `commands`.
     """
     caller = caller or Caller.current()
     if run is None and root in ("", "/"):
         run = run_tool
+    tools = ToolBudget(run, total=4.0, per_call=2.0) if run is not None else None
+    run = tools
     sources = {
         "usb": "/sys/bus/usb/devices", "serial": "/sys/class/tty", "i2c": "/sys/class/i2c-adapter",
         "spi": "/dev", "gpio": "/sys/bus/gpio/devices", "network": "/sys/class/net",
@@ -442,4 +446,4 @@ def enumerate_devices(root: str = "/", caller: Optional[Caller] = None, run: Opt
     unreadable = {name: f"{path} doesn't exist here" for name, path in sources.items() if not os.path.exists(under(root, path))}
     if printer_reason:
         unreadable["printer"] = printer_reason
-    return {"devices": devices, "count": len(devices), "unreadable": unreadable}
+    return {"devices": devices, "count": len(devices), "unreadable": unreadable, "commands": tools.commands if tools else []}
