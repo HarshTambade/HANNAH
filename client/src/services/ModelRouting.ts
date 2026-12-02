@@ -35,9 +35,6 @@ export const ROUTING_MODES: Array<{ id: RoutingMode; label: string; description:
   { id: "custom", label: "Custom", description: "Your own provider list and quality ceiling." },
 ];
 
-/** Modes that never send a request to a cloud AI provider (the server enforces this too). */
-export const PRIVATE_MODES: RoutingMode[] = ["local", "private", "offline"];
-
 export const ROUTING_TIERS: RoutingTier[] = ["small", "efficient", "strong", "frontier"];
 
 const KEY = "hannah.routing.v1";
@@ -188,7 +185,8 @@ export function capabilityText(value: boolean | number | string | null | undefin
   if (value === false) return "no";
   if (value === "json_schema") return "JSON schema";
   if (value === "json_object") return "JSON mode";
-  if (typeof value === "number") return value >= 1024 ? `${Math.round(value / 1024)}K` : String(value);
+  // The documented number exactly (131,072, not a rounded "128K"), so the matrix matches the source.
+  if (typeof value === "number") return value.toLocaleString("en-US");
   return String(value);
 }
 

@@ -254,7 +254,7 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
       try {
         let result;
         if (tools.length && !gateway.modelSupportsTools(target.provider.id, model)) {
-          const message = await gateway.complete({ provider: target.provider, apiKey: target.apiKey, model, messages, tools, timeoutMs, maxTokens, temperature, singleModel: !ref.auto, responseFormat });
+          const message = await gateway.complete({ provider: target.provider, apiKey: target.apiKey, model, messages, tools, timeoutMs, maxTokens, temperature, singleModel: Boolean(decision) || !ref.auto, responseFormat });
           if (message.content) chunk({ content: message.content });
           result = { content: message.content, tool_calls: message.tool_calls, usage: message.usage || {} };
         } else {
@@ -298,7 +298,9 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
         timeoutMs,
         maxTokens,
         temperature,
-        singleModel: !ref.auto,
+        // A routed request uses only the models route() checked: the provider's own model chain
+        // could fall back to one that lacks the vision, structured output or context it needs.
+        singleModel: Boolean(decision) || !ref.auto,
         responseFormat,
       });
       const usedModel = message.model || model;

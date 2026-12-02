@@ -369,6 +369,20 @@ test("/v1 accepts a routing policy for hannah-auto and enforces privacy", async 
   assert.equal((await blocked.json()).error.code, "privacy_blocked");
 });
 
+test("a routed /v1 request never falls back to a model route() didn't check", async () => {
+  // The custom provider's own chain would retry with local-model after fail-model; route() never
+  // checked local-model against the request, so a routed call must not use it.
+  process.env.CUSTOM_MODELS = "local-model";
+  try {
+    const response = await post("/v1/chat/completions", { model: "hannah-auto", messages: hello, hannah: { routing: { mode: "custom", providers: ["custom"] } } });
+    const chat = requests.filter((request) => request.path.endsWith("/chat/completions")).map((request) => request.model);
+    assert.deepEqual(chat, ["fail-model"], "only the routed model is tried");
+    assert.notEqual(response.status, 200);
+  } finally {
+    delete process.env.CUSTOM_MODELS;
+  }
+});
+
 test("GET /api/models?view=capabilities returns the capability matrix without contacting a provider", async () => {
   router.recordOutcome("lmstudio", { ok: true, latencyMs: 50 });
   const response = await fetch(`${baseUrl}/api/models?view=capabilities`, { headers: operator });

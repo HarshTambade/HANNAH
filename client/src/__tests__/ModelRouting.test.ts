@@ -78,7 +78,7 @@ describe("ModelRouting", () => {
   });
 
   it("offers the server's eight modes, in order, with what each permits", async () => {
-    const { ROUTING_MODES, PRIVATE_MODES } = await routing();
+    const { ROUTING_MODES } = await routing();
     expect(ROUTING_MODES.map((mode) => mode.id)).toEqual(["balanced", "quality", "budget", "fastest", "local", "private", "offline", "custom"]);
     // Kept in step with server/router.js MODES (order aside).
     const { MODES } = (await import("../../../server/router.js")) as unknown as { MODES: string[] };
@@ -88,7 +88,6 @@ describe("ModelRouting", () => {
     expect(byId.local.description).toMatch(/not even to your local network/);
     expect(byId.private.description).toMatch(/your local network or a server you declared/);
     expect(byId.offline.description).toMatch(/nothing that needs the internet/);
-    expect(PRIVATE_MODES).toEqual(["local", "private", "offline"]);
   });
 
   it("saves and restores Local only and Offline, and sends them as the routing mode", async () => {
@@ -120,6 +119,8 @@ describe("ModelRouting", () => {
     expect(capabilityText(false)).toBe("no");
     expect(capabilityText("json_schema")).toBe("JSON schema");
     expect(capabilityText("json_object")).toBe("JSON mode");
-    expect(capabilityText(131072)).toBe("128K");
+    expect(capabilityText(131072)).toBe("131,072");
+    expect(capabilityText(128000)).toBe("128,000");
+    expect(capabilityText(1048576)).toBe("1,048,576");
   });
 });
