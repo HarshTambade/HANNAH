@@ -6,12 +6,16 @@
 // client/native/linux-control/test_hannah_atspi_control.py with a fake Atspi;
 // neither has been run against a real GNOME session (unverified).
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { ASK_EVERY_ACTION, createControlTools, createLinuxAdapter, createPlatformAdapter, createUnsupportedAdapter, HUMAN_CHECK, linuxSessionType, NEVER_CONTROL, riskyKey } from "./electron/dist/control.mjs";
 import { ASK_BEFORE_PRESS, NEVER_PRESS } from "./electron/dist/core.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const clientRoot = path.resolve(here, "..", "..");
 
 function world() {
   const state = {
@@ -34,7 +38,7 @@ function world() {
     dialogs: [], errors: [], text: state.field,
     elements: [
       { path: "0.1", role: "AXTextArea", label: "Document", value: state.field, focused: state.focused === "doc", frame: { x: 10, y: 50, width: 700, height: 500 } },
-      ...state.buttons.map((button, index) => ({ path: `0.2.${index}`, role: "AXButton", label: button.label, actions: ["AXPress"], frame: { x: 10 + index * 60, y: 10, width: 50, height: 20 } })),
+      ...state.buttons.map((button, index) => ({ path: `0.2.${index}`, role: "AXButton", ...button, actions: ["AXPress"], frame: { x: 10 + index * 60, y: 10, width: 50, height: 20 } })),
       { path: "0.3", role: "AXSecureTextField", secure: true, frame: { x: 600, y: 10, width: 100, height: 20 } },
     ],
     fingerprint: `${state.title}|${state.field}|${state.focused}`,
@@ -251,7 +255,35 @@ test("CAPTCHAs, passkeys and verification codes are never pressed, clicked, fill
   await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "set-value", path: "0.2.0", text: "123456" }), { code: "HUMAN_CHECK" });
   assert.equal(state.calls.length, 0, "the helper was never asked");
   for (const text of ["Enter the 6-digit one-time code", "Two-factor authentication", "Use your security key", "hCaptcha"]) assert.match(text, HUMAN_CHECK);
-  for (const text of ["Bold", "Send", "Photos", "Copy"]) assert.doesNotMatch(text, HUMAN_CHECK);
+  for (const text of ["Bold", "Send", "Photos", "Copy", "Code review", "Source code"]) assert.doesNotMatch(text, HUMAN_CHECK);
+});
+
+test("an unlabelled one-time-code or CAPTCHA field is caught by its placeholder, description, value or the page", async () => {
+  const { tools, state } = setup();
+  state.buttons = [
+    { role: "AXTextField", placeholder: "Enter the 6-digit code" },
+    { role: "AXTextField", description: "hCaptcha response" },
+    { role: "AXTextField", value: "One-time password" },
+    { label: "Cancel" },
+  ];
+  await tools.startControl({ reason: "sign in" });
+  const task = await tools.startControlTask({ request: "Sign in", plan: ["set-value"] });
+  let seen = await tools.observeScreen({ taskId: task.id });
+  assert.equal(seen.elements.find((item) => item.path === "0.2.0").placeholder, "Enter the 6-digit code", "the model sees the placeholder");
+  for (const path of ["0.2.0", "0.2.1", "0.2.2"]) {
+    await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "set-value", path, text: "123456" }), { code: "HUMAN_CHECK" }, path);
+    await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "press", path }), { code: "HUMAN_CHECK" }, path);
+  }
+  // A window that asks for a code: a click on nothing observed, or typing into an unnamed field, is refused.
+  state.title = "Two-factor authentication";
+  state.buttons = [{ label: "Cancel" }];
+  state.focused = "";
+  seen = await tools.observeScreen({ taskId: task.id });
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "click", x: 790, y: 590 }), { code: "HUMAN_CHECK" });
+  assert.equal(state.calls.length, 0, "the helper was never asked");
+  // Pressing a labelled, ordinary button in that window is still allowed.
+  await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "press", path: "0.2.0" });
+  assert.equal(state.calls.length, 1);
 });
 
 test("the desktop's own security prompts and keyrings on Linux are never controlled", () => {
@@ -399,4 +431,25 @@ test("on Linux without the AT-SPI libraries, starting control says what's missin
   const { tools } = setup({ platformAdapter: adapter });
   await assert.rejects(tools.startControl({ reason: "x" }), { code: "ACCESSIBILITY_UNAVAILABLE", message: /gir1\.2-atspi-2\.0/ });
   assert.match((await tools.controlStatus()).reason, /python3-gi/);
+});
+
+// A static check only: electron-builder --linux --dir has not been run on this branch (the Electron
+// project under client/electron is generated, and the Linux build was never made here), so a packaged
+// resources/linux-control/hannah_atspi_control.py is UNVERIFIED until a Linux packaging run shows it.
+test("the Linux helper's packaging and development paths point at the helper in the source tree", () => {
+  const yml = readFileSync(path.join(clientRoot, "electron-builder.yml"), "utf8");
+  const linux = yml.slice(yml.indexOf("\nlinux:"));
+  const from = linux.match(/- from: (\S+linux-control\S*)/)?.[1];
+  const to = linux.match(/to: (linux-control\/\S+)/)?.[1];
+  assert.ok(from && to, "electron-builder.yml ships the helper with linux.extraResources");
+  // prepare-electron-release.mjs copies the yml into client/electron, so its paths resolve from there.
+  const prepare = readFileSync(path.join(clientRoot, "scripts", "prepare-electron-release.mjs"), "utf8");
+  assert.match(prepare, /writeFileSync\(resolve\(electronRoot, "electron-builder\.yml"\)/);
+  assert.ok(existsSync(path.resolve(clientRoot, "electron", from)), `${from} exists, resolved from client/electron`);
+  // plugin.mjs looks for it at resources/<to> when packaged and at <appPath>/../native/linux-control in development.
+  const plugin = readFileSync(path.join(here, "electron", "dist", "plugin.mjs"), "utf8");
+  assert.equal(to, "linux-control/hannah_atspi_control.py");
+  assert.match(plugin, /process\.resourcesPath, "linux-control", "hannah_atspi_control\.py"/);
+  assert.match(plugin, /app\.getAppPath\(\), "\.\.", "native", "linux-control", "hannah_atspi_control\.py"/);
+  assert.ok(existsSync(path.resolve(clientRoot, "electron", "..", "native", "linux-control", "hannah_atspi_control.py")));
 });

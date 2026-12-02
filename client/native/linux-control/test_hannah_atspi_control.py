@@ -54,7 +54,9 @@ class Node:
     """An accessible: role, name, states, children and the interfaces it implements."""
 
     def __init__(self, role, name="", states=("SHOWING", "ENABLED", "SENSITIVE"), children=(), actions=None,
-                 text=None, editable=False, value=None, pid=0, rect=(0, 0, 10, 10), focusable=True):
+                 text=None, editable=False, value=None, pid=0, rect=(0, 0, 10, 10), focusable=True,
+                 description="", attributes=None):
+        self.description, self.attributes = description, attributes or {}
         self.role, self.name, self.states, self.kids = role, name, set(states), list(children)
         self.actions, self.text, self.editable, self.value = actions, text, editable, value
         self.pid, self.rect, self.focusable = pid, rect, focusable
@@ -72,7 +74,10 @@ class Node:
         return self.name
 
     def get_description(self):
-        return ""
+        return self.description
+
+    def get_attributes(self):
+        return dict(self.attributes)
 
     def get_relation_set(self):
         return []
@@ -344,6 +349,18 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(result["frontmost"]["pid"], 42)
         self.assertEqual(self.call("request-access")["accessibility"], True)
 
+    def test_unnamed_fields_carry_their_description_and_placeholder(self):
+        otp = Node("ENTRY", "", states=("SHOWING", "ENABLED", "SENSITIVE", "EDITABLE"), text="", editable=True,
+                   attributes={"placeholder-text": "Enter the 6-digit code"})
+        hinted = Node("PUSH_BUTTON", "Continue", actions=["click"], description="Two-factor authentication")
+        self.nodes.window.kids.extend([otp, hinted])
+        seen = self.call("observe")
+        unnamed = next(node for node in seen["elements"] if node.get("placeholder"))
+        self.assertEqual(unnamed["placeholder"], "Enter the 6-digit code")
+        self.assertNotIn("label", unnamed)
+        self.assertEqual(self.by_label(seen, "Continue")["description"], "Two-factor authentication")
+        self.assertNotIn("description", self.by_label(seen, "Send"))
+
     def test_timeout_is_capped_per_call_and_walks_stop_at_the_deadline(self):
         self.call("observe")
         self.fake.set_timeout.assert_called()
@@ -367,6 +384,41 @@ class HelperTest(unittest.TestCase):
         lines = out.getvalue().strip().split("\n")
         self.assertEqual(len(lines), 1)
         self.assertTrue(json.loads(lines[0])["ok"])
+
+
+@unittest.skipUnless(hasattr(helper.signal, "setitimer"), "needs SIGALRM")
+class TimeoutBackstopTest(unittest.TestCase):
+    """The SIGALRM backstop must get through safe()/has_state(), which swallow Exception."""
+
+    def fire_soon(self, _seconds):
+        helper.signal.setitimer(helper.signal.ITIMER_REAL, 0.2 if _seconds else 0)
+
+    def test_safe_and_has_state_let_the_timeout_through(self):
+        def boom():
+            raise helper.HelperTimeout()
+
+        with self.assertRaises(helper.HelperTimeout):
+            helper.safe(boom, fallback="swallowed")
+        self.assertEqual(helper.safe(lambda: 1 / 0, fallback="fallback"), "fallback")
+
+    def test_alarm_inside_a_safe_call_answers_timeout(self):
+        calls = []
+
+        def hung_run(command, options, env=None, deadline=None):
+            # A hung AT-SPI call inside safe(), then more work that must not happen.
+            helper.safe(lambda: helper.time.sleep(5), fallback=None)
+            calls.append("went on after the deadline")
+            return {}
+
+        out = io.StringIO()
+        with mock.patch.object(helper, "run", hung_run), mock.patch.object(helper.signal, "alarm", self.fire_soon), \
+                mock.patch.object(sys, "stdin", io.StringIO("{}")), mock.patch.object(sys, "stdout", out):
+            started = helper.time.monotonic()
+            code = helper.main(["hannah_atspi_control.py", "observe"])
+        self.assertLess(helper.time.monotonic() - started, 2)
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out.getvalue())["code"], "TIMEOUT")
+        self.assertEqual(calls, [])
 
 
 class MissingLibrariesTest(unittest.TestCase):

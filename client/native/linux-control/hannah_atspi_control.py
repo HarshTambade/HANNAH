@@ -53,6 +53,15 @@ def fail(code, message):
     raise HelperError(code, message)
 
 
+class HelperTimeout(BaseException):
+    """Raised by the SIGALRM backstop. A BaseException on purpose: safe(), has_state() and
+    role_is() swallow Exception from a misbehaving app, and a timeout must get past them so
+    the helper stops at its deadline instead of walking or acting on."""
+
+    code = "TIMEOUT"
+    message = "The app didn't answer in time."
+
+
 INPUT_COMMANDS = ("click", "double-click", "right-click", "scroll", "drag", "type", "key")
 ELEMENT_COMMANDS = ("press", "show-menu", "focus", "set-value", "select-text", "increment", "decrement")
 DEFAULT_TIMEOUT_MS = 12_000  # the app kills the helper at 15 s; answer before that
@@ -193,6 +202,20 @@ def label(element):
                 if value:
                     return value
     return None
+
+
+def hints(element, name):
+    """The description and placeholder text, when they say more than the label. Web views often leave
+    a CAPTCHA or one-time-code field unnamed and put what it is only here."""
+    found = {}
+    description = clip(safe(element.get_description), 200)
+    if description and description != name:
+        found["description"] = description
+    attributes = safe(element.get_attributes, {}) if hasattr(element, "get_attributes") else {}
+    placeholder = clip(attributes.get("placeholder-text") if isinstance(attributes, dict) else None, 200)
+    if placeholder and placeholder != name:
+        found["placeholder"] = placeholder
+    return found
 
 
 def text_of(element, limit):
@@ -365,6 +388,7 @@ def observe_window(window, window_index, max_nodes, max_depth, deadline):
                 node["label"] = name
             if value is not None:
                 node["value"] = value
+            node.update(hints(element, name))
             if secure:
                 node["secure"] = True
             if actions:
@@ -655,7 +679,7 @@ def answer(command, raw_input, env=None, timeout_ms=None):
     limit = timeout_ms or int(options.get("timeoutMs") or DEFAULT_TIMEOUT_MS)
     try:
         result = run(command, options, env, time.monotonic() + limit / 1000)
-    except HelperError as error:
+    except (HelperError, HelperTimeout) as error:
         return {"ok": False, "code": error.code, "error": error.message}
     except Exception as error:  # an app or the bus misbehaved: say so, don't crash silently
         return {"ok": False, "code": "INTERNAL", "error": f"The accessibility call failed: {error}"}
@@ -670,14 +694,14 @@ def main(argv=None):
         raw = sys.stdin.read()
 
         def timed_out(*_):
-            raise HelperError("TIMEOUT", "The app didn't answer in time.")
+            raise HelperTimeout()
 
         if hasattr(signal, "SIGALRM"):
             signal.signal(signal.SIGALRM, timed_out)
             signal.alarm(int(DEFAULT_TIMEOUT_MS / 1000) + 1)
         try:
             reply = answer(argv[1], raw)
-        except HelperError as error:  # the alarm fired outside answer's own handler
+        except HelperTimeout as error:  # the alarm fired outside answer's own handler
             reply = {"ok": False, "code": error.code, "error": error.message}
         finally:
             if hasattr(signal, "SIGALRM"):

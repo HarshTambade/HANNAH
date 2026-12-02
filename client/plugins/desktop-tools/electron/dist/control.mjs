@@ -61,7 +61,7 @@ export const ASK_EVERY_ACTION = /(terminal|iterm|warp|alacritty|kitty|wezterm|hy
  * keys, one-time and verification codes. HANNAH never presses, clicks, types
  * into or fills these, on any platform. Exported for tests.
  */
-export const HUMAN_CHECK = /(captcha|i'?m not a robot|verify (that )?you('| a)re (a )?human|are you (a )?human|human verification|passkey|security key|one[- ]time (pass)?code|one[- ]time password|verification code|authenticat(ion|or) code|\b2fa\b|two[- ](factor|step)|\botp\b|sms code|confirmation code)/i;
+export const HUMAN_CHECK = /(captcha|i'?m not a robot|verify (that )?you('| a)re (a )?human|are you (a )?human|human verification|passkey|security key|one[- ]time (pass)?code|one[- ]time password|verification code|authenticat(ion|or) code|\b2fa\b|two[- ](factor|step)|\botp\b|sms code|confirmation code|\b\d-digit code|(login|sign[- ]in) code|enter (the |your )?code\b)/i;
 /** Keys that close, quit, delete or sign out. Exported for tests. */
 export function riskyKey(key, modifiers = []) {
   const k = String(key || "").toLowerCase();
@@ -195,6 +195,7 @@ export function summarizeObservation(raw, limit = 250) {
   const elements = (raw.elements || []).slice(0, limit).map((node) => ({
     path: node.path, role: String(node.role || "").replace(/^AX/, ""),
     ...(node.label ? { label: node.label } : {}), ...(node.value !== undefined ? { value: node.value } : {}),
+    ...(node.description ? { description: node.description } : {}), ...(node.placeholder ? { placeholder: node.placeholder } : {}),
     ...(node.secure ? { secure: true } : {}), ...(node.enabled === false ? { enabled: false } : {}), ...(node.focused ? { focused: true } : {}),
     ...(node.selected ? { selected: true } : {}), ...(node.actions?.length ? { actions: node.actions.map((action) => action.replace(/^AX/, "")) } : {}), ...(node.frame ? { frame: node.frame } : {}),
   }));
@@ -548,8 +549,14 @@ export function createControlTools(deps) {
 
       // What needs a yes first.
       const targetName = node?.label || node?.value || "";
-      const humanCheck = (item) => Boolean(item) && HUMAN_CHECK.test(`${item.label || ""} ${item.role || ""}`);
-      if (humanCheck(node) || ((action === "type" || action === "key") && humanCheck(before.focused))) {
+      // Web views often leave a CAPTCHA or one-time-code field unnamed: what it is may be only in its
+      // value, description or placeholder, or in the window title and the text around it.
+      const humanCheck = (item) => Boolean(item) && HUMAN_CHECK.test([item.label, item.role, item.description, item.placeholder, item.help, String(item.value ?? "").slice(0, 200)].filter(Boolean).join(" "));
+      const pageAsks = HUMAN_CHECK.test(`${before.window?.title || ""}\n${String(before.text || "").slice(0, 6000)}`);
+      const unnamed = (item) => !item || !(item.label || item.description || item.placeholder);
+      const blindPoint = POINT_ACTIONS.has(action) && action !== "scroll" && !node && pageAsks;
+      const blindText = pageAsks && ((action === "type" && unnamed(before.focused)) || (action === "set-value" && unnamed(node)));
+      if (humanCheck(node) || ((action === "type" || action === "key") && humanCheck(before.focused)) || blindPoint || blindText) {
         fail("HUMAN_CHECK", "That's a CAPTCHA, passkey or verification code. Proving you're a person, or that it's you, stays with you: HANNAH never answers or bypasses it.");
       }
       const where = `${app?.name || "the app"}${before.window?.title ? ` — “${before.window.title}”` : ""}`;
