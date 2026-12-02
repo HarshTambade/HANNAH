@@ -21,6 +21,22 @@ focused window is read at all in that state.
 The switch file is trusted only when it is a regular file owned by this user
 with no group or other permissions; anything else counts as "off".
 
+Not wired yet: nothing in the platform calls context_snapshot() or
+busctl_reader() today. The Intelligence Service (intelligence/server.py,
+pipeline.py) does not attach this snapshot to requests, so the active-app
+context the extension publishes reaches no part of HANNAH. Wiring it in, with
+a test that a request carries {"shared": False} by default, is a follow-up
+for the Intelligence Service; it is outside the GNOME package (P09) that
+added this module.
+
+The extension (hannah@os.hannah) watches the switch file and applies the same
+rule (regular, owned by the user, no group/other bits), so set_sharing() here
+and the panel switch stay in step.
+
+While sharing is on, the D-Bus properties are readable by any client on the
+person's session bus, not only by HANNAH: window titles can hold document
+names or email subjects. The file check here protects only HANNAH's reader.
+
 Not verified in a GNOME session: neither the extension nor busctl_reader has
 run on a real GNOME 50 desktop. Only the logic here is unit-tested, with fakes.
 """

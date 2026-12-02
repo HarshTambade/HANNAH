@@ -8,10 +8,13 @@
 # First-run handoff: gnome-initial-setup (run by gdm before any account
 # exists) has already set the language, network and account. HANNAH's own
 # first run (privacy, AI providers, local model, voice, character) happens in
-# the app, which writes $XDG_STATE_HOME/hannah/firstrun.done
-# (~/.local/state/hannah/firstrun.done) when the person finishes it. Until that
-# file exists --hidden is dropped, so the app opens its window at login and
-# shows the first run. HANNAH_APP_ENV points at another env file (tests).
+# the app. Until $XDG_STATE_HOME/hannah/firstrun.done
+# (~/.local/state/hannah/firstrun.done) exists --hidden is dropped, so the app
+# opens its window at login and shows the first run. The app must write that
+# file when the person finishes; it does not yet (follow-up, P04 first run),
+# so for now the window opens at every login. HANNAH_APP_ENV points at
+# another env file (tests); the launcher runs as the user, so it grants
+# nothing.
 set -eu
 # shellcheck disable=SC1090,SC1091
 . "${HANNAH_APP_ENV:-/usr/lib/hannah/desktop-app.env}"

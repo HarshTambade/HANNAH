@@ -3,14 +3,20 @@
 // The panel menu shows the assistant's state and has:
 //   - Open HANNAH: starts the HANNAH desktop app (/usr/libexec/hannah/start-desktop-app);
 //   - Pause assistant: runs `hannah-os assistant pause` / `resume`, and reads
-//     `hannah-os assistant status --json` every few seconds;
+//     `hannah-os assistant status --json` every 5 seconds while it answers,
+//     every 60 seconds while it does not (that CLI is a P07 contract that does
+//     not exist yet, so in this build the menu shows "unavailable"), and at
+//     once when the menu opens;
 //   - a microphone line, and a microphone icon in the top bar while HANNAH is listening;
 //   - Share active app with HANNAH: off by default. While on, an eye icon shows
 //     in the top bar and the focused app id and window title are published on
 //     the session bus (org.hannah.Shell, /org/hannah/Shell,
 //     org.hannah.Shell.Context) for the Intelligence Service
 //     (hannah_os/intelligence/context.py). While off, nothing about windows
-//     is tracked or published.
+//     is tracked or published. The switch file is watched, so a change made
+//     by another writer (context.py's set_sharing) turns tracking on or off
+//     here too. While on, any client on the session bus can read these
+//     properties, window titles included (ADR 0012).
 //
 // Every command is an argument vector through Gio.Subprocess: never a shell.
 // The extension holds no tokens or other secrets. When `hannah-os assistant`
@@ -36,6 +42,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 const HANNAH_CLI = 'hannah-os';
 const OPEN_APP = ['/usr/libexec/hannah/start-desktop-app'];
 const STATUS_SECONDS = 5;
+const UNAVAILABLE_SECONDS = 60;
 const MAX_FIELD = 200;
 const BUS_NAME = 'org.hannah.Shell';
 const OBJECT_PATH = '/org/hannah/Shell';
@@ -52,9 +59,20 @@ function sharingFile() {
     return Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_state_dir(), 'hannah', 'context-sharing.json']));
 }
 
+// Same rule as context.py: on only when the file is a regular file owned by
+// this user with no group or other permissions, and says shareActiveApp: true.
 function readSharing() {
     try {
-        const [ok, bytes] = sharingFile().load_contents(null);
+        const file = sharingFile();
+        const info = file.query_info('standard::type,unix::mode,owner::user',
+            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+        if (info.get_file_type() !== Gio.FileType.REGULAR)
+            return false;
+        if ((info.get_attribute_uint32('unix::mode') & 0o077) !== 0)
+            return false;
+        if (info.get_attribute_string('owner::user') !== GLib.get_user_name())
+            return false;
+        const [ok, bytes] = file.load_contents(null);
         if (!ok)
             return false;
         const data = JSON.parse(new TextDecoder().decode(bytes));
@@ -159,11 +177,9 @@ class HannahIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._shareNote);
 
         this._showSharing(this._context.sharing);
+        this._timer = 0;
+        this._polling = false;
         this._refresh();
-        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, STATUS_SECONDS, () => {
-            this._refresh();
-            return GLib.SOURCE_CONTINUE;
-        });
         this.menu.connect('open-state-changed', (_menu, open) => {
             if (open)
                 this._refresh();
@@ -190,22 +206,39 @@ class HannahIndicator extends PanelMenu.Button {
         this._stateIcon.icon_name = 'hannah';
     }
 
+    // The next status read: soon while the CLI answers (the listening icon
+    // depends on it), rarely while it does not.
+    _schedule(seconds) {
+        if (this._timer)
+            GLib.source_remove(this._timer);
+        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, seconds, () => {
+            this._timer = 0;
+            this._refresh();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _refresh() {
+        if (this._polling)
+            return;
+        this._polling = true;
         run([HANNAH_CLI, 'assistant', 'status', '--json'], this._cancellable, result => {
+            this._polling = false;
             if (this._cancellable.is_cancelled())
                 return;
+            let status = null;
             if (!result.ok) {
                 this._unavailable(result.error || result.stderr);
-                return;
+            } else {
+                try {
+                    status = JSON.parse(result.stdout);
+                } catch {
+                    this._unavailable('hannah-os assistant status did not return JSON');
+                }
             }
-            let status;
-            try {
-                status = JSON.parse(result.stdout);
-            } catch {
-                this._unavailable('hannah-os assistant status did not return JSON');
-                return;
-            }
-            this._showStatus(status);
+            if (status !== null)
+                this._showStatus(status);
+            this._schedule(status !== null ? STATUS_SECONDS : UNAVAILABLE_SECONDS);
         });
     }
 
@@ -246,6 +279,10 @@ class HannahIndicator extends PanelMenu.Button {
         this._onSharingChanged?.(enabled);
     }
 
+    showSharing(enabled) {
+        this._showSharing(enabled);
+    }
+
     _showSharing(enabled) {
         this._shareItem.setToggleState(enabled);
         this._shareIcon.visible = enabled;
@@ -280,6 +317,21 @@ export default class HannahExtension extends Extension {
         this._titleId = 0;
         this._window = null;
         this._sharingChanged(this._context.sharing);
+
+        // Follow the switch file, so another writer cannot leave the panel and
+        // context.py disagreeing about whether sharing is on.
+        this._monitor = sharingFile().monitor_file(Gio.FileMonitorFlags.NONE, null);
+        this._monitorId = this._monitor.connect('changed', () => this._sharingFileChanged());
+    }
+
+    _sharingFileChanged() {
+        if (!this._context)
+            return;
+        const enabled = readSharing();
+        if (enabled === this._context.sharing)
+            return;
+        this._indicator?.showSharing(enabled);
+        this._sharingChanged(enabled);
     }
 
     _sharingChanged(enabled) {
@@ -337,6 +389,11 @@ export default class HannahExtension extends Extension {
     }
 
     disable() {
+        if (this._monitor) {
+            this._monitor.disconnect(this._monitorId);
+            this._monitor.cancel();
+            this._monitor = null;
+        }
         this._unwatchFocus();
         this._indicator?.destroy();
         this._indicator = null;

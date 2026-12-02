@@ -109,6 +109,21 @@ class ContextTest(unittest.TestCase):
             self.assertNotIn("shell", kw)
             self.assertIn("timeout", kw)
 
+    def test_sharing_turned_off_by_another_writer_stops_reads(self):
+        # The panel and set_sharing write the same file; whoever wrote last wins, and off means no read.
+        reader = FakeReader({"appId": "org.gnome.TextEditor.desktop", "windowTitle": "notes.txt"})
+        context.set_sharing(True)
+        context.set_sharing(False)
+        self.assertEqual(context.context_snapshot(reader), {"shared": False})
+        self.assertEqual(reader.calls, 0)
+
+    def test_a_switch_file_owned_by_someone_else_counts_as_off(self):
+        context.set_sharing(True)
+        if not hasattr(os, "getuid"):
+            self.skipTest("no getuid on this platform")
+        with mock.patch.object(context.os, "getuid", return_value=os.getuid() + 1):
+            self.assertFalse(context.sharing_enabled())
+
     def test_busctl_reader_failure_is_unavailable(self):
         def run(argv, **kw):
             return subprocess.CompletedProcess(argv, 1, "", "Failed to get property: Unknown object '/org/hannah/Shell'.")

@@ -362,8 +362,10 @@ def test_nautilus_scripts_pass_the_selected_paths(tmp_path):
         assert empty.returncode == 0 and empty.stdout == ""
 
 
-# The HANNAH Shell extension (ADR 0012). These are static checks only: the
-# extension has not run in a GNOME session.
+# The HANNAH Shell extension (ADR 0012). These are static checks only (syntax
+# and text matching): there is no GJS runtime here, so no behaviour of the
+# extension is exercised, and it has not run in a GNOME session. A gjs-based
+# behavioural test belongs in CI once a GJS runtime is available there.
 EXTENSION = MKOSI / "editions/desktop/mkosi.extra/usr/share/gnome-shell/extensions/hannah@os.hannah"
 
 
@@ -385,7 +387,7 @@ def test_shell_extension_parses(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
-def test_shell_extension_runs_argv_only_and_keeps_its_promises():
+def test_shell_extension_static_checks_argv_only_and_rules_present():
     js = (EXTENSION / "extension.js").read_text()
     code = "\n".join(line for line in js.splitlines() if not line.lstrip().startswith("//"))
     assert "export default class" in code and "extends Extension" in code
@@ -408,8 +410,28 @@ def test_shell_extension_runs_argv_only_and_keeps_its_promises():
     enable = code[code.index("    enable() {"):code.index("    _sharingChanged(")]
     assert "notify::focus-window" not in enable
     disable = code[code.index("    disable() {"):]
-    for cleanup in ["_unwatchFocus()", "_indicator?.destroy()", "bus_unown_name", "unexport()"]:
+    for cleanup in ["_unwatchFocus()", "_indicator?.destroy()", "bus_unown_name", "unexport()",
+                    "_monitor.disconnect(", "_monitor.cancel()"]:
         assert cleanup in disable, cleanup
+
+
+def test_shell_extension_static_checks_switch_file_is_watched_and_polling_backs_off():
+    js = (EXTENSION / "extension.js").read_text()
+    code = "\n".join(line for line in js.splitlines() if not line.lstrip().startswith("//"))
+    # Another writer (context.py's set_sharing) changing the switch reaches the extension.
+    enable = code[code.index("    enable() {"):code.index("    _sharingChanged(")]
+    assert "sharingFile().monitor_file(" in enable and "_sharingFileChanged()" in enable
+    changed = code[code.index("    _sharingFileChanged() {"):code.index("    _dropWindow() {")]
+    assert "readSharing()" in changed and "showSharing(enabled)" in changed and "_sharingChanged(enabled)" in changed
+    # Same trust rule as context.sharing_enabled: regular, owned by the user, no group/other bits, no symlink.
+    read = code[code.index("function readSharing()"):code.index("function writeSharing(")]
+    for rule in ["NOFOLLOW_SYMLINKS", "Gio.FileType.REGULAR", "& 0o077", "'owner::user'", "GLib.get_user_name()"]:
+        assert rule in read, rule
+    # No fixed 5-second timer for the whole session: the poll is rescheduled, slower while the CLI is missing.
+    assert "GLib.SOURCE_CONTINUE" not in code
+    assert "const STATUS_SECONDS = 5;" in code and "const UNAVAILABLE_SECONDS = 60;" in code
+    assert "this._schedule(status !== null ? STATUS_SECONDS : UNAVAILABLE_SECONDS)" in code
+    assert "if (this._polling)" in code
 
 
 def test_dconf_enables_the_shell_extension():
