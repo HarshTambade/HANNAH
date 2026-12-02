@@ -59,6 +59,13 @@ PLATFORM_DIRS = {
     "data/sysusers.d": "usr/lib/sysusers.d",
     "data/tmpfiles.d": "usr/lib/tmpfiles.d",
 }
+# Desktop integration from the platform, installed only on editions with a
+# desktop (not headless): GNOME Shell search providers and D-Bus session
+# services. Either directory may be absent; then nothing is installed from it.
+DESKTOP_PLATFORM_DIRS = {
+    "data/gnome-shell/search-providers": "usr/share/gnome-shell/search-providers",
+    "data/dbus-1/services": "usr/share/dbus-1/services",
+}
 # Robot OS's first-boot unit is renamed: the platform owns hannah-firstboot.service.
 ROBOT_UNIT_RENAMES = {"hannah-firstboot.service": "hannah-robot-firstboot.service"}
 
@@ -189,13 +196,14 @@ def read_deb(path: Path) -> dict:
 
 # --- components ---------------------------------------------------------------
 
-def add_platform(project: Project, platform_dir: Path):
+def add_platform(project: Project, platform_dir: Path, desktop: bool = False):
     missing = [rel for rel in PLATFORM_FILES if not (platform_dir / rel).is_file()]
     if missing:
         raise AssemblyError(
             f"the hannah-os platform package at {platform_dir} is missing files every image needs:\n"
             + "\n".join(f"  {rel}" for rel in missing))
-    for rel_dir, dest in PLATFORM_DIRS.items():
+    dirs = {**PLATFORM_DIRS, **(DESKTOP_PLATFORM_DIRS if desktop else {})}
+    for rel_dir, dest in dirs.items():
         if (platform_dir / rel_dir).is_dir():
             project.add_tree(platform_dir / rel_dir, dest, "platform")
 
@@ -412,7 +420,7 @@ def assemble(*, edition_id: str, board_id: str, version: str, project_dir: Path,
         project.add_file(f"usr/lib/hannah/image-build/{name}.postinst", f"postinst:{name}", src=path, mode=0o755)
 
     # 4. Platform, components, branding.
-    add_platform(project, platform_dir)
+    add_platform(project, platform_dir, desktop=not edition["headless"])
     add_branding(project)
     app = None
     for component in edition["components"]:

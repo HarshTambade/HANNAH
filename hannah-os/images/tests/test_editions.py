@@ -362,6 +362,143 @@ def test_nautilus_scripts_pass_the_selected_paths(tmp_path):
         assert empty.returncode == 0 and empty.stdout == ""
 
 
+# The HANNAH Shell extension (ADR 0012). These are static checks only (syntax
+# and text matching): there is no GJS runtime here, so no behaviour of the
+# extension is exercised, and it has not run in a GNOME session. A gjs-based
+# behavioural test belongs in CI once a GJS runtime is available there.
+EXTENSION = MKOSI / "editions/desktop/mkosi.extra/usr/share/gnome-shell/extensions/hannah@os.hannah"
+
+
+def test_shell_extension_metadata_matches_its_directory():
+    assert sorted(p.name for p in EXTENSION.iterdir()) == ["extension.js", "metadata.json", "stylesheet.css"]
+    meta = json.loads((EXTENSION / "metadata.json").read_text())
+    assert meta["uuid"] == EXTENSION.name == "hannah@os.hannah"
+    assert meta["shell-version"] == ["50"]
+    assert meta["name"] and meta["description"]
+
+
+def test_shell_extension_parses(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed: extension.js syntax not checked")
+    copy = tmp_path / "extension.mjs"  # an ES module whatever node's default module type is
+    copy.write_text((EXTENSION / "extension.js").read_text())
+    result = subprocess.run([node, "--check", str(copy)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_shell_extension_static_checks_argv_only_and_rules_present():
+    js = (EXTENSION / "extension.js").read_text()
+    code = "\n".join(line for line in js.splitlines() if not line.lstrip().startswith("//"))
+    assert "export default class" in code and "extends Extension" in code
+    for banned in ["sh -c", "'sh'", '"sh"', "bash", "/bin/sh", "spawn_command_line", "GLib.spawn", "Util.spawn",
+                   "token", "password", "apiKey", "secret"]:
+        assert banned not in code, banned
+    # Every spawn is Gio.Subprocess with an argv array.
+    assert re.findall(r"Gio\.Subprocess\.new\((\w+)", code) == ["argv", "OPEN_APP"]
+    assert "const OPEN_APP = ['/usr/libexec/hannah/start-desktop-app'];" in code
+    for argv in ["[HANNAH_CLI, 'assistant', 'status', '--json']", "[HANNAH_CLI, 'assistant', paused ? 'pause' : 'resume']"]:
+        assert argv in code, argv
+    assert "const HANNAH_CLI = 'hannah-os';" in code
+    for label in ["'Open HANNAH'", "'Pause assistant'", "'Share active app with HANNAH', false", "Assistant controls unavailable",
+                  "audio-input-microphone-symbolic"]:
+        assert label in code, label
+    # The sharing switch is the same file context.py reads, written private (0600).
+    assert "'context-sharing.json'" in code and "Gio.FileCreateFlags.PRIVATE" in code and "shareActiveApp" in code
+    assert "org.hannah.Shell.Context" in code and "FocusedAppId" in code and "FocusedWindowTitle" in code
+    # Focus is tracked only after sharing is turned on, and everything is undone in disable().
+    enable = code[code.index("    enable() {"):code.index("    _sharingChanged(")]
+    assert "notify::focus-window" not in enable
+    disable = code[code.index("    disable() {"):]
+    for cleanup in ["_unwatchFocus()", "_indicator?.destroy()", "bus_unown_name", "unexport()",
+                    "_monitor.disconnect(", "_monitor.cancel()"]:
+        assert cleanup in disable, cleanup
+
+
+def test_shell_extension_static_checks_switch_file_is_watched_and_polling_backs_off():
+    js = (EXTENSION / "extension.js").read_text()
+    code = "\n".join(line for line in js.splitlines() if not line.lstrip().startswith("//"))
+    # Another writer (context.py's set_sharing) changing the switch reaches the extension.
+    enable = code[code.index("    enable() {"):code.index("    _sharingChanged(")]
+    assert "sharingFile().monitor_file(" in enable and "_sharingFileChanged()" in enable
+    changed = code[code.index("    _sharingFileChanged() {"):code.index("    _dropWindow() {")]
+    assert "readSharing()" in changed and "showSharing(enabled)" in changed and "_sharingChanged(enabled)" in changed
+    # Same trust rule as context.sharing_enabled: regular, owned by the user, no group/other bits, no symlink.
+    read = code[code.index("function readSharing()"):code.index("function writeSharing(")]
+    for rule in ["NOFOLLOW_SYMLINKS", "Gio.FileType.REGULAR", "& 0o077", "'owner::user'", "GLib.get_user_name()"]:
+        assert rule in read, rule
+    # No fixed 5-second timer for the whole session: the poll is rescheduled, slower while the CLI is missing.
+    assert "GLib.SOURCE_CONTINUE" not in code
+    assert "const STATUS_SECONDS = 5;" in code and "const UNAVAILABLE_SECONDS = 60;" in code
+    assert "this._schedule(status !== null ? STATUS_SECONDS : UNAVAILABLE_SECONDS)" in code
+    assert "if (this._polling)" in code
+
+
+def test_dconf_enables_the_shell_extension():
+    text = (MKOSI / "editions/desktop/mkosi.extra/etc/dconf/db/local.d/50-hannah").read_text()
+    section = text[text.index("[org/gnome/shell]\n"):].split("\n\n")[0]
+    assert "enabled-extensions=['hannah@os.hannah']" in section.splitlines()
+
+
+def _start_app(tmp_path, *args, firstrun_done):
+    app = tmp_path / "app"
+    app.write_text('#!/bin/sh\nfor a in "$@"; do printf "[%s]\\n" "$a"; done\n')
+    app.chmod(0o755)
+    env_file = tmp_path / "desktop-app.env"
+    env_file.write_text(f"HANNAH_APP_EXEC={app}\n")
+    state = tmp_path / "state"
+    (state / "hannah").mkdir(parents=True, exist_ok=True)
+    marker = state / "hannah/firstrun.done"
+    if firstrun_done:
+        marker.write_text("")
+    elif marker.exists():
+        marker.unlink()
+    script = MKOSI / "editions/desktop/mkosi.extra/usr/libexec/hannah/start-desktop-app"
+    env = dict(os.environ, HANNAH_APP_ENV=str(env_file), XDG_STATE_HOME=str(state), HOME=str(tmp_path))
+    out = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, env=env)
+    assert out.returncode == 0, out.stderr
+    return re.findall(r"\[(.*)\]", out.stdout)
+
+
+def test_first_login_opens_the_app_for_its_first_run(tmp_path):
+    # gnome-initial-setup has done language, network and account; HANNAH's own first run is in the app window.
+    assert _start_app(tmp_path, "--hidden", firstrun_done=False) == []
+    assert _start_app(tmp_path, "--hidden", "hannah://ask", "a b", firstrun_done=False) == ["hannah://ask", "a b"]
+    assert _start_app(tmp_path, "--hidden", firstrun_done=True) == ["--hidden"]
+    assert _start_app(tmp_path, "hannah://ask", firstrun_done=True) == ["hannah://ask"]
+    autostart = (MKOSI / "editions/desktop/mkosi.extra/etc/xdg/autostart/hannah.desktop").read_text()
+    assert "Exec=/usr/libexec/hannah/start-desktop-app --hidden" in autostart
+    assert "gnome-initial-setup" in (MKOSI / "editions/desktop/postinst.chroot").read_text()
+
+
+@pytest.mark.parametrize("edition_id", ["desktop", "developer"])
+def test_desktop_editions_install_search_providers_and_dbus_services(tmp_path, platform, edition_id):
+    (platform / "data/gnome-shell/search-providers").mkdir(parents=True)
+    (platform / "data/gnome-shell/search-providers/org.hannah.Search.ini").write_text("[Shell Search Provider]\n")
+    (platform / "data/dbus-1/services").mkdir(parents=True)
+    (platform / "data/dbus-1/services/org.hannah.Search.service").write_text("[D-BUS Service]\nName=org.hannah.Search\n")
+    files = assembled(tmp_path, platform, edition_id)["files"]
+    assert files["usr/share/gnome-shell/search-providers/org.hannah.Search.ini"] == "platform"
+    assert files["usr/share/dbus-1/services/org.hannah.Search.service"] == "platform"
+    assert files["usr/share/gnome-shell/extensions/hannah@os.hannah/extension.js"] == "layer:editions/desktop"
+
+
+def test_desktop_data_dirs_are_optional_and_not_on_headless_editions(tmp_path, platform):
+    for sub in ["plain", "iot"]:
+        (tmp_path / sub).mkdir()
+    files = assembled(tmp_path / "plain", platform, "desktop")["files"]  # neither directory exists in the platform
+    assert not any(f.startswith(("usr/share/gnome-shell/search-providers/", "usr/share/dbus-1/")) for f in files)
+    (platform / "data/dbus-1/services").mkdir(parents=True)
+    (platform / "data/dbus-1/services/org.hannah.Search.service").write_text("[D-BUS Service]\n")
+    files = assembled(tmp_path / "iot", platform, "iot")["files"]
+    assert not any(f.startswith(("usr/share/gnome-shell/", "usr/share/dbus-1/")) for f in files)
+
+
+def test_desktop_has_the_at_spi_runtime_for_computer_use():
+    for edition_id in ["desktop", "developer"]:
+        assert {"at-spi2-core", "gir1.2-atspi-2.0", "python3-gi"} <= set(edition_packages(edition_id))
+
+
 def test_developer_adds_tools_ros_and_sdk(tmp_path, platform):
     packages = set(edition_packages("developer"))
     assert {"build-essential", "git", "cmake", "ninja-build", "python3-venv", "nodejs", "npm",
@@ -730,7 +867,7 @@ def test_adrs_are_decisions():
     assert names == ["0001-linux-foundation.md", "0002-image-builder-mkosi.md", "0003-ubuntu-core-26.md", "0004-yocto.md",
                      "0005-robot-os-moves-to-ubuntu-26.04.md", "0006-desktop-shell.md", "0007-privileged-operation-broker.md",
                      "0008-application-packaging.md", "0009-editions.md", "0010-vendor-bsp-and-firmware.md",
-                     "0011-ros2-lyrical.md"]
+                     "0011-ros2-lyrical.md", "0012-desktop-alpha-shell-layer.md"]
     for name in names:
         text = (adr / name).read_text()
         assert text.startswith(f"# ADR {name[:4]}: ")
