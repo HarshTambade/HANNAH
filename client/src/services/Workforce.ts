@@ -185,6 +185,26 @@ export interface TaskDetail {
   events: Array<{ id: string; kind: string; severity: string; botId: string | null; detail: Record<string, unknown> | null; createdAt: number }>;
 }
 
+/** The account-level "Pause all assistants" switch, stored on the server. */
+export interface AssistantPause { paused: boolean; reason: string; since: number | null; updatedAt: number | null; heldTasks?: number; tasksPaused?: number; note?: string }
+
+export interface TaskInspectStep { index: number; id: string; title: string; action: string; irreversible: boolean; state: "completed" | "in-flight" | "next" | "pending" }
+
+/** Everything the server recorded about one task (GET /tasks/:id/inspect). */
+export interface TaskInspection {
+  task: Task;
+  plan: { kind: "skill" | "model" | "plan"; skill?: { id: string; name: string; version: number | null; status: string } | null; steps: TaskInspectStep[] };
+  children: Task[];
+  progress: Record<string, unknown> | null;
+  approvals: Approval[];
+  localJobs: LocalJob[];
+  artifacts: Artifact[];
+  handoffs: TaskDetail["handoffs"];
+  events: Array<{ id: string; kind: string; severity: string; botId: string | null; computerId: string | null; detail: Record<string, unknown> | null; createdAt: number }>;
+  controls: { pause: boolean; resume: boolean; stop: boolean; run: boolean };
+  assistant: AssistantPause;
+}
+
 export interface TaskProposal { title: string; objective: string; deliverable: string; acceptance: string; status: "proposed" | "accepted" | "dismissed"; taskId?: string }
 
 export interface ConversationMessage {
@@ -387,7 +407,14 @@ export const workforce = {
   taskHandoff: (id: string, body: Record<string, unknown>) => post(`/tasks/${id}/handoff`, body),
   taskVerify: (id: string, body?: Record<string, unknown>) => post(`/tasks/${id}/verify`, body || {}),
   taskRun: (id: string) => post<{ task: Task; outcome: unknown; note: string | null }>(`/tasks/${id}/run`, {}),
-  taskSetStatus: (id: string, status: string, result?: string) => post<{ task: Task }>(`/tasks/${id}/status`, { status, ...(result ? { result } : {}) }),
+  taskSetStatus: (id: string, status: string, result?: string) => post<{ task: Task; note?: string | null }>(`/tasks/${id}/status`, { status, ...(result ? { result } : {}) }),
+  /** Stop (cancel) a task with an optional reason. A running task stops at its next checkpoint. */
+  taskStop: (id: string, reason?: string) => post<{ task: Task; note: string | null; released: { localJobsCancelled: number; approvalsClosed: number; sessionsEnded: number } }>(`/tasks/${id}/stop`, reason ? { reason } : {}),
+  taskInspect: (id: string) => get<TaskInspection>(`/tasks/${id}/inspect`),
+
+  // -- the account-level assistant pause
+  pauseGet: () => get<AssistantPause>("/pause"),
+  pauseSet: (paused: boolean, reason?: string) => post<AssistantPause>("/pause", { paused, ...(reason ? { reason } : {}) }),
 
   // -- approvals and policy
   approvals: (status = "pending") => get<{ approvals: Approval[]; serverTime: number }>("/approvals", { status }),

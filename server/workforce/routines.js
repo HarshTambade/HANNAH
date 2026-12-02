@@ -21,6 +21,7 @@ const { runQueuedTasks, runTask } = require("./runner");
 const { publicTask } = require("./tasks");
 const { assertTaskAllowance } = require("./usage");
 const { scan: proactiveScan } = require("./proactive");
+const { isPaused } = require("./pause");
 
 const MODES = new Set(["schedule", "event", "manual", "webhook"]);
 const STATUSES = new Set(["active", "paused"]);
@@ -149,6 +150,12 @@ async function assertSkill(db, userId, skillId) {
 
 async function fireRoutine(db, routine, { trigger = "schedule", plannedFor = Date.now(), eventId = null, advanceLastRun = true, payload = null } = {}) {
   const at = Date.now();
+  // While the account's assistants are paused a routine doesn't fire: no run and
+  // no task are created. The skip is recorded; a schedule simply moves on.
+  if (await isPaused(db, routine.user_id)) {
+    await recordEvent(db, routine.user_id, "routine.skipped_paused", { botId: routine.bot_id, detail: { routineId: routine.id, trigger: clean(trigger, 120), plannedFor } });
+    return { runId: null, taskId: null, paused: true };
+  }
   const skill = routine.skill_id ? (await db.query("SELECT * FROM hannah_workforce_skills WHERE user_id = $1 AND id = $2 AND archived_at IS NULL", [routine.user_id, routine.skill_id])).rows[0] : null;
   if (routine.skill_id && !skill) {
     await db.query("UPDATE hannah_routines SET status = 'paused', failure_count = failure_count + 1, updated_at = $1 WHERE user_id = $2 AND id = $3", [at, routine.user_id, routine.id]);
@@ -229,7 +236,7 @@ async function tick({ budgetMs = 45_000, onlyUserId = null } = {}) {
     if (!claimed.rowCount) continue;
     try {
       const run = await fireRoutine(db, routine, { trigger: "schedule", plannedFor: Number(routine.next_run_at) });
-      if (run) fired.push({ routineId: routine.id, ...run });
+      if (run && !run.paused) fired.push({ routineId: routine.id, ...run });
     } catch (error) {
       await db.query("UPDATE hannah_routines SET failure_count = failure_count + 1, updated_at = $1 WHERE user_id = $2 AND id = $3", [at, routine.user_id, routine.id]);
     }
@@ -284,7 +291,7 @@ async function tick({ budgetMs = 45_000, onlyUserId = null } = {}) {
     for (const event of matches) {
       try {
         const run = await fireRoutine(db, routine, { trigger: `event:${event.kind}`, plannedFor: Number(event.created_at), eventId: event.id, advanceLastRun: false });
-        if (run) fired.push({ routineId: routine.id, ...run });
+        if (run && !run.paused) fired.push({ routineId: routine.id, ...run });
       } catch {
         await db.query("UPDATE hannah_routines SET failure_count = failure_count + 1, updated_at = $1 WHERE user_id = $2 AND id = $3", [at, routine.user_id, routine.id]);
       }
@@ -411,6 +418,7 @@ function createRoutinesRouter() {
     if (!row.bot_id) throw fail(400, "Assign a teammate before running this routine.", "no-bot");
     const run = await fireRoutine(db, row, { trigger: "manual", plannedFor: Date.now() });
     if (!run) throw fail(409, "The routine's skill is missing, so it was paused instead of run.", "skill-missing");
+    if (run.paused) throw fail(409, "HANNAH's assistants are paused for this account. Resume them to run this routine.", "assistant-paused");
     if (run.limited) throw fail(429, run.error, "usage-limit");
     const outcome = await runTask(db, account.id, run.taskId);
     const task = outcome.task;

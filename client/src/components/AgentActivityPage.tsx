@@ -7,11 +7,11 @@
  * status is what the server stored, and every button does a server action.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Bell, Check, ChevronDown, ChevronRight, ClipboardList, Laptop, Lightbulb, Pause, Play, Plus, RefreshCw, ShieldAlert, Users, Video, X } from "lucide-react";
+import { Bell, Check, ChevronDown, ChevronRight, ClipboardList, Laptop, Lightbulb, Pause, Play, Plus, RefreshCw, Search, ShieldAlert, Square, Users, Video, X } from "lucide-react";
 import LiveMeetingNotes from "./LiveMeetingNotes";
 import workforce, {
   shortDate, shortTime,
-  type Approval, type Bot, type Meeting, type NotificationChannel, type NotificationItem, type NotificationSettings, type PolicyRule, type ProactiveOffer, type Task, type TaskDetail, type WorkforceUsage,
+  type Approval, type Bot, type Meeting, type NotificationChannel, type NotificationItem, type NotificationSettings, type PolicyRule, type ProactiveOffer, type Task, type TaskDetail, type TaskInspection, type WorkforceUsage,
 } from "../services/Workforce";
 import { ACCOUNT_EVENT, isAccountSession } from "../services/api";
 
@@ -297,6 +297,96 @@ function TaskResultView({ result, taskId, onChanged }: { result: TaskResult; tas
   );
 }
 
+const stepTones: Record<string, string> = {
+  completed: taskTones.completed,
+  "in-flight": riskTones.high,
+  next: taskTones.running,
+  pending: taskTones.queued,
+};
+
+/** Everything the server recorded about one task: steps, checkpoint, approvals, desktop jobs, files and its event log. */
+function InspectDrawer({ taskId, title, botName, onClose }: { taskId: string; title: string; botName: (id: string | null) => string; onClose: () => void }) {
+  const [view, setView] = useState<TaskInspection | null>(null);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    try { setView(await workforce.taskInspect(taskId)); setError(""); } catch (e) { setError(message(e)); }
+  }, [taskId]);
+  const live = view ? ["queued", "running", "waiting-approval"].includes(view.task.status) : true;
+  useEffect(() => { void load(); }, [load]);
+  // While the task can still move, keep the view current.
+  useEffect(() => { if (!live) return undefined; const timer = window.setInterval(() => void load(), 4_000); return () => window.clearInterval(timer); }, [live, load]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const progress = view?.progress || null;
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30" onClick={onClose} data-testid={`inspect-${taskId}`}>
+      <aside role="dialog" aria-modal="true" aria-label={`Inspect ${title}`} className="h-full w-full max-w-lg overflow-y-auto bg-white p-4 shadow-xl sm:p-5" onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className={heading}>Inspect task</p>
+            <h3 className="break-words text-base font-semibold text-slate-900">{title}</h3>
+            {view && <p className="mt-1 text-xs text-slate-500">{view.task.botId ? botName(view.task.botId) : "Plan"} · <Pill tone={taskTones[view.task.status] || taskTones.queued}>{statusLabel[view.task.status] || view.task.status}</Pill> · started {when(view.task.startedAt)}</p>}
+          </div>
+          <div className="flex shrink-0 gap-1">
+            <button type="button" className="rounded p-1.5 text-slate-500 hover:bg-slate-100" onClick={() => void load()} aria-label="Refresh"><RefreshCw size={15} /></button>
+            <button type="button" className="rounded p-1.5 text-slate-500 hover:bg-slate-100" onClick={onClose} aria-label="Close"><X size={16} /></button>
+          </div>
+        </div>
+        {error && <Notice tone="rose">{error}</Notice>}
+        {!view && !error && <p className="mt-4 text-sm text-slate-500">Loading…</p>}
+        {view && (
+          <div className="mt-4 space-y-5 text-sm">
+            {view.assistant.paused && <Notice tone="amber">All assistants are paused{view.assistant.reason ? ` (${view.assistant.reason})` : ""}. Nothing runs until they're resumed.</Notice>}
+            {view.task.error && <Notice tone={view.task.status === "blocked" || view.task.status === "failed" ? "rose" : "amber"}>{view.task.error}</Notice>}
+            <section aria-label="Steps">
+              <p className={heading}>{view.plan.kind === "skill" ? `Steps of ${view.plan.skill?.name || "the skill"}` : view.plan.kind === "model" ? "Stages" : "Plan"}</p>
+              {view.plan.steps.length ? (
+                <ol className="mt-1 space-y-1">{view.plan.steps.map((step) => (
+                  <li key={step.id} className="flex items-start justify-between gap-2">
+                    <span className="min-w-0">{step.index}. {step.title} <code className="text-xs text-slate-500">{step.action}</code>{step.irreversible ? <span className="block text-xs text-rose-700">Can't be undone: never run twice.</span> : null}</span>
+                    <Pill tone={stepTones[step.state] || taskTones.queued}>{step.state}</Pill>
+                  </li>
+                ))}</ol>
+              ) : view.children.length ? (
+                <ul className="mt-1 space-y-1">{view.children.map((child) => <li key={child.id} className="flex items-center justify-between gap-2"><span className="truncate">{child.title} <span className="text-xs text-slate-500">· {botName(child.botId)}</span></span><Pill tone={taskTones[child.status] || taskTones.queued}>{statusLabel[child.status] || child.status}</Pill></li>)}</ul>
+              ) : <p className="text-slate-500">No steps recorded.</p>}
+            </section>
+            {progress && (
+              <section aria-label="Checkpoint">
+                <p className={heading}>Checkpoint</p>
+                <pre className="mt-1 max-h-40 overflow-auto rounded-lg bg-slate-50 p-2 text-xs text-slate-800">{JSON.stringify(progress, null, 2)}</pre>
+              </section>
+            )}
+            <section aria-label="Approvals">
+              <p className={heading}>Approvals ({view.approvals.length})</p>
+              {view.approvals.length ? <ul className="mt-1 space-y-1">{view.approvals.map((item) => <li key={item.id} className="text-xs text-slate-700">{item.status} · {item.title} · <code>{item.action}</code> · {when(item.decidedAt || item.requestedAt)}{item.reason ? ` · “${item.reason}”` : ""}</li>)}</ul> : <p className="text-slate-500">None.</p>}
+            </section>
+            <section aria-label="Desktop jobs">
+              <p className={heading}>Desktop jobs ({view.localJobs.length})</p>
+              {view.localJobs.length ? <ul className="mt-1 space-y-1">{view.localJobs.map((job) => <li key={job.id} className="text-xs text-slate-700">{job.kind} · {job.status}{job.device ? ` on ${job.device}` : ""}{job.error ? ` · ${job.error}` : ""} · {when(job.updatedAt)}</li>)}</ul> : <p className="text-slate-500">None.</p>}
+            </section>
+            <section aria-label="Files">
+              <p className={heading}>Files produced ({view.artifacts.length})</p>
+              {view.artifacts.length ? <ul className="mt-1 space-y-1">{view.artifacts.map((item) => <li key={item.id} className="text-xs text-slate-700"><a className="font-medium underline" href="/artifacts">{item.name}</a> · v{item.version} · {Math.max(1, Math.round(item.size / 1024))} KB</li>)}</ul> : <p className="text-slate-500">None.</p>}
+            </section>
+            <section aria-label="Event log">
+              <p className={heading}>Event log ({view.events.length})</p>
+              {view.events.length ? (
+                <ol className="mt-1 max-h-72 space-y-1 overflow-auto">{view.events.map((event) => (
+                  <li key={event.id} className="text-xs text-slate-700"><span className="text-slate-500">{when(event.createdAt)}</span> · <code>{event.kind}</code>{event.severity !== "info" ? ` · ${event.severity}` : ""}{event.detail ? <span className="block break-words text-slate-500">{JSON.stringify(event.detail).slice(0, 240)}</span> : null}</li>
+                ))}</ol>
+              ) : <p className="text-slate-500">Nothing recorded yet.</p>}
+            </section>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}
+
 function TaskRow({ task, bots, botName, onChanged }: { task: Task; bots: Bot[]; botName: (id: string | null) => string; onChanged: (note: string, taskId: string) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
@@ -316,7 +406,13 @@ function TaskRow({ task, bots, botName, onChanged }: { task: Task; bots: Bot[]; 
     catch (e) { setError(message(e)); }
     finally { setBusy(""); }
   };
-  const setStatus = (status: string, label: string) => act(label, async () => { await workforce.taskSetStatus(task.id, status); return `"${task.title}" is ${statusLabel[status] || status}.`; });
+  const [inspecting, setInspecting] = useState(false);
+  const setStatus = (status: string, label: string) => act(label, async () => { const changed = await workforce.taskSetStatus(task.id, status); return `"${task.title}" is ${statusLabel[status] || status}.${changed.note ? ` ${changed.note}` : ""}`; });
+  const stop = () => {
+    const reason = window.prompt(`Stop "${task.title}"? Nothing more runs for it. Reason (optional):`, "");
+    if (reason === null) return;
+    void act("stop", async () => { const stopped = await workforce.taskStop(task.id, reason.trim() || undefined); return `"${task.title}" stopped.${stopped.note ? ` ${stopped.note}` : ""}`; });
+  };
   const result = (task.result || null) as TaskResult | null;
 
   return (
@@ -338,10 +434,13 @@ function TaskRow({ task, bots, botName, onChanged }: { task: Task; bots: Bot[]; 
             {task.botId && ["queued", "paused", "blocked", "failed"].includes(task.status) && (
               <button type="button" className={primary} disabled={!!busy} onClick={() => void act("run", async () => { const ran = await workforce.taskRun(task.id); return `"${task.title}" is ${statusLabel[ran.task.status] || ran.task.status}.${ran.note ? ` ${ran.note}` : ""}`; })}><Play size={14} /> {busy === "run" ? "Running…" : "Run now"}</button>
             )}
-            {["queued", "waiting-approval"].includes(task.status) && <button type="button" className={button} disabled={!!busy} onClick={() => void setStatus("paused", "pause")}><Pause size={14} /> Pause</button>}
-            {task.status === "paused" && <button type="button" className={button} disabled={!!busy} onClick={() => void setStatus("queued", "resume")}><Play size={14} /> Resume</button>}
-            {OPEN.has(task.status) && task.status !== "running" && <button type="button" className={danger} disabled={!!busy} onClick={() => void setStatus("cancelled", "cancel")}><X size={14} /> Cancel</button>}
+            {["queued", "running", "waiting-approval"].includes(task.status) && <button type="button" className={button} disabled={!!busy} onClick={() => void setStatus("paused", "pause")} data-testid={`task-pause-${task.id}`}><Pause size={14} /> {busy === "pause" ? "Pausing…" : "Pause"}</button>}
+            {task.status === "paused" && <button type="button" className={button} disabled={!!busy} onClick={() => void setStatus("queued", "resume")} data-testid={`task-resume-${task.id}`}><Play size={14} /> Resume</button>}
+            {OPEN.has(task.status) && <button type="button" className={danger} disabled={!!busy} onClick={() => void stop()} data-testid={`task-stop-${task.id}`}><Square size={13} /> {busy === "stop" ? "Stopping…" : "Stop"}</button>}
+            <button type="button" className={button} onClick={() => setInspecting(true)} data-testid={`task-inspect-${task.id}`}><Search size={14} /> Inspect</button>
           </div>
+          {task.status === "running" && <p className="mt-1 text-xs text-slate-500">Pause or Stop lets the step in progress finish, then the run stops there. Finished steps are never run again on resume.</p>}
+          {inspecting && <InspectDrawer taskId={task.id} title={task.title} botName={botName} onClose={() => setInspecting(false)} />}
           {task.status === "completed" && task.botId && others.length > 0 && !result?.verification && (
             <div className="mt-3 rounded-xl border border-slate-200 p-3">
               <span className={heading}>Verify with another teammate</span>

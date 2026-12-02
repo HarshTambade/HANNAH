@@ -162,6 +162,9 @@ async function scan(db, userId, { force = false } = {}) {
   const stored = (await db.query("SELECT * FROM hannah_proactive_settings WHERE user_id = $1", [userId])).rows[0];
   const settings = publicSettings(stored, userId);
   if (!settings.enabled) throw fail(409, "Proactive suggestions are off. Turn them on in the Proactive settings first.", "proactive-off");
+  // While the account's assistants are paused, no suggestion is created or sent.
+  const { isPaused } = require("./pause");
+  if (await isPaused(db, userId)) return { created: [], skipped: "assistant-paused", settings };
   const categories = Array.isArray(settings.categories) ? settings.categories.filter((item) => CATEGORIES.includes(item)) : CATEGORIES;
   if (inQuietHours(settings) && !force) return { created: [], skipped: "quiet-hours", settings };
   const today = (await db.query("SELECT id FROM hannah_proactive_offers WHERE user_id = $1 AND created_at >= $2", [userId, startOfDay()])).rowCount;

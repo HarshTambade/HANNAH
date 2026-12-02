@@ -8,12 +8,18 @@
  * on a phone through the app's local notifications, in a browser or the
  * desktop app through the Notification API. Only when that permission was
  * already given; this never asks for it on its own.
+ *
+ * It also carries the account-level "Pause all assistants" switch. The switch
+ * lives on the server (POST /api/workforce/pause), so it holds every task run,
+ * routine, suggestion and desktop job on every device, not just this tab.
+ * While paused a banner says so, with Resume. If the server doesn't answer,
+ * the switch isn't shown rather than pretending to work.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
-import { X } from "lucide-react";
-import workforce, { type NotificationItem } from "../services/Workforce";
+import { Pause, Play, X } from "lucide-react";
+import workforce, { type AssistantPause, type NotificationItem } from "../services/Workforce";
 import { ACCOUNT_EVENT, isAccountSession } from "../services/api";
 
 const POLL_MS = 30_000;
@@ -42,7 +48,20 @@ async function systemNotify(item: NotificationItem) {
 export default function WorkforceAlerts() {
   const [signedIn, setSignedIn] = useState(isAccountSession);
   const [alerts, setAlerts] = useState<NotificationItem[]>([]);
+  const [pause, setPause] = useState<AssistantPause | null>(null);
+  const [pauseBusy, setPauseBusy] = useState(false);
+  const [pauseError, setPauseError] = useState("");
   const since = useRef<number | null>(null);
+
+  const loadPause = useCallback(async () => {
+    try { setPause(await workforce.pauseGet()); } catch { setPause(null); }
+  }, []);
+  const togglePause = async (paused: boolean) => {
+    setPauseBusy(true); setPauseError("");
+    try { setPause(await workforce.pauseSet(paused, paused ? "Paused from the app" : undefined)); }
+    catch (error) { setPauseError(error instanceof Error ? error.message : "That didn't work."); }
+    finally { setPauseBusy(false); }
+  };
 
   useEffect(() => {
     const sync = () => setSignedIn(isAccountSession());
@@ -51,9 +70,10 @@ export default function WorkforceAlerts() {
   }, []);
 
   useEffect(() => {
-    if (!signedIn) { since.current = null; setAlerts([]); return; }
+    if (!signedIn) { since.current = null; setAlerts([]); setPause(null); return; }
     let stopped = false;
     const check = async () => {
+      void loadPause();
       try {
         const result = await workforce.notifications(since.current ?? undefined);
         if (stopped) return;
@@ -73,11 +93,27 @@ export default function WorkforceAlerts() {
     const onFocus = () => void check();
     window.addEventListener("focus", onFocus);
     return () => { stopped = true; window.clearInterval(timer); window.removeEventListener("focus", onFocus); };
-  }, [signedIn]);
+  }, [signedIn, loadPause]);
 
-  if (!alerts.length) return null;
+  if (!alerts.length && !pause) return null;
   return (
+    <>
+      {pause?.paused && (
+        <div className="fixed inset-x-0 top-0 z-50 flex justify-center px-3 pt-2" role="status" data-testid="assistants-paused-banner">
+          <div className="flex max-w-xl flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 shadow">
+            <Pause size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1">All assistants are paused{pause.reason ? ` (${pause.reason})` : ""}. No task, routine, suggestion or desktop job runs until you resume.</span>
+            <button type="button" onClick={() => void togglePause(false)} disabled={pauseBusy} className="inline-flex items-center gap-1 rounded-lg bg-amber-900 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50" data-testid="assistants-resume"><Play size={12} /> {pauseBusy ? "Resuming…" : "Resume"}</button>
+          </div>
+        </div>
+      )}
     <div className="pointer-events-none fixed bottom-24 left-3 z-50 flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 md:bottom-4" aria-live="polite" data-testid="workforce-alerts">
+      {pause && !pause.paused && (
+        <button type="button" onClick={() => void togglePause(true)} disabled={pauseBusy} className="pointer-events-auto inline-flex w-fit items-center gap-1.5 rounded-full border border-slate-300 bg-white/95 px-3 py-1 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50" title="Stops every assistant on every device: running tasks pause at their next step; routines, suggestions and desktop jobs wait until you resume." data-testid="assistants-pause">
+          <Pause size={12} /> {pauseBusy ? "Pausing…" : "Pause all assistants"}
+        </button>
+      )}
+      {pauseError && <p className="pointer-events-auto rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-800" role="alert">{pauseError}</p>}
       {alerts.map((item) => (
         <div key={item.id} className="pointer-events-auto rounded-xl border border-slate-200 bg-white p-3 text-sm shadow-lg" role="status">
           <div className="flex items-start gap-2">
@@ -88,5 +124,6 @@ export default function WorkforceAlerts() {
         </div>
       ))}
     </div>
+    </>
   );
 }

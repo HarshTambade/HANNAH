@@ -2205,6 +2205,23 @@ const MIGRATIONS = [
       )`,
     ],
   },
+  {
+    version: 40,
+    name: "Account-level assistant pause",
+    // One row per account that has ever paused its assistants. While paused is
+    // 1, the workforce runner holds queued tasks, routines don't fire,
+    // proactive suggestions aren't created and local desktop jobs aren't handed
+    // out. Resuming is an explicit call. Additive; no existing row is changed.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS hannah_assistant_pause (
+        user_id TEXT PRIMARY KEY REFERENCES hannah_users(id) ON DELETE CASCADE,
+        paused INTEGER NOT NULL DEFAULT 0,
+        reason TEXT,
+        since BIGINT,
+        updated_at BIGINT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 module.exports = { MIGRATIONS };
