@@ -30,6 +30,7 @@ const { createHardwareRouter, setOperator } = require("./hardware");
 const { createNotificationsRouter, startNotifications } = require("./notify");
 const { createLocalRouter } = require("./local");
 const { createRoutineHooksRouter } = require("./routine-hooks");
+const { createPauseRouter, pauseState } = require("./pause");
 const { modelTarget } = require("./runner");
 const browser = require("./browser");
 
@@ -94,6 +95,7 @@ function createWorkforceRouter({ operator = null } = {}) {
           : "A workspace is a directory under the server user, not a virtual machine. Run the server in a container, or install bubblewrap on Linux, for stronger isolation.",
       },
       events,
+      assistant: await pauseState(db, account.id),
       serverTime: Date.now(),
     });
   }));
@@ -149,6 +151,7 @@ function createWorkforceRouter({ operator = null } = {}) {
   router.use(createNotificationsRouter());
   router.use(createLocalRouter());
   router.use(createRoutineHooksRouter());
+  router.use(createPauseRouter());
 
   return router;
 }

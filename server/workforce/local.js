@@ -252,11 +252,16 @@ function createLocalRouter() {
 
   /** The desktop app's queue: pending, unexpired jobs. */
   router.get("/workforce/local-jobs", withAccount(async (_req, res, db, account) => {
+    // While the account's assistants are paused, nothing is handed to the desktop.
+    const { pauseState } = require("./pause");
+    if ((await pauseState(db, account.id)).paused) return res.json({ jobs: [], kinds: KINDS, paused: true, note: "HANNAH's assistants are paused, so no desktop job is handed out until they're resumed." });
     const { rows } = await db.query("SELECT * FROM hannah_workforce_local_jobs WHERE user_id = $1 AND status = 'pending' AND expires_at > $2 ORDER BY created_at LIMIT 20", [account.id, Date.now()]);
-    res.json({ jobs: rows.map((row) => publicJob(row)), kinds: KINDS });
+    res.json({ jobs: rows.map((row) => publicJob(row)), kinds: KINDS, paused: false });
   }));
 
   router.post("/workforce/local-jobs/:id/claim", withAccount(async (req, res, db, account) => {
+    const { isPaused } = require("./pause");
+    if (await isPaused(db, account.id)) throw fail(409, "HANNAH's assistants are paused. Resume them before the desktop runs this job.", "assistant-paused");
     const device = deviceOf(readBody(req));
     const at = Date.now();
     const { rowCount } = await db.query(
@@ -314,4 +319,4 @@ function createLocalRouter() {
   return router;
 }
 
-module.exports = { ELEVATED, KINDS, MODES, allowed, createLocalRouter, isLocalAction, localContext, normalizeInput, permissionsOf };
+module.exports = { ELEVATED, KINDS, MODES, allowed, createLocalRouter, isLocalAction, localContext, normalizeInput, permissionsOf, publicJob };
