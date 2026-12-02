@@ -1,0 +1,3 @@
+12:pids:/user.slice/user-1000.slice/user@1000.service
+4:memory:/user.slice/user-1000.slice/user@1000.service
+1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-firefox-2222.scope

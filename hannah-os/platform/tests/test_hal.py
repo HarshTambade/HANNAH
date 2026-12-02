@@ -18,24 +18,44 @@ FIELDS = {"id", "bus", "name", "path", "sysfs", "driver", "details", "capabiliti
           "dependencies", "limitations"}
 
 
+def lpstat(outputs):
+    """A recorded runner: argv tuple -> (code, stdout, stderr); a missing entry means the tool isn't installed."""
+    calls = []
+
+    def run(argv):
+        calls.append(tuple(argv))
+        return outputs.get(tuple(argv))
+    run.calls = calls
+    return run
+
+
+CUPS = {("lpstat", "-e"): (0, fixture("lpstat-e.txt"), ""), ("lpstat", "-p"): (0, fixture("lpstat-p.txt"), ""),
+        ("lpstat", "-d"): (0, fixture("lpstat-d.txt"), "")}
+
+
 class HalTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = fakeroot.build(self.tmp.name)
+        fakeroot.write(self.root, "/proc/bus/input/devices", fixture("proc_bus_input_devices.txt"))
+        for event in (3, 7, 9, 11):
+            fakeroot.write(self.root, f"/dev/input/event{event}", "", 0o660)  # like root:input 0660
         self.alex = hal.Caller(1000, [1000, 4, 44, 46, 990])
+        self.run = lpstat(CUPS)
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def devices(self, caller=None):
-        return {d["id"]: d for d in hal.enumerate_devices(self.root, caller or self.alex)["devices"]}
+        return {d["id"]: d for d in hal.enumerate_devices(self.root, caller or self.alex, run=self.run)["devices"]}
 
     def test_every_record_has_the_documented_fields(self):
-        found = hal.enumerate_devices(self.root, self.alex)
+        found = hal.enumerate_devices(self.root, self.alex, run=self.run)
         self.assertEqual(found["unreadable"], {})
         self.assertEqual(found["count"], len(found["devices"]))
         buses = {d["bus"] for d in found["devices"]}
-        self.assertEqual(buses, {"usb", "serial", "i2c", "spi", "gpio", "can", "ethernet", "wifi", "bluetooth", "camera", "audio"})
+        self.assertEqual(buses, {"usb", "serial", "i2c", "spi", "gpio", "can", "ethernet", "wifi", "bluetooth", "camera", "audio",
+                                 "keyboard", "mouse", "touchpad", "printer"})
         for device in found["devices"]:
             self.assertEqual(set(device), FIELDS, device["id"])
             self.assertIn("devices.list", device["capabilities"]["reads"])
@@ -134,7 +154,68 @@ class HalTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as empty:
             found = hal.enumerate_devices(empty, self.alex)
         self.assertEqual(found["devices"], [])
-        self.assertEqual(set(found["unreadable"]), {"usb", "serial", "i2c", "spi", "gpio", "network", "bluetooth", "camera", "audio"})
+        self.assertEqual(set(found["unreadable"]), {"usb", "serial", "i2c", "spi", "gpio", "network", "bluetooth", "camera", "audio",
+                                                    "input", "printer"})
+        self.assertIn("no runner", found["unreadable"]["printer"])
+
+    def test_keyboards_mice_and_touchpads(self):
+        devices = self.devices()
+        inputs = {k: d for k, d in devices.items() if d["bus"] in ("keyboard", "mouse", "touchpad")}
+        # The power button, lid switch, video bus, media keys and headphone jack aren't keyboards or mice.
+        self.assertEqual(sorted(inputs), ["keyboard:event11", "keyboard:event3", "mouse:event9", "touchpad:event7"])
+        built_in = inputs["keyboard:event3"]
+        self.assertEqual((built_in["name"], built_in["path"], built_in["details"]["connection"]),
+                         ("AT Translated Set 2 keyboard", "/dev/input/event3", "i8042"))
+        self.assertEqual(built_in["sysfs"], "/sys/devices/platform/i8042/serio0/input/input3")
+        self.assertFalse(built_in["permissions"]["callerCanOpen"])
+        bt = inputs["keyboard:event11"]
+        self.assertEqual(bt["details"]["connection"], "bluetooth")
+        self.assertIn("bluetooth.devices", bt["capabilities"]["reads"])
+        mouse = inputs["mouse:event9"]
+        self.assertEqual((mouse["details"]["connection"], mouse["details"]["vendorId"], mouse["details"]["productId"]),
+                         ("usb", "046d", "c52b"))
+        for record in inputs.values():
+            self.assertEqual(record["capabilities"]["actions"], [])
+            self.assertTrue(any("never reads their events" in line for line in record["limitations"]))
+
+    def test_input_bitmaps_on_a_32_bit_kernel(self):
+        from hannah_os.state import inputs
+        # A USB mouse as printed by a 32-bit kernel: BTN_LEFT (272) is bit 16 of the ninth 32-bit word.
+        text = ("I: Bus=0003 Vendor=046d Product=c077 Version=0111\nN: Name=\"Mouse\"\nH: Handlers=mouse0 event4\n"
+                "B: EV=17\nB: KEY=ffff0000 0 0 0 0 0 0 0 0\nB: REL=1943\n")
+        device = inputs.parse_devices(text)[0]
+        self.assertEqual(inputs.classify(device, word_bits=32), "mouse")
+        self.assertIsNone(inputs.classify(device, word_bits=64))
+        self.assertIsNone(inputs.input_devices(os.path.join(self.root, "nothing-here")))
+
+    def test_printers_from_lpstat(self):
+        devices = self.devices()
+        printers = {k: d for k, d in devices.items() if d["bus"] == "printer"}
+        self.assertEqual(sorted(printers), ["printer:HP_LaserJet_M404", "printer:Office_Color", "printer:Old_Inkjet"])
+        hp = printers["printer:HP_LaserJet_M404"]["details"]
+        self.assertEqual((hp["default"], hp["state"], hp["enabled"]), (True, "idle", True))
+        office = printers["printer:Office_Color"]["details"]
+        self.assertEqual((office["state"], office["job"], office["default"]), ("printing", "Office_Color-42", False))
+        old = printers["printer:Old_Inkjet"]
+        self.assertEqual((old["details"]["state"], old["details"]["enabled"], old["details"]["message"]), ("disabled", False, "Paused"))
+        self.assertIn("disabled (Paused)", old["configuration"][0])
+        self.assertEqual(self.run.calls, [("lpstat", "-e"), ("lpstat", "-p"), ("lpstat", "-d")])
+
+    def test_printers_absent_or_unavailable(self):
+        missing = hal.enumerate_devices(self.root, self.alex, run=lpstat({}))
+        self.assertEqual(missing["unreadable"], {"printer": "CUPS not installed (lpstat isn't on this system)."})
+        self.assertFalse(any(d["bus"] == "printer" for d in missing["devices"]))
+        stopped = hal.enumerate_devices(self.root, self.alex,
+                                        run=lpstat({("lpstat", "-e"): (1, "", "lpstat: Scheduler is not running.\n")}))
+        self.assertIn("cupsd", stopped["unreadable"]["printer"])
+        none = hal.enumerate_devices(self.root, self.alex, run=lpstat({("lpstat", "-e"): (0, "", "")}))
+        self.assertEqual(none["unreadable"], {})  # CUPS runs and has no queues: nothing missing, nothing listed
+        from hannah_os.state import printers as printer_state
+        self.assertIsNone(printer_state.parse_default(fixture("lpstat-d-none.txt")))
+        self.assertEqual(printer_state.parse_default(fixture("lpstat-d.txt")), "HP_LaserJet_M404")
+        no_states = printer_state.printers(lpstat({("lpstat", "-e"): (0, "Lab\n", "")}))
+        self.assertEqual(no_states["printers"][0]["state"], None)
+        self.assertIn("didn't report", no_states["printers"][0]["stateReason"])
 
 
 def _reader(fd, want):

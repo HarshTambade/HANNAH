@@ -1,22 +1,75 @@
-"""One measured summary of the machine. Every section is measured or None with a reason."""
+"""One measured summary of the machine. Every section is measured or None with a reason.
+
+Most of it is read from /proc, /sys and statvfs. Three parts need a tool:
+GPUs (nvidia-smi, for NVIDIA cards), boot timing (`systemd-analyze time`) and
+failed services (`systemctl list-units --failed`). Those are run through `run`
+(default: `gpu.run_tool` on the live system, a fixed argument list with a
+timeout and no shell); against a recorded tree nothing is run unless a runner
+is passed, and the reasons say so.
+"""
 from __future__ import annotations
 
 import os
 import socket
 import sys
 import time
-from typing import Callable
+from typing import Callable, Optional
 
 from . import read_text, under
-from . import disk, procfs, sysfs
+from . import disk, gpu, procfs, sysfs, systemd
+
+BOOT_PHASES = {
+    "firmwareSeconds": "systemd-analyze didn't report a firmware phase (only EFI machines whose boot loader passes it on do).",
+    "loaderSeconds": "systemd-analyze didn't report a boot loader phase (only systemd-boot and boot loaders that implement "
+                     "the Boot Loader Interface do).",
+    "kernelSeconds": "systemd-analyze didn't report a kernel phase.",
+    "initrdSeconds": "systemd-analyze didn't report an initrd phase (this boot may not use one).",
+    "userspaceSeconds": "systemd-analyze didn't report a userspace phase.",
+    "totalSeconds": "systemd-analyze didn't report a total.",
+}
 
 
-def summary(root: str = "/", statvfs: Callable = os.statvfs) -> dict:
+def _tool_reason(result, tool: str) -> str:
+    if result is None:
+        return f"{tool} isn't installed here."
+    code, stdout, stderr = result
+    return f"{tool} failed: {(stderr or stdout).strip()[:200] or f'exit {code}'}"
+
+
+def _boot(root: str, stat_text: Optional[str], run, reasons: dict) -> dict:
+    boot = {"bootId": procfs.boot_id(root), "lastBoot": procfs.boot_time(stat_text) if stat_text else None,
+            **{phase: None for phase in BOOT_PHASES}, "target": None, "targetReachedSeconds": None}
+    if boot["bootId"] is None:
+        reasons["boot.bootId"] = "/proc/sys/kernel/random/boot_id isn't readable."
+    if boot["lastBoot"] is None:
+        reasons["boot.lastBoot"] = "/proc/stat has no btime line here."
+    if run is None:
+        reasons["boot.times"] = "systemd-analyze wasn't run (no runner for a recorded tree)."
+        return boot
+    result = run(systemd.ANALYZE_TIME)
+    parsed = systemd.parse_analyze_time(result[1]) if result and result[0] == 0 else None
+    if parsed is None:
+        text = (result[2] or result[1]) if result else ""
+        reasons["boot.times"] = ("Boot hasn't finished yet (systemd-analyze reports times once every startup job is done)."
+                                 if "not yet finished" in text else _tool_reason(result, "systemd-analyze"))
+        return boot
+    boot.update(parsed)
+    for phase, why in BOOT_PHASES.items():
+        if boot[phase] is None:
+            reasons[f"boot.{phase}"] = why
+    return boot
+
+
+def summary(root: str = "/", statvfs: Callable = os.statvfs, run: Optional[gpu.Runner] = None,
+            sleep: Callable = time.sleep, interval: float = 0.5) -> dict:
     live = root in ("", "/")
+    if run is None and live:
+        run = gpu.run_tool
     reasons = {}
     out = {"measuredAt": time.time(), "platform": sys.platform if live else "linux",
            "hostname": None, "cpu": None, "memory": None, "swap": None, "disks": None, "temperatures": None,
-           "battery": None, "uptimeSeconds": None, "network": None, "reasons": reasons}
+           "battery": None, "uptimeSeconds": None, "network": None, "gpus": None, "boot": None,
+           "failedServices": None, "apps": None, "reasons": reasons}
 
     hostname = (read_text(under(root, "/proc/sys/kernel/hostname")) or "").strip()
     out["hostname"] = hostname or (socket.gethostname() if live else None)
@@ -90,4 +143,36 @@ def summary(root: str = "/", statvfs: Callable = os.statvfs) -> dict:
         reasons["network.details"] = "/sys/class/net doesn't exist here; only interface names are known."
     else:
         reasons["network"] = "No network interfaces could be listed."
+
+    cards, notes = gpu.gpus(root, run)
+    if cards:
+        out["gpus"] = cards
+        for index, card in enumerate(cards):
+            if card.get("vramTotalBytes") is None:
+                reasons[f"gpus.{index}.vram"] = card.get("vramReason") or "The driver doesn't report VRAM."
+    else:
+        reasons["gpus"] = " ".join(notes + ["No graphics card in /sys/class/drm." if os.path.isdir(under(root, "/sys/class/drm"))
+                                            else "/sys/class/drm doesn't exist here, so graphics cards aren't listed."])
+
+    if live and not os.path.isdir("/proc/sys/kernel") and not stat:
+        reasons["boot"] = "There's no /proc here (not Linux), so boot information isn't measurable."
+    else:
+        out["boot"] = _boot(root, stat, run, reasons)
+
+    if run is None:
+        reasons["failedServices"] = "systemctl wasn't run (no runner for a recorded tree)."
+    else:
+        result = run(systemd.FAILED_UNITS)
+        if result is not None and result[0] == 0:
+            out["failedServices"] = systemd.parse_list_units(result[1])
+        else:
+            reasons["failedServices"] = _tool_reason(result, "systemctl")
+
+    apps = procfs.app_usage(root, interval=interval, sleep=sleep)
+    if apps is None:
+        reasons["apps"] = "/proc/stat isn't readable, so per-app use isn't measurable."
+    else:
+        out["apps"] = apps
+        if apps["reason"]:
+            reasons["apps.detail"] = apps["reason"]
     return out

@@ -1,11 +1,13 @@
 """Hardware abstraction: what is connected, what HANNAH can do with it, and what's in the way.
 
-Enumeration only reads sysfs, /dev and /proc; it never opens a device. Every
-function takes `root` (default "/") so tests run against a recorded tree.
+Enumeration only reads sysfs, /dev and /proc, plus CUPS's `lpstat` for print
+queues; it never opens a device. Every function takes `root` (default "/") so
+tests run against a recorded tree.
 
 Each device record:
     id             stable within one boot: "<bus>:<kernel name>"
     bus            usb | serial | i2c | spi | gpio | can | ethernet | wifi | bluetooth | camera | audio
+                   | keyboard | mouse | touchpad | printer
     name           what the kernel or the device says it is
     path           the device node (or interface name) HANNAH would use
     sysfs          the sysfs directory it was read from, if any
@@ -23,10 +25,12 @@ import json
 import os
 import re
 import stat as stat_module
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from ..state import link_name, listdir, read_int, read_line, read_text, under
-from ..state import procfs
+from ..state import inputs, procfs
+from ..state import printers as printer_state
+from ..state.gpu import Runner, run_tool
 
 CLAIMS_PATH = "/etc/hannah/hardware-claims.json"
 SERIAL_NODE = re.compile(r"/dev/tty(USB|ACM|S|AMA)\d+")
@@ -378,15 +382,64 @@ def audio(root: str = "/") -> List[dict]:
     return out
 
 
-def enumerate_devices(root: str = "/", caller: Optional[Caller] = None) -> dict:
-    """Everything above, plus which sources weren't readable (so an empty list is never mistaken for 'nothing there')."""
+def input_devices(root: str = "/", caller: Optional[Caller] = None) -> List[dict]:
+    """Keyboards, mice and touchpads from /proc/bus/input/devices. Listed only: HANNAH never reads input events."""
+    out = []
+    for item in inputs.input_devices(root) or []:
+        kernel_name = item["event"] or re.sub(r"\W+", "-", item["name"]).strip("-")
+        record = _record(item["kind"], kernel_name, item["name"], item["node"] or item["name"],
+                         sysfs=f"/sys{item['sysfs']}" if item["sysfs"] else None,
+                         details={k: item[k] for k in ("connection", "vendorId", "productId", "phys", "handlers")})
+        record["permissions"] = permissions(item["node"], root, caller) if item["node"] else None
+        record["dependencies"].append("the kernel's input subsystem (evdev); libinput in the desktop session")
+        if item["connection"] == "bluetooth":
+            record["capabilities"]["reads"].append("bluetooth.devices")
+            record["dependencies"].append("BlueZ (bluetoothd)")
+        record["limitations"].append("HANNAH lists input devices but never reads their events: reading a keyboard's events "
+                                     "would see everything typed. Layout and pointer speed are GNOME settings.")
+        out.append(record)
+    return out
+
+
+def printers(run: Optional[Runner]) -> Tuple[List[dict], Optional[str]]:
+    """CUPS print queues from lpstat, and why there are none when they couldn't be read."""
+    if run is None:
+        return [], "lpstat wasn't run (no runner for a recorded tree)."
+    found = printer_state.printers(run)
+    out = []
+    for item in found["printers"]:
+        record = _record("printer", item["name"], item["name"], item["name"],
+                         details={k: item[k] for k in ("default", "state", "enabled", "since", "job", "message")})
+        record["dependencies"].append("CUPS (cupsd, lpstat)")
+        if item["enabled"] is False:
+            record["configuration"].append(f"The queue is disabled{' (' + item['message'] + ')' if item['message'] else ''}; "
+                                           f"re-enable it in Settings > Printers.")
+        if item["stateReason"]:
+            record["limitations"].append(item["stateReason"])
+        record["limitations"].append("HANNAH lists print queues; it doesn't print, add printers or change queues.")
+        out.append(record)
+    return out, found["reason"]
+
+
+def enumerate_devices(root: str = "/", caller: Optional[Caller] = None, run: Optional[Runner] = None) -> dict:
+    """Everything above, plus which sources weren't readable (so an empty list is never mistaken for 'nothing there').
+
+    Print queues need `lpstat`. It is run through `run` (default: the read-only tool runner) on the live
+    system, and against a recorded tree only when a runner is passed.
+    """
     caller = caller or Caller.current()
+    if run is None and root in ("", "/"):
+        run = run_tool
     sources = {
         "usb": "/sys/bus/usb/devices", "serial": "/sys/class/tty", "i2c": "/sys/class/i2c-adapter",
         "spi": "/dev", "gpio": "/sys/bus/gpio/devices", "network": "/sys/class/net",
         "bluetooth": "/sys/class/bluetooth", "camera": "/sys/class/video4linux", "audio": "/proc/asound/cards",
+        "input": "/proc/bus/input/devices",
     }
+    queues, printer_reason = printers(run)
     devices = usb(root, caller) + serial(root, caller) + i2c(root, caller) + spi(root, caller) + gpio(root, caller) \
-        + network(root) + bluetooth(root) + cameras(root, caller) + audio(root)
+        + network(root) + bluetooth(root) + cameras(root, caller) + audio(root) + input_devices(root, caller) + queues
     unreadable = {name: f"{path} doesn't exist here" for name, path in sources.items() if not os.path.exists(under(root, path))}
+    if printer_reason:
+        unreadable["printer"] = printer_reason
     return {"devices": devices, "count": len(devices), "unreadable": unreadable}

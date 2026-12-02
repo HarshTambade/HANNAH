@@ -1,0 +1,2 @@
+Startup finished in 1.234s (kernel) + 856ms (initrd) + 9.876s (userspace) = 11.966s 
+multi-user.target reached after 9.801s in userspace.
