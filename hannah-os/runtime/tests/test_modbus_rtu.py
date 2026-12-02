@@ -16,7 +16,7 @@ from hannah_edge import adapters, modbus
 from hannah_edge.adapters.base import AdapterError
 from hannah_edge.adapters.modbus_rtu_device import ModbusRtuDevice
 from hannah_edge.modbus import ModbusError
-from hannah_edge.modbus_rtu import RtuClient, check_frame, check_port, crc16, expected_length, frame, silence
+from hannah_edge.modbus_rtu import SPEED_BITS, RtuClient, check_frame, check_port, crc16, expected_length, frame, silence
 from hannah_edge.sim.modbus_rtu_slave import RtuSlave
 from tests.support import wait
 
@@ -116,6 +116,8 @@ class ClientAndSlave(unittest.TestCase):
         self.assertEqual((cc[termios.VMIN], cc[termios.VTIME]), (0, 0))
         self.assertTrue(second[2] & termios.PARODD and second[2] & termios.CSTOPB)
         self.assertEqual(second[4], termios.B4800)
+        # Reopening a line we set before: the old speed must not ride along in c_cflag next to the new one.
+        self.assertEqual(second[2] & SPEED_BITS, 0)
         # The test line itself still reads back as raw.
         line = self.client.line_settings()
         self.assertFalse(line["icanon"] or line["echo"])
