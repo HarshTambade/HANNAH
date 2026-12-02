@@ -3,6 +3,12 @@
 # The app's favorites entry is in 51-hannah-app, written by build.sh from the
 # app's .deb.
 
+# The HANNAH Shell extension (/usr/share/gnome-shell/extensions/hannah@os.hannah):
+# the top-bar menu with the assistant's state, Pause assistant, the listening
+# indicator and the opt-in "Share active app with HANNAH" switch.
+[org/gnome/shell]
+enabled-extensions=['hannah@os.hannah']
+
 # Super+Space asks HANNAH: `hannah-os ask --gui` opens the app's quick ask
 # (hannah://ask).
 [org/gnome/settings-daemon/plugins/media-keys]

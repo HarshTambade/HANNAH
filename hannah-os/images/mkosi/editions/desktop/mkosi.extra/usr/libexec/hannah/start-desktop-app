@@ -4,6 +4,24 @@
 # the .deb it was given. Autostart passes --hidden: start in the tray, no
 # window. The app ignores flags it doesn't know, so until it handles
 # --hidden this opens its window.
+#
+# First-run handoff: gnome-initial-setup (run by gdm before any account
+# exists) has already set the language, network and account. HANNAH's own
+# first run (privacy, AI providers, local model, voice, character) happens in
+# the app, which writes $XDG_STATE_HOME/hannah/firstrun.done
+# (~/.local/state/hannah/firstrun.done) when the person finishes it. Until that
+# file exists --hidden is dropped, so the app opens its window at login and
+# shows the first run. HANNAH_APP_ENV points at another env file (tests).
 set -eu
-. /usr/lib/hannah/desktop-app.env
+# shellcheck disable=SC1090,SC1091
+. "${HANNAH_APP_ENV:-/usr/lib/hannah/desktop-app.env}"
+firstrun_done="${XDG_STATE_HOME:-$HOME/.local/state}/hannah/firstrun.done"
+if [ ! -e "$firstrun_done" ]; then
+    for arg in "$@"; do
+        shift
+        if [ "$arg" != "--hidden" ]; then
+            set -- "$@" "$arg"
+        fi
+    done
+fi
 exec "$HANNAH_APP_EXEC" "$@"
