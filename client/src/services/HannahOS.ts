@@ -344,6 +344,11 @@ export type PackageInfo = StepPackage & {
   errors: Record<string, string>;
 };
 
+/** A package's homepage is only a link when it is a plain web address; anything else (javascript:, file:, data:) is shown as text. */
+export function webAddress(value: string | null | undefined): string | null {
+  return typeof value === "string" && /^https?:\/\/[^\s]+$/i.test(value.trim()) ? value.trim() : null;
+}
+
 export function normalizePackageInfo(value: unknown): PackageInfo {
   const raw = asRecord(value);
   if (typeof raw.error === "string") throw new HannahOSError("failed", raw.error);

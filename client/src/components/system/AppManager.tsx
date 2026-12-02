@@ -20,7 +20,7 @@
 import { useCallback, useId, useMemo, useState, type FormEvent } from "react";
 import { AppWindow, Download, ExternalLink, Info, LoaderCircle, Play, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
 import {
-  formatValue, HannahOS, type AppCatalog, type AppPlanRequest, type AppSearchResult, type PackageInfo, type Plan,
+  formatValue, HannahOS, type AppCatalog, type AppPlanRequest, type AppSearchResult, type PackageInfo, type Plan, webAddress,
 } from "../../services/HannahOS";
 import {
   button, card, errorText, input, LoadError, Loading, Notice, PackageDetails, PlanView, primary, useLoad, type AskPhase,
@@ -31,6 +31,8 @@ type PackageRef = { source: "apt" | "snap" | "flatpak"; id: string; name?: strin
 const SOURCE_NAME: Record<string, string> = { apt: "Debian packages (apt)", snap: "Snaps", flatpak: "Flatpaks (Flathub)" };
 const SOURCE_SHORT: Record<string, string> = { apt: "apt", deb: "apt", snap: "snap", flatpak: "flatpak", local: "local", unknown: "unknown" };
 const MAX_SHOWN = 200;
+/** A source group this small starts open, so installed apps without a desktop entry are visible without filtering. */
+const SMALL_GROUP = 30;
 
 const sizeText = (bytes: number | null) => (bytes === null ? "unknown" : formatValue("sizeBytes", bytes));
 const describeRequest = (request: AppPlanRequest) =>
@@ -107,7 +109,7 @@ function InfoPanel({ target, busy, onPlan, onClose }: { target: PackageRef; busy
             <dt className="text-slate-500">Version</dt><dd className="text-slate-900">{data.version ?? "unknown"}</dd>
             <dt className="text-slate-500">Size</dt><dd className="text-slate-900">{data.installedSizeBytes !== null ? `${sizeText(data.installedSizeBytes)} installed` : "unknown"}{data.downloadSizeBytes !== null ? ` · ${sizeText(data.downloadSizeBytes)} download` : ""}</dd>
             <dt className="text-slate-500">Licence</dt><dd className="text-slate-900">{data.license ?? "unknown"}</dd>
-            {data.homepage && <><dt className="text-slate-500">Homepage</dt><dd className="min-w-0 break-all"><a className="inline-flex items-center gap-1 text-sky-800 underline" href={data.homepage} target="_blank" rel="noreferrer noopener">{data.homepage}<ExternalLink className="h-3 w-3" aria-hidden="true" /></a></dd></>}
+            {data.homepage && <><dt className="text-slate-500">Homepage</dt><dd className="min-w-0 break-all">{webAddress(data.homepage) ? <a className="inline-flex items-center gap-1 text-sky-800 underline" href={webAddress(data.homepage) as string} target="_blank" rel="noreferrer noopener">{data.homepage}<ExternalLink className="h-3 w-3" aria-hidden="true" /></a> : <span className="font-mono text-xs">{data.homepage}</span>}</dd></>}
           </dl>
           <PackageDetails pkg={data} />
           {Object.keys(data.errors).length > 0 && (
@@ -243,7 +245,7 @@ function InstalledPanel({ catalog, busy, onDetails, onPlan, onReload, loading }:
         {launchable.length > MAX_SHOWN && <p className="mt-1 text-xs text-slate-500">and {launchable.length - MAX_SHOWN} more; filter to find them.</p>}
         <div className="mt-4 space-y-2">
           {bySource.map(([source, items]) => (
-            <details key={source} className="rounded-xl border border-slate-200 p-3" open={Boolean(needle) && items.length > 0 && items.length <= 30}>
+            <details key={source} className="rounded-xl border border-slate-200 p-3" open={items.length > 0 && items.length <= SMALL_GROUP}>
               <summary className="cursor-pointer text-sm font-semibold text-slate-900">{SOURCE_NAME[source]} <span className="font-normal text-slate-500">({items.length})</span></summary>
               <ul className="mt-2 divide-y divide-slate-100">
                 {items.slice(0, MAX_SHOWN).map((app) => (

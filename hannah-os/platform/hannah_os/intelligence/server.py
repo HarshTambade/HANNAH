@@ -17,6 +17,7 @@ and answers "not-available" until that part is installed.
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import os
 import threading
@@ -89,6 +90,27 @@ def not_available(what: str) -> rpc.RpcError:
     return rpc.RpcError("not-available", f"{what} isn't installed on this computer yet.")
 
 
+def call_reserved(fn: Callable, what: str, *args, **kwargs) -> Any:
+    """Call a reserved function only if it takes the arguments this service passes.
+
+    The signatures are this service's side of the contract, called by keyword unless noted:
+    hannah_os.search.query(text, kinds, limit, uid) (positional); hannah_os.assistant.pause(paused, reason=)
+    and status(); hannah_os.context.status(uid=) and set(enabled, sources=, uid=); Memory.update(id, text=, kind=),
+    Memory.kinds(), Memory.set_kind_enabled(kind, enabled). Optional parameters are passed only when the caller sent them. A part installed with a
+    different signature answers "not-available" saying so, instead of an internal error; a TypeError
+    raised inside the function is still that function's own failure."""
+    try:
+        signature = inspect.signature(fn)
+    except (TypeError, ValueError):
+        signature = None
+    if signature is not None:
+        try:
+            signature.bind(*args, **kwargs)
+        except TypeError as error:
+            raise rpc.RpcError("not-available", f"{what} is installed but doesn't take the arguments HANNAH passes ({error}).")
+    return fn(*args, **kwargs)
+
+
 def reserved_call(method: str, params: dict, uid: int, importer=importlib.import_module) -> Any:
     """One of RESERVED: import the module when first asked; "not-available" when it (or its function) isn't there."""
     module_name, function, with_uid = RESERVED[method]
@@ -102,11 +124,12 @@ def reserved_call(method: str, params: dict, uid: int, importer=importlib.import
     if not callable(fn):
         raise not_available(f"{module_name}.{function}")
     kwargs = dict(checked(method, params))
+    what = f"{module_name}.{function}"
     if method == "search.query":
-        return fn(kwargs["text"], kwargs.get("kinds"), kwargs.get("limit", 20), uid)
+        return call_reserved(fn, what, kwargs["text"], kwargs.get("kinds"), kwargs.get("limit", 20), uid)
     if with_uid:
         kwargs["uid"] = uid
-    return fn(**kwargs)
+    return call_reserved(fn, what, **kwargs)
 
 
 def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, Callable[[rpc.Context, dict], Any]]:
@@ -194,7 +217,7 @@ def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, 
             fn = getattr(memory, RESERVED_MEMORY[method], None) if memory is not None else None
             if not callable(fn):
                 raise not_available(f"Memory.{RESERVED_MEMORY[method]}")
-            answer = fn(**params)
+            answer = call_reserved(fn, f"Memory.{RESERVED_MEMORY[method]}", **params)
             if method != "memory.kinds":
                 intelligence.memory_changed()
             return answer

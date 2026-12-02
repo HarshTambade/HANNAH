@@ -327,6 +327,23 @@ def parse_apt_policy(text: str) -> dict:
     return out
 
 
+def parse_apt_policies(text: str) -> Dict[str, dict]:
+    """`apt-cache policy -- A B C`: one parse_apt_policy result per package, keyed by name (":arch" dropped)."""
+    blocks: Dict[str, List[str]] = {}
+    current: Optional[List[str]] = None
+    for line in text.splitlines():
+        if line and not line[0].isspace() and line.rstrip().endswith(":"):
+            current = blocks.setdefault(line.rstrip()[:-1].split(":", 1)[0], [])
+        elif current is not None:
+            current.append(line)
+    return {name: parse_apt_policy("\n".join(lines)) for name, lines in blocks.items()}
+
+
+def apt_simulate_install_argv(package: str) -> List[str]:
+    """What `apt-get install` would do, without root and without changing anything."""
+    return ["apt-get", "-s", "-q", "install", "--no-install-recommends", "--", package]
+
+
 def apt_candidate_origins(policy: dict) -> List[dict]:
     """Where the version apt would install comes from (the local dpkg status line left out)."""
     for version in policy.get("versions") or []:

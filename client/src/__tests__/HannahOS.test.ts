@@ -9,7 +9,7 @@ import { IntelligenceClient, intelligenceSocketPath, RpcConnection } from "../..
 import SystemPage, { notMeasurable, PlanView, SYSTEM_EXAMPLES, UnavailableNotice, ValueView } from "../components/SystemPage";
 import {
   describePlan, formatValue, groupBy, HannahOS, HannahOSError, isHandedToRobots, listFrom, needsPassword, normalizeHello, normalizePlan,
-  RISK_MEANING, riskLabel, stepOutcome, type HannahOSBridge,
+  RISK_MEANING, riskLabel, stepOutcome, webAddress, type HannahOSBridge,
 } from "../services/HannahOS";
 import { encodeRequest, INTELLIGENCE_METHOD_NAMES, LineDecoder, MAX_LINE_BYTES, parseAnswer, utf8Length, validateCall } from "../services/hannahOSProtocol";
 
@@ -403,6 +403,16 @@ describe("HannahOS applications", () => {
     expect(info).toMatchObject({ verified: false, broadPermissions: true, permissions: ["Can use every device."], installedSizeBytes: null, homepage: null, unknown: ["homepage"] });
     await expect(HannahOS.appInfo("apt", "vlc; reboot")).rejects.toMatchObject({ code: "invalid-params" });
     expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats a package homepage as a link only when it is a web address", () => {
+    expect(webAddress("https://www.videolan.org/vlc/")).toBe("https://www.videolan.org/vlc/");
+    expect(webAddress("http://example.org")).toBe("http://example.org");
+    expect(webAddress("javascript:alert(1)")).toBeNull();
+    expect(webAddress("JaVaScRiPt:alert(1)")).toBeNull();
+    expect(webAddress("data:text/html,hi")).toBeNull();
+    expect(webAddress("file:///etc/passwd")).toBeNull();
+    expect(webAddress(null)).toBeNull();
   });
 
   it("lists installed apps from apps.list's real shape, deb as apt, without base snaps", async () => {

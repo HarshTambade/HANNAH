@@ -140,6 +140,20 @@ class AppRulesTest(unittest.TestCase):
         self.assertIn("camera (not connected)", plan["answer"])
         self.assertEqual(plan["steps"], [])
         self.assertEqual(self.env.intelligence.ask("show me firefox's permissions")["inspected"][1]["action"], "apps.info")
+        for text in ("What are VLC's permissions?", "permissions for the firefox app", "show me the gimp permissions"):
+            self.assertEqual(self.env.intelligence.ask(text)["inspected"][0]["action"], "apps.list", text)
+
+    def test_permission_sentences_that_are_not_about_an_app(self):
+        # These used to be read as app names ("me", "why do I get", "check docker"); they keep their old routing.
+        for text in ("give me permission to use the serial port", "why do I get permission denied on /dev/ttyACM0",
+                     "check docker permissions", "grant priya permission to use usb devices", "permission denied",
+                     "fix the permissions on my files"):
+            plan = self.env.intelligence.ask(text)
+            actions = [i["action"] for i in plan.get("inspected", [])]
+            self.assertFalse(any(a.startswith("apps.") for a in actions), (text, actions, plan.get("notes")))
+            self.assertNotIn("I found no app called", " ".join(plan.get("notes", [])) + str(plan.get("answer") or ""), text)
+        self.assertEqual([i["action"] for i in self.env.intelligence.ask("give me permission to use the serial port")["inspected"]],
+                         ["devices.list"])
 
 
 if __name__ == "__main__":

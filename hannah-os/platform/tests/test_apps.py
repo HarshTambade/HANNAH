@@ -537,6 +537,50 @@ class InstallSourceTest(unittest.TestCase):
         with recording({("apt-cache", "policy"): (0, fixture("apt-cache-show-policy-vlc.txt"))}, tools={"apt-cache"}):
             self.assertEqual(install.check_params({"source": "apt", "id": "vlc"}), [])
 
+    SIM = ("NOTE: This is only a simulation!\n"
+           "Inst libvlccore9 (3.0.21-8build1 Ubuntu:26.04/resolute [amd64])\n"
+           "Inst libdvdcss2 (1.4.3-1~ppa1 LP-PPA-someone-dvd:26.04/resolute [amd64])\n"
+           "Inst vlc (3.0.21-8build1 Ubuntu:26.04/resolute [amd64])\n"
+           "Conf vlc (3.0.21-8build1 Ubuntu:26.04/resolute [amd64])\n")
+    DEPS = ("libdvdcss2:\n  Installed: (none)\n  Candidate: 1.4.3-1~ppa1\n  Version table:\n     1.4.3-1~ppa1 500\n"
+            "        500 https://ppa.launchpadcontent.net/someone/dvd/ubuntu resolute/main amd64 Packages\n"
+            "libvlccore9:\n  Installed: (none)\n  Candidate: 3.0.21-8build1\n  Version table:\n     3.0.21-8build1 500\n"
+            "        500 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Packages\n")
+
+    def test_a_dependency_from_a_ppa_is_refused(self):
+        install = get("apps.install")
+        responses = {("apt-cache", "policy", "--", "vlc"): (0, fixture("apt-cache-show-policy-vlc.txt")),
+                     ("apt-get", "-s"): (0, self.SIM),
+                     ("apt-cache", "policy", "--", "libdvdcss2"): (0, self.DEPS)}
+        with recording(responses, tools={"apt-cache", "apt-get"}) as rec:
+            problems = install.check_params({"source": "apt", "id": "vlc"})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("libdvdcss2", problems[0])
+        self.assertIn("PPA", problems[0])
+        self.assertIn(["apt-get", "-s", "-q", "install", "--no-install-recommends", "--", "vlc"], rec.calls)
+        self.assertIn(["apt-cache", "policy", "--", "libdvdcss2", "libvlccore9"], rec.calls)
+        clean = self.DEPS.split("libvlccore9:")[0].replace("ppa.launchpadcontent.net/someone/dvd", "archive.ubuntu.com")
+        responses[("apt-cache", "policy", "--", "libdvdcss2")] = (0, clean + "libvlccore9:" + self.DEPS.split("libvlccore9:")[1])
+        with recording(responses, tools={"apt-cache", "apt-get"}):
+            self.assertEqual(install.check_params({"source": "apt", "id": "vlc"}), [])
+
+    def test_a_failed_simulation_or_a_missing_dependency_answer_is_refused(self):
+        install = get("apps.install")
+        base = {("apt-cache", "policy", "--", "vlc"): (0, fixture("apt-cache-show-policy-vlc.txt"))}
+        with recording({**base, ("apt-get", "-s"): (100, "", "E: Unable to correct problems, you have held broken packages.")},
+                       tools={"apt-cache", "apt-get"}):
+            self.assertIn("held broken packages", install.check_params({"source": "apt", "id": "vlc"})[0])
+        with recording({**base, ("apt-get", "-s"): (0, self.SIM), ("apt-cache", "policy", "--", "libdvdcss2"): (0, "")},
+                       tools={"apt-cache", "apt-get"}):
+            problems = install.check_params({"source": "apt", "id": "vlc"})
+        self.assertEqual(len(problems), 2, problems)
+
+    def test_policies_split_per_package(self):
+        policies = sources.parse_apt_policies(self.DEPS)
+        self.assertEqual(sorted(policies), ["libdvdcss2", "libvlccore9"])
+        self.assertEqual(policies["libvlccore9"]["candidate"], "3.0.21-8build1")
+        self.assertIsNone(sources.apt_source_problem("libvlccore9", policies["libvlccore9"]))
+
     def test_a_flathub_remote_pointing_elsewhere_is_refused(self):
         install = get("apps.install")
         with recording({tuple(sources.FLATPAK_REMOTES): (0, fixture("flatpak-info-remotes-hijacked.txt"))}, tools={"flatpak"}):

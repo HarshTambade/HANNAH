@@ -369,6 +369,27 @@ class ReservedMethodsTest(unittest.TestCase):
                 server.reserved_call(method, params, 1000, importer=lambda n: module)
             self.assertEqual(caught.exception.code, "invalid-params", (method, params))
 
+    def test_a_part_with_another_signature_is_not_available_not_internal(self):
+        import types
+        from hannah_os.intelligence import server
+        module = types.SimpleNamespace(query=lambda text: {"results": []},                 # no kinds/limit/uid
+                                       pause=lambda when, why: None,                       # other names
+                                       status=lambda: (_ for _ in ()).throw(TypeError("bug inside status")))
+        for method, params in (("search.query", {"text": "rover"}), ("assistant.pause", {"paused": True})):
+            with self.assertRaises(rpc.RpcError) as caught:
+                server.reserved_call(method, params, 1000, importer=lambda n: module)
+            self.assertEqual(caught.exception.code, "not-available", method)
+            self.assertIn("doesn't take the arguments", caught.exception.message)
+        with self.assertRaises(TypeError):                                                # the function's own failure stays its own
+            server.reserved_call("assistant.status", {}, 1000, importer=lambda n: module)
+
+        class OldMemory:
+            def kinds(self, uid):
+                return []
+        with self.assertRaises(rpc.RpcError) as caught:
+            handlers(self.env.intelligence, OldMemory())["memory.kinds"](self.ctx, {})
+        self.assertEqual(caught.exception.code, "not-available")
+
     def test_memory_methods_need_the_memory_to_have_them(self):
         class Plain:   # a memory store without the P07 methods
             pass

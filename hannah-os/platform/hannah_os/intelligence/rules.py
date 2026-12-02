@@ -273,30 +273,38 @@ def open_app(text, m, ctx):
                  steps=[Step("apps.launch", {"desktop_id": entry["id"]}, f"Opens {entry.get('name') or entry['id']} in your session, as you.")])
 
 
-_PERMISSION_NAME = (r"permissions?\s+(?:does|do|did|will|would)\s+(?:the\s+)?(.+?)\s+(?:have|has|get|need|use|ask for|want)\b",
-                    r"permissions?\s+(?:of|for|on)\s+(?:the\s+)?(.+?)" + _APP_TAIL,
-                    r"(?:what\s+(?:are|is)\s+)?(?:the\s+)?(.+?)(?:'s|’s)\s+permissions?\b",
-                    r"^(?:show\s+(?:me\s+)?)?(?:the\s+)?(.+?)\s+permissions?\b")
+# Only questions about what an app may do: "what permissions does X have", "X's permissions",
+# "permissions of/for X", "show (me) X permissions". Everything else that mentions permission
+# (denied errors, group membership, device access, "give me permission to ...") belongs to other rules.
+_PERMISSION_NAME = (r"\b(?:what|which)\s+permissions?\s+(?:does|do|did|will|would)\s+(?:the\s+)?(.+?)\s+(?:have|has|get|need|use|ask for|want)\b",
+                    r"^(?:(?:show|list|tell)\s+(?:me\s+)?)?(?:what\s+(?:are|is)\s+)?(?:the\s+)?permissions?\s+(?:of|for)\s+(?:the\s+)?(.+?)" + _APP_TAIL,
+                    r"^(?:(?:show|list|tell)\s+(?:me\s+)?|what\s+(?:are|is)\s+)?(?:the\s+)?(.+?)(?:'s|’s)\s+permissions?" + _APP_TAIL,
+                    r"^(?:show|list)\s+(?:me\s+)?(?:the\s+)?(.+?)\s+permissions?" + _APP_TAIL)
+_NOT_APP_PERMISSION = re.compile(r"\bdenied\b|\b(?:give|grant|let|allow|need|get)\s+(?:me|us|him|her|them|\w+)\s+(?:the\s+)?permission|"
+                                 r"/dev/|\bgroups?\b|\bdocker\b|\bserial\b|\busb\b|\bsudo\b|\broot\b|\bskill\b|"
+                                 r"\b(?:folder|file|files|directory|port|ports|device|devices)\b", re.I)
+# An app or package name: one to four short words of letters, digits and . _ + -.
+_APP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}(?:\s[A-Za-z0-9][A-Za-z0-9._+-]{0,31}){0,3}")
+_NOT_APP_NAMES = frozenset("what which the my your me you i it this that app apps application applications program skill file files "
+                           "folder".split())
 
 
 @rule(r"\bpermissions?\b")
 def app_permissions(text, _m, ctx):
+    if _NOT_APP_PERMISSION.search(text):
+        return None
     name = None
     for pattern in _PERMISSION_NAME:
-        match = re.search(pattern, text, re.I)
+        match = re.search(pattern, text.strip(), re.I)
         if match:
-            name = re.sub(r"\s+(?:app|application|program|flatpak|snap|package)$", "", match.group(1).strip(), flags=re.I)
-            name = re.sub(r"^(?:(?:show|tell|list|give)\s+(?:me\s+)?|what\s+(?:are|is)\s+)(?:the\s+)?", "", name, flags=re.I)
+            name = re.sub(r"\s+(?:app|application|program|flatpak|snap|package)$", "", match.group(1).strip().strip("'\"“”"), flags=re.I)
             break
-    if not name or name.lower() in ("what", "which", "the", "my", "your", "app", "apps", "skill", "file", "files", "folder"):
-        return None
-    if re.search(r"\bskill\b|\b(folder|file|directory|group)\b", text, re.I):
+    if not name or name.lower() in _NOT_APP_NAMES or not _APP_NAME.fullmatch(name):
         return None
     listing = ctx.probe.read("apps.list", {}, f"Finds {name} among the installed apps.")
     pool = _pick(name, _installed(listing), lambda r: r["names"])
     if not pool:
-        results = ctx.probe.read("apps.search", {"query": name}, f"Searches the app sources for {name}.") \
-            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}", name) else None
+        results = ctx.probe.read("apps.search", {"query": name}, f"Searches the app sources for {name}.")
         found = [r for r in explain.items(results, ("results",)) if isinstance(r, dict) and r.get("source") in _SOURCES and r.get("id")]
         pool = _pick(name, [{"source": r["source"], "id": r["id"], "name": r.get("name"),
                              "names": [str(r["id"]).lower()] + ([str(r["name"]).lower()] if r.get("name") else [])} for r in found],

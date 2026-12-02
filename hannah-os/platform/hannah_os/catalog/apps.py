@@ -7,7 +7,11 @@ no longer) there. Removing refuses anything apps/protect.py protects.
 
 Installing refuses an unverified source (apps/sources.py): a deb whose
 candidate version would come from a PPA or any repository that isn't an
-official archive, or a "flathub" remote configured with some other URL.
+official archive, or a "flathub" remote configured with some other URL. For a
+deb the check covers the named package and every package `apt-get -s install`
+says it would install or upgrade with it. The check runs when the plan is
+checked, against the package index as it is then; the install step refreshes
+the index first, so a repository added or changed in between is not seen by it.
 
 apps.info describes one package (apps/info.py) before it is installed, opened
 or removed: version, origin, size, licence and, for a Flatpak, its sandbox
@@ -71,13 +75,42 @@ def source_problems(source: str, package_id: str, runner=None) -> List[str]:
         if result.returncode != 0:
             return [f"apt can't say where {package_id} would come from: {(result.stderr or result.stdout).strip()[:300]}"]
         problem = sources.apt_source_problem(package_id, sources.parse_apt_policy(result.stdout))
-        return [problem] if problem else []
+        return [problem] if problem else _apt_dependency_problems(package_id, run)
     if source == "flatpak" and run.which("flatpak"):
         result = run.run(sources.FLATPAK_REMOTES, timeout=30)
         remotes = sources.parse_flatpak_remotes(result.stdout) if result.returncode == 0 else {}
         problem = sources.flatpak_remote_problem(FLATHUB, remotes)
         return [problem] if problem else []
     return []
+
+
+MAX_DEPENDENCIES = 2000
+
+
+def _apt_dependency_problems(package_id: str, run) -> List[str]:
+    """Every other package apt would install or upgrade alongside package_id must come from a verified source too."""
+    if not run.which("apt-get"):
+        return []
+    sim = run.run(sources.apt_simulate_install_argv(package_id), timeout=120)
+    if sim.returncode != 0:
+        return [f"apt can't work out what installing {package_id} would bring with it: {(sim.stderr or sim.stdout).strip()[-300:]}"]
+    planned = sources.parse_apt_simulation(sim.stdout)
+    deps = sorted({row["id"] for row in planned["install"] + planned["upgrade"]} - {package_id})
+    if not deps:
+        return []
+    if len(deps) > MAX_DEPENDENCIES:
+        return [f"Installing {package_id} would bring {len(deps)} other packages; HANNAH checks the source of at most {MAX_DEPENDENCIES}."]
+    result = run.run(["apt-cache", "policy", "--", *deps], timeout=120)
+    if result.returncode != 0:
+        return [f"apt can't say where {package_id}'s dependencies would come from: {(result.stderr or result.stdout).strip()[:300]}"]
+    policies = sources.parse_apt_policies(result.stdout)
+    problems = []
+    for dep in deps:
+        policy = policies.get(dep)
+        problem = (f"apt can't say where {dep} would come from." if policy is None else sources.apt_source_problem(dep, policy))
+        if problem:
+            problems.append(f"{package_id} needs {dep}: {problem}")
+    return problems
 
 
 def _install_check(params: dict) -> List[str]:
