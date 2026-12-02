@@ -1,0 +1,7 @@
+# D-Bus activation of HANNAH's GNOME Shell search provider, on the session bus.
+# Installed at /usr/share/dbus-1/services/. With a systemd user manager the bus
+# starts the unit named below instead of running Exec itself.
+[D-BUS Service]
+Name=org.hannah.OS.SearchProvider
+Exec=/usr/bin/python3 -m hannah_os.shell_search
+SystemdService=hannah-search-provider.service
