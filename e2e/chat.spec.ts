@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 const apiToken = "e2e-hannah-token-0123456789-abcdefghijklmnopqrstuv";
 const groqKey = "gsk_e2eVisitorKey0123456789abcdefghijklmnop";
 
-test("a visitor connects with only a Groq key and chats with the WebGL avatar", async ({ page }) => {
+test("a visitor connects with only a Groq key and chats with the avatar", async ({ page }) => {
   const protectedRequests: Array<{ authorization: string; groqKey: string }> = [];
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -54,7 +54,10 @@ test("a visitor connects with only a Groq key and chats with the WebGL avatar", 
     return Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
   });
   expect(webglAvailable, "Chromium must provide WebGL for the avatar scene.").toBe(true);
-  await expect(page.locator("canvas").first()).toBeVisible();
+  // Chromium here draws WebGL in software (SwiftShader, playwright.config.ts), so the hero companion
+  // chooses her 2D portrait and says why (services/avatar/gpuSupport.ts) instead of a slow 3D scene.
+  await expect(page.getByRole("img", { name: /HANNAH companion, 2D portrait/ })).toBeVisible();
+  await expect(page.getByText("3D graphics run in software here, which would be too slow.")).toBeVisible();
 
   await page.getByRole("button", { name: "Talk to HANNAH" }).first().click();
   await page.getByLabel("Your Groq API key").fill(groqKey);
@@ -68,10 +71,10 @@ test("a visitor connects with only a Groq key and chats with the WebGL avatar", 
 
   await expect(page.getByText("I'm glad you reached out.")).toBeVisible();
   await expect(avatarRegion).toHaveAttribute("data-emotion", "happy");
-  await expect(avatarRegion).toHaveAttribute("data-avatar-motion", /^(animation|procedural)$/);
-  // She "says" the reply, then settles back to idle.
-  await expect(avatarRegion).toHaveAttribute("data-avatar-activity", /^(speaking|idle)$/);
-  await expect(avatarRegion).toHaveAttribute("data-avatar-activity", "idle");
+  await expect(avatarRegion).toHaveAttribute("data-avatar-motion", "fallback-2d");
+  // She "says" the reply, then settles into the reply's mood (services/avatar/companionState.ts).
+  await expect(avatarRegion).toHaveAttribute("data-avatar-activity", /^(speaking|happy)$/);
+  await expect(avatarRegion).toHaveAttribute("data-avatar-activity", "happy");
   // No operator token exists: every request authenticates with the visitor's own key.
   expect(protectedRequests.length).toBeGreaterThan(0);
   expect(protectedRequests.every((request) => request.authorization === "" && request.groqKey === groqKey)).toBe(true);

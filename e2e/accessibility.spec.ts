@@ -38,7 +38,7 @@ const screens: Array<{ path: string; ready: (page: Page) => Promise<void> }> = [
   { path: "/automations", ready: (page) => expect(page.getByRole("button", { name: "New automation" })).toBeVisible() },
   { path: "/actions", ready: (page) => expect(page.getByRole("heading", { name: "Actions", level: 1 })).toBeVisible() },
   { path: "/robotics", ready: (page) => expect(page.getByRole("heading", { name: "Robots", level: 1 })).toBeVisible() },
-  { path: "/settings", ready: (page) => expect(page.getByRole("heading", { name: "Settings" })).toBeVisible() },
+  { path: "/settings", ready: (page) => expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible() },
   // Without HANNAH OS (here, a browser) the screen explains where it works; e2e/system.spec.ts audits the plan view.
   { path: "/system", ready: (page) => expect(page.getByRole("heading", { name: "Only in the HANNAH desktop app on HANNAH OS" })).toBeVisible() },
 ];
@@ -79,7 +79,7 @@ test("larger text sizes keep every screen usable", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-text-size", "larger");
   const rootSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   expect(rootSize).toBeGreaterThan(19);
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
   await page.getByLabel("Text size").selectOption("default");
   await expect(page.locator("html")).not.toHaveAttribute("data-text-size", /.+/);
   await page.goto("/chat");
