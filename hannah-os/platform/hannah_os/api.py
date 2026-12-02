@@ -46,6 +46,19 @@ INTELLIGENCE_METHODS = {
     "system.summary": "CPU, memory, storage, temperature, battery and network, measured; anything not measurable says so.",
     "devices.list": "Hardware found through the hardware abstraction: USB, serial, I2C, SPI, GPIO, CAN, network, Bluetooth, with capabilities and limits.",
     "apps.list": "Installed applications (deb, snap, flatpak, desktop entries) and HANNAH skills.",
+    "apps.info": "{source: apt|deb|snap|flatpak, id} -> one package: version, origin and whether that source is verified, size, licence, and for a Flatpak its sandbox permissions (apps.info through the broker, as this user).",
+    "apps.search": "{query, source?} -> matching packages in apt, the Snap Store and Flathub (apps.search through the broker).",
+    "apps.plan": "{op: launch|install|remove|update, desktop_id? | source?, id?, workspace?} -> a plan with one step, exactly as intelligence.ask makes one: checked, the package's source and permissions attached, waiting for intelligence.approve. Nothing runs here.",
+    # Reserved for other HANNAH OS packages; each is a thin call into its module, imported when first used.
+    # Until that module is installed the method answers the error "not-available".
+    "search.query": "{text, kinds?, limit?} -> hannah_os.search.query(text, kinds, limit, uid): this user's indexed apps, files, settings and more.",
+    "memory.update": "{id, text?, kind?} -> Memory.update(id, text=, kind=): correct one memory.",
+    "memory.kinds": "Memory.kinds(): each memory kind and whether it is enabled.",
+    "memory.set_kind_enabled": "{kind, enabled} -> Memory.set_kind_enabled(kind, enabled): stop or resume remembering one kind.",
+    "assistant.pause": "{paused, reason?} -> hannah_os.assistant.pause(paused=, reason=): the global assistant pause.",
+    "assistant.status": "hannah_os.assistant.status(): whether the assistant is paused, and since when.",
+    "context.status": "hannah_os.context.status(uid=): what context the assistant may see, and whether it is on.",
+    "context.set": "{enabled, sources?} -> hannah_os.context.set(uid=, enabled=, sources=): turn context awareness on or off, per source.",
     "memory.list": "This user's OS memory for a workspace.",
     "memory.remember": "{text, kind, workspace?} -> store one memory.",
     "memory.forget": "{id} -> delete one memory.",
@@ -67,6 +80,7 @@ ERROR_CODES = {
     "failed": "The action ran and failed.",
     "not-verified": "The action ran but the result couldn't be confirmed.",
     "internal": "An unexpected error in the service.",
+    "not-available": "The method is reserved for a HANNAH OS part that isn't installed on this computer yet.",
 }
 
 

@@ -1,0 +1,7 @@
+vlc:
+  Installed: 3.0.21-8build1
+  Candidate: 3.0.21-8build1
+  Version table:
+ *** 3.0.21-8build1 500
+        500 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Packages
+        100 /var/lib/dpkg/status

@@ -59,6 +59,29 @@ export type Verification = { verified: boolean; detail: string; observed?: unkno
 export type StepStatus = "proposed" | "skipped" | "running" | "done" | "failed" | "not-verified" | "refused";
 export type PlanStatus = "proposed" | "approved" | "running" | "done" | "failed" | "cancelled";
 
+/**
+ * Where an install or remove step's package comes from and what it may do (pipeline.py _describe_packages,
+ * apps/info.py summary). null fields weren't reported: show them as unknown, never as "none".
+ */
+export type StepPackage = {
+  source: string;
+  id: string;
+  name: string | null;
+  version: string | null;
+  origin: string | null;
+  originUrl: string | null;
+  /** true: an official archive, Flathub or the Snap Store; false: a PPA or other unverified source; null: couldn't tell. */
+  verified: boolean | null;
+  sourceProblem: string | null;
+  publisher: string | null;
+  license: string | null;
+  /** Each permission in plain words (Flatpak sandbox, snap interfaces); null when the source has none to read. */
+  permissions: string[] | null;
+  broadPermissions: boolean | null;
+  permissionsNote: string | null;
+  unavailable: string | null;
+};
+
 export type PlanStep = {
   action: string;
   params: Record<string, unknown>;
@@ -69,6 +92,7 @@ export type PlanStep = {
   result: unknown;
   verification: Verification | null;
   error: { code?: string; message?: string; data?: unknown } | null;
+  package: StepPackage | null;
 };
 
 export type Plan = {
@@ -118,6 +142,30 @@ function normalizeDecision(value: unknown): Decision | null {
   return { allowed: raw.allowed === true, needsConfirmation: raw.needsConfirmation === true, polkitAction: typeof raw.polkitAction === "string" ? raw.polkitAction : null, reason: asString(raw.reason) };
 }
 
+const maybeString = (value: unknown) => (typeof value === "string" ? value : null);
+const maybeBoolean = (value: unknown) => (typeof value === "boolean" ? value : null);
+
+export function normalizePackage(value: unknown): StepPackage | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = asRecord(value);
+  return {
+    source: asString(raw.source, "unknown"),
+    id: asString(raw.id),
+    name: maybeString(raw.name),
+    version: maybeString(raw.version),
+    origin: maybeString(raw.origin),
+    originUrl: maybeString(raw.originUrl),
+    verified: maybeBoolean(raw.verified),
+    sourceProblem: maybeString(raw.sourceProblem),
+    publisher: maybeString(raw.publisher),
+    license: maybeString(raw.license),
+    permissions: Array.isArray(raw.permissions) ? asStrings(raw.permissions) : null,
+    broadPermissions: maybeBoolean(raw.broadPermissions),
+    permissionsNote: maybeString(raw.permissionsNote),
+    unavailable: maybeString(raw.unavailable),
+  };
+}
+
 function normalizeStep(value: unknown): PlanStep {
   const raw = asRecord(value);
   const verification = raw.verification && typeof raw.verification === "object" ? asRecord(raw.verification) : null;
@@ -132,6 +180,7 @@ function normalizeStep(value: unknown): PlanStep {
     result: raw.result ?? null,
     verification: verification ? { verified: verification.verified === true, detail: asString(verification.detail), observed: verification.observed } : null,
     error: error ? { code: typeof error.code === "string" ? error.code : undefined, message: typeof error.message === "string" ? error.message : undefined, data: error.data } : null,
+    package: normalizePackage(raw.package),
   };
 }
 
@@ -271,6 +320,107 @@ async function call<T = unknown>(method: IntelligenceMethod, params: Record<stri
   throw new HannahOSError(asString(error.code, "internal"), asString(error.message, "HANNAH OS reported an error."), error.data);
 }
 
+// ---------- applications ----------
+
+export type PackageSource = "apt" | "deb" | "snap" | "flatpak";
+export type AppOp = "launch" | "install" | "remove" | "update";
+export type AppPlanRequest =
+  | { op: "launch"; desktop_id: string }
+  | { op: "install" | "remove"; source: PackageSource; id: string }
+  | { op: "update"; source?: "apt" | "snap" | "flatpak" };
+
+/** One package as apps.info describes it (hannah_os/apps/info.py). Unknown fields are null and listed in `unknown`. */
+export type PackageInfo = StepPackage & {
+  installed: boolean | null;
+  installedVersion: string | null;
+  summary: string | null;
+  homepage: string | null;
+  installedSizeBytes: number | null;
+  downloadSizeBytes: number | null;
+  publisherValidation: string | null;
+  permissionDetails: Record<string, unknown> | null;
+  desktopEntries: Array<{ id: string; name: string; icon: string | null }>;
+  unknown: string[];
+  errors: Record<string, string>;
+};
+
+/** A package's homepage is only a link when it is a plain web address; anything else (javascript:, file:, data:) is shown as text. */
+export function webAddress(value: string | null | undefined): string | null {
+  return typeof value === "string" && /^https?:\/\/[^\s]+$/i.test(value.trim()) ? value.trim() : null;
+}
+
+export function normalizePackageInfo(value: unknown): PackageInfo {
+  const raw = asRecord(value);
+  if (typeof raw.error === "string") throw new HannahOSError("failed", raw.error);
+  const base = normalizePackage(raw) ?? normalizePackage({})!;
+  const permissions = raw.permissions && typeof raw.permissions === "object" && !Array.isArray(raw.permissions) ? asRecord(raw.permissions) : null;
+  const number = (item: unknown) => (typeof item === "number" && Number.isFinite(item) ? item : null);
+  return {
+    ...base,
+    permissions: permissions ? asStrings(permissions.summary) : null,
+    broadPermissions: permissions && typeof permissions.broad === "boolean" ? permissions.broad : null,
+    installed: maybeBoolean(raw.installed),
+    installedVersion: maybeString(raw.installedVersion),
+    summary: maybeString(raw.summary),
+    homepage: maybeString(raw.homepage),
+    installedSizeBytes: number(raw.installedSizeBytes),
+    downloadSizeBytes: number(raw.downloadSizeBytes),
+    publisherValidation: maybeString(raw.publisherValidation),
+    permissionDetails: permissions,
+    desktopEntries: Array.isArray(raw.desktopEntries)
+      ? raw.desktopEntries.map(asRecord).filter((entry) => typeof entry.id === "string").map((entry) => ({ id: entry.id as string, name: asString(entry.name, entry.id as string), icon: maybeString(entry.icon) }))
+      : [],
+    unknown: asStrings(raw.unknown),
+    errors: Object.fromEntries(Object.entries(asRecord(raw.errors)).filter(([, item]) => typeof item === "string")) as Record<string, string>,
+  };
+}
+
+export type InstalledApp = { source: "apt" | "snap" | "flatpak"; id: string; name: string; version: string | null; desktopIds: string[] };
+export type LaunchableApp = { desktopId: string; name: string; source: string; packageId: string | null };
+export type AppCatalog = { installed: InstalledApp[]; launchable: LaunchableApp[]; unavailable: Record<string, string>; skills: Array<Record<string, unknown>> };
+
+const LISTED_SOURCE: Record<string, InstalledApp["source"]> = { deb: "apt", apt: "apt", snap: "snap", flatpak: "flatpak" };
+
+/** apps.list as the service answers it ({apps: {deb, snap, flatpak, desktop, unavailable}, skills}), or a plain list under apps. */
+export function normalizeAppCatalog(value: unknown): AppCatalog {
+  const raw = asRecord(value);
+  const apps = raw.apps;
+  const found = asRecord(apps);
+  const rows: Array<Record<string, unknown>> = Array.isArray(apps) ? apps.map(asRecord) : [];
+  for (const key of ["deb", "snap", "flatpak"]) {
+    if (Array.isArray(found[key])) rows.push(...(found[key] as unknown[]).map((item) => ({ source: key, ...asRecord(item) })));
+  }
+  const desktop = (Array.isArray(found.desktop) ? found.desktop : Array.isArray(raw.desktop) ? raw.desktop : []).map(asRecord)
+    .filter((entry) => typeof entry.id === "string" && entry.no_display !== true && entry.hidden !== true);
+  const launchable: LaunchableApp[] = desktop.map((entry) => ({
+    desktopId: entry.id as string, name: asString(entry.name, entry.id as string), source: asString(entry.source, "unknown"), packageId: maybeString(entry.package),
+  }));
+  const installed: InstalledApp[] = rows.flatMap((row) => {
+    const source = LISTED_SOURCE[asString(row.source)];
+    if (!source || typeof row.id !== "string" || row.kind === "base" || row.kind === "snapd") return [];
+    const desktopIds = launchable.filter((entry) => LISTED_SOURCE[entry.source] === source && entry.packageId === row.id).map((entry) => entry.desktopId);
+    const named = launchable.find((entry) => desktopIds.includes(entry.desktopId))?.name;
+    return [{ source, id: row.id, name: asString(row.name) || asString(row.title) || named || row.id, version: maybeString(row.version), desktopIds }];
+  });
+  const skillsRaw = raw.skills;
+  const skills = Array.isArray(skillsRaw) ? skillsRaw.map(asRecord) : Array.isArray(asRecord(skillsRaw).skills) ? (asRecord(skillsRaw).skills as unknown[]).map(asRecord) : [];
+  const unavailable = Object.fromEntries(Object.entries(asRecord(found.unavailable)).filter(([, item]) => typeof item === "string")) as Record<string, string>;
+  return { installed, launchable, unavailable, skills };
+}
+
+export type AppSearchResult = { source: "apt" | "snap" | "flatpak"; id: string; name: string; summary: string; version: string | null; publisher: string | null };
+
+export function normalizeAppSearch(value: unknown): { results: AppSearchResult[]; unavailable: Record<string, string> } {
+  const raw = asRecord(value);
+  const results = (Array.isArray(raw.results) ? raw.results : []).map(asRecord).flatMap((row) => {
+    const source = LISTED_SOURCE[asString(row.source)];
+    if (!source || typeof row.id !== "string") return [];
+    return [{ source, id: row.id, name: asString(row.name) || row.id, summary: asString(row.summary), version: maybeString(row.version), publisher: maybeString(row.publisher) }];
+  });
+  const unavailable = Object.fromEntries(Object.entries(asRecord(raw.unavailable)).filter(([, item]) => typeof item === "string")) as Record<string, string>;
+  return { results, unavailable };
+}
+
 export const HannahOS = {
   async available(): Promise<boolean> {
     const api = bridge();
@@ -295,6 +445,13 @@ export const HannahOS = {
   summary: () => call<Record<string, unknown>>("system.summary"),
   devices: () => call("devices.list"),
   apps: () => call("apps.list"),
+  /** Installed packages and the apps that can be opened, from apps.list. */
+  appCatalog: async () => normalizeAppCatalog(await call("apps.list")),
+  /** One package: version, origin (verified or not), size, licence, and for a Flatpak its permissions. Reads only. */
+  appInfo: async (source: PackageSource, id: string) => normalizePackageInfo(await call("apps.info", { source, id })),
+  searchApps: async (query: string, source?: "apt" | "snap" | "flatpak") => normalizeAppSearch(await call("apps.search", source ? { query, source } : { query })),
+  /** A plan to open, install, remove or update; it runs only after approve() with its hash. */
+  planApp: async (request: AppPlanRequest, workspace?: string) => normalizePlan(await call("apps.plan", { ...request, ...(workspace ? { workspace } : {}) })),
   recommend: () => call("models.recommend"),
   memories: (workspace?: string) => call("memory.list", workspace ? { workspace } : {}),
   remember: (text: string, kind = "note", workspace?: string) => call("memory.remember", workspace ? { text, kind, workspace } : { text, kind }),

@@ -11,20 +11,21 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import {
   AppWindow, BatteryMedium, Bot, Brain, CircleCheck, CircleX, Clock, Cpu, Download, HardDrive, KeyRound, LoaderCircle,
-  MemoryStick, Monitor, Sparkles, Thermometer, Trash2, Usb, Wifi,
+  MemoryStick, Monitor, ShieldAlert, ShieldCheck, ShieldQuestion, Sparkles, Thermometer, Trash2, Usb, Wifi,
 } from "lucide-react";
 import { PanelBoundary } from "./robotops/PanelBoundary";
+import AppManager from "./system/AppManager";
 import {
   describePlan, formatValue, groupBy, HannahOS, HannahOSError, hasHannahOSBridge, humanize, isHandedToRobots, listFrom, needsPassword,
-  riskLabel, riskMeaning, riskTone, stepOutcome, type Hello, type Plan, type PlanStep,
+  riskLabel, riskMeaning, riskTone, stepOutcome, type Hello, type Plan, type PlanStep, type StepPackage,
 } from "../services/HannahOS";
 import { pathForLandingTab, pathForScreen } from "../routes";
 
 const base = import.meta.env.BASE_URL;
-const card = "rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5";
-const button = "inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50";
-const primary = "inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50";
-const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
+export const card = "rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5";
+export const button = "inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50";
+export const primary = "inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50";
+export const input = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 
 /** Requests HANNAH OS is built to plan (the HANNAH OS specification's examples). */
 export const SYSTEM_EXAMPLES = [
@@ -38,7 +39,7 @@ export const SYSTEM_EXAMPLES = [
   "Why did this service fail?",
 ];
 
-function errorText(error: unknown) {
+export function errorText(error: unknown) {
   if (error instanceof HannahOSError) {
     if (error.code === "not-connected") return `HANNAH OS isn't answering: ${error.message}`;
     if (error.code === "timeout") return error.message;
@@ -47,7 +48,7 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-function Notice({ tone = "slate", children, role }: { tone?: "slate" | "amber" | "rose" | "emerald" | "sky"; children: ReactNode; role?: "alert" | "status" | "note" }) {
+export function Notice({ tone = "slate", children, role }: { tone?: "slate" | "amber" | "rose" | "emerald" | "sky"; children: ReactNode; role?: "alert" | "status" | "note" }) {
   const tones = {
     slate: "border-slate-200 bg-slate-50 text-slate-700",
     amber: "border-amber-200 bg-amber-50 text-amber-900",
@@ -161,6 +162,39 @@ function OutcomeLine({ step }: { step: PlanStep }) {
   );
 }
 
+/** Where a package comes from and what it may do: shown on install and remove steps before anyone approves them. */
+export function PackageDetails({ pkg }: { pkg: StepPackage }) {
+  const Icon = pkg.verified === true ? ShieldCheck : pkg.verified === false ? ShieldAlert : ShieldQuestion;
+  const tone = pkg.verified === true ? "text-emerald-800" : pkg.verified === false ? "text-rose-800" : "text-slate-700";
+  const where = pkg.origin || pkg.originUrl;
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm" data-testid="step-package" data-verified={String(pkg.verified)}>
+      <p className={`flex items-start gap-1.5 font-medium ${tone}`}>
+        <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>
+          Source: {pkg.source}{where ? ` · ${where}` : ""}
+          {pkg.verified === true ? " (verified)" : pkg.verified === false ? " (not a verified source)" : " (couldn't be checked)"}
+        </span>
+      </p>
+      {pkg.originUrl && pkg.originUrl !== where && <p className="mt-0.5 break-all font-mono text-xs text-slate-500">{pkg.originUrl}</p>}
+      {pkg.sourceProblem && <p className="mt-1 text-rose-800">{pkg.sourceProblem}</p>}
+      {pkg.unavailable && <p className="mt-1 text-slate-600">{pkg.unavailable}</p>}
+      {(pkg.version || pkg.license || pkg.publisher) && (
+        <p className="mt-1 text-xs text-slate-600">{[pkg.version && `version ${pkg.version}`, pkg.license && `licence ${pkg.license}`, pkg.publisher && `publisher ${pkg.publisher}`].filter(Boolean).join(" · ")}</p>
+      )}
+      {pkg.permissions && (
+        <div className="mt-2">
+          <p className="font-medium text-slate-800">Permissions{pkg.broadPermissions ? <span className="ml-2 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900">reaches outside its sandbox</span> : null}</p>
+          {pkg.permissions.length ? (
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-slate-700" data-testid="step-permissions">{pkg.permissions.map((item) => <li key={item}>{item}</li>)}</ul>
+          ) : <p className="mt-1 text-slate-600">None beyond its own sandbox.</p>}
+        </div>
+      )}
+      {!pkg.permissions && pkg.permissionsNote && <p className="mt-1 text-slate-700">{pkg.permissionsNote}</p>}
+    </div>
+  );
+}
+
 function StepItem({ step, index, onOpenRobots }: { step: PlanStep; index: number; onOpenRobots?: () => void }) {
   const handed = isHandedToRobots(step);
   const params = Object.entries(step.params);
@@ -179,6 +213,7 @@ function StepItem({ step, index, onOpenRobots }: { step: PlanStep; index: number
           {params.map(([key, value]) => <div key={key} className="flex gap-1"><dt className="text-slate-500">{humanize(key)}:</dt><dd className="break-all font-mono text-slate-800">{Array.isArray(value) && value.every((item) => typeof item !== "object") ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value)}</dd></div>)}
         </dl>
       )}
+      {step.package && <PackageDetails pkg={step.package} />}
       {step.decision?.reason && !handed && <p className="mt-2 text-sm text-slate-600"><span className="font-medium text-slate-700">Rule: </span>{step.decision.reason}</p>}
       {needsPassword(step) && (
         <p className="mt-2 flex items-start gap-1.5 text-sm text-amber-900" data-testid="needs-password"><KeyRound className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />Needs your administrator password. The system asks for it in its own dialog when this step runs; HANNAH never sees it.</p>
@@ -211,7 +246,7 @@ type PlanViewProps = {
 export function PlanView({ plan, phase, onApprove, onCancel, onOpenRobots }: PlanViewProps) {
   const description = describePlan(plan);
   const finished = phase === "finished" || description.finished;
-  const source = plan.source.startsWith("model:") ? `Planned with ${plan.source.slice(6)}` : "Planned by HANNAH OS's rules";
+  const source = plan.source.startsWith("model:") ? `Planned with ${plan.source.slice(6)}` : plan.source === "app" ? "Asked for on the Apps screen" : "Planned by HANNAH OS's rules";
   return (
     <section className={card} aria-labelledby="plan-heading" data-testid="plan" data-plan-hash={plan.hash}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -294,7 +329,7 @@ export function PlanView({ plan, phase, onApprove, onCancel, onOpenRobots }: Pla
 
 // ---------- panels ----------
 
-function useLoad<T>(load: () => Promise<T>) {
+export function useLoad<T>(load: () => Promise<T>) {
   const [state, setState] = useState<{ loading: boolean; data?: T; error?: string }>({ loading: true });
   const run = useCallback(async () => {
     setState((current) => ({ ...current, loading: true, error: undefined }));
@@ -308,11 +343,11 @@ function useLoad<T>(load: () => Promise<T>) {
   return { ...state, reload: run };
 }
 
-function Loading({ what }: { what: string }) {
+export function Loading({ what }: { what: string }) {
   return <p className="flex items-center gap-2 text-sm text-slate-500" role="status"><LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />Asking HANNAH OS for {what}…</p>;
 }
 
-function LoadError({ text, onRetry }: { text: string; onRetry: () => void }) {
+export function LoadError({ text, onRetry }: { text: string; onRetry: () => void }) {
   return (
     <div className="space-y-2" role="alert">
       <Notice tone="rose">{text}</Notice>
@@ -492,40 +527,6 @@ function DevicesPanel() {
           </ul>
         </section>
       ))}
-    </div>
-  );
-}
-
-const SOURCE_LABEL: Record<string, string> = { deb: "Debian packages", snap: "Snaps", flatpak: "Flatpaks", desktop: "Desktop entries", other: "Other" };
-
-function AppsPanel() {
-  const { data, error, reload } = useLoad(HannahOS.apps);
-  if (error) return <LoadError text={error} onRetry={() => void reload()} />;
-  if (data === undefined) return <Loading what="the installed apps" />;
-  const apps = listFrom(data, "apps", "applications");
-  const skills = listFrom(data, "skills");
-  return (
-    <div className="space-y-4">
-      {!apps.length && <Notice>HANNAH OS didn't find any installed applications.</Notice>}
-      {groupBy(apps, "source").map(([source, items]) => (
-        <details key={source} className={card} open={items.length <= 30}>
-          <summary className="cursor-pointer text-base font-semibold text-slate-900"><h3 className="inline">{SOURCE_LABEL[source] ?? source}</h3> <span className="text-sm font-normal text-slate-500">({items.length})</span></summary>
-          <ul className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-2 lg:grid-cols-3">
-            {items.map((app, index) => (
-              <li key={`${String(app.id ?? app.name)}-${index}`} className="min-w-0">
-                <span className="block truncate text-slate-900">{String(app.name ?? app.id ?? "Unnamed")}</span>
-                {(app.version || app.id) ? <span className="block truncate font-mono text-xs text-slate-500">{[app.id, app.version].filter(Boolean).map(String).join(" · ")}</span> : null}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ))}
-      <section className={card} aria-labelledby="system-skills">
-        <h3 id="system-skills" className="flex items-center gap-2 text-base font-semibold text-slate-900"><Sparkles className="h-4 w-4 text-slate-500" aria-hidden="true" />HANNAH skills</h3>
-        {skills.length ? (
-          <ul className="mt-2 space-y-1.5 text-sm">{skills.map((skill, index) => <li key={`${String(skill.id ?? skill.name)}-${index}`}><span className="font-medium text-slate-900">{String(skill.name ?? skill.id)}</span>{skill.description ? <span className="text-slate-600"> — {String(skill.description)}</span> : null}</li>)}</ul>
-        ) : <p className="mt-2 text-sm text-slate-500">No HANNAH skills are installed on this computer.</p>}
-      </section>
     </div>
   );
 }
@@ -732,7 +733,7 @@ export default function SystemPage({ onOpenRobots }: { onOpenRobots?: () => void
             {tab === "ask" && <PanelBoundary name="Ask"><AskPanel focusSignal={focusSignal} prefill={prefill} onOpenRobots={onOpenRobots} /></PanelBoundary>}
             {tab === "overview" && <PanelBoundary name="Overview"><OverviewPanel /></PanelBoundary>}
             {tab === "devices" && <PanelBoundary name="Devices"><DevicesPanel /></PanelBoundary>}
-            {tab === "apps" && <PanelBoundary name="Apps"><AppsPanel /></PanelBoundary>}
+            {tab === "apps" && <PanelBoundary name="Apps"><AppManager onOpenRobots={onOpenRobots} /></PanelBoundary>}
             {tab === "ai" && <PanelBoundary name="AI settings"><AISettingsPanel /></PanelBoundary>}
             {tab === "memory" && <PanelBoundary name="Memory"><MemoryPanel /></PanelBoundary>}
           </div>

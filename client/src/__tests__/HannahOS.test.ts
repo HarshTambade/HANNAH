@@ -9,7 +9,7 @@ import { IntelligenceClient, intelligenceSocketPath, RpcConnection } from "../..
 import SystemPage, { notMeasurable, PlanView, SYSTEM_EXAMPLES, UnavailableNotice, ValueView } from "../components/SystemPage";
 import {
   describePlan, formatValue, groupBy, HannahOS, HannahOSError, isHandedToRobots, listFrom, needsPassword, normalizeHello, normalizePlan,
-  RISK_MEANING, riskLabel, stepOutcome, type HannahOSBridge,
+  RISK_MEANING, riskLabel, stepOutcome, webAddress, type HannahOSBridge,
 } from "../services/HannahOS";
 import { encodeRequest, INTELLIGENCE_METHOD_NAMES, LineDecoder, MAX_LINE_BYTES, parseAnswer, utf8Length, validateCall } from "../services/hannahOSProtocol";
 
@@ -313,5 +313,170 @@ describe("This computer screen", () => {
   it("renders unknown values without inventing them", () => {
     expect(render(createElement(ValueView, { value: null }))).toContain("not measurable");
     expect(render(createElement(ValueView, { value: [] }))).toContain("none");
+  });
+});
+
+// ---------- applications (apps.info, apps.search, apps.plan) and the reserved methods ----------
+
+/** An install step as hannah_os/intelligence/pipeline.py view() sends it, with the package apps.info described. */
+function installPlan(over: Record<string, unknown> = {}) {
+  return rawPlan({
+    request: "apps install flatpak org.gimp.GIMP", understood: "Install org.gimp.GIMP (flatpak).", source: "app", inspected: [],
+    steps: [{
+      action: "apps.install", params: { source: "flatpak", id: "org.gimp.GIMP" }, why: "Installs org.gimp.GIMP from flatpak. Source: flatpak, flathub (verified).",
+      risk: "privileged", decision: { allowed: true, needsConfirmation: true, polkitAction: "org.hannah.os.privileged", reason: "Needs an administrator." },
+      status: "proposed", result: null, verification: null, error: null,
+      package: { source: "flatpak", id: "org.gimp.GIMP", name: "GNU Image Manipulation Program", version: "3.0.6", origin: "flathub",
+        originUrl: "https://dl.flathub.org/repo/", verified: true, sourceProblem: null, publisher: null, license: "GPL-3.0+",
+        permissions: ["Can read and change all your files and most of the system.", "Uses the network."], broadPermissions: true, permissionsNote: null },
+    }],
+    ...over,
+  });
+}
+
+describe("HANNAH OS applications protocol", () => {
+  it("allows the apps and reserved methods, and nothing like a direct run", () => {
+    for (const method of ["apps.info", "apps.search", "apps.plan", "search.query", "memory.update", "memory.kinds", "memory.set_kind_enabled",
+      "assistant.pause", "assistant.status", "context.status", "context.set"]) {
+      expect(INTELLIGENCE_METHOD_NAMES).toContain(method);
+    }
+    expect(validateCall("apps.install", { source: "apt", id: "vlc" }).ok).toBe(false);
+    expect(validateCall("apps.launch", { desktop_id: "vlc.desktop" }).ok).toBe(false);
+  });
+
+  it("checks package ids per source and refuses injected ones", () => {
+    expect(validateCall("apps.info", { source: "flatpak", id: "org.gimp.GIMP" })).toEqual({ ok: true, params: { source: "flatpak", id: "org.gimp.GIMP" } });
+    expect(validateCall("apps.info", { source: "deb", id: "vlc" }).ok).toBe(true);
+    for (const id of ["vlc; rm -rf ~", "$(reboot)", "-o", "--allow-unauthenticated", "vlc|sh", "../etc/passwd", "VLC"]) {
+      expect(validateCall("apps.info", { source: "apt", id }).ok, id).toBe(false);
+    }
+    expect(validateCall("apps.info", { source: "flatpak", id: "gimp" }).ok).toBe(false);
+    expect(validateCall("apps.info", { source: "snap", id: "a--b" }).ok).toBe(false);
+    expect(validateCall("apps.info", { source: "pip", id: "requests" }).ok).toBe(false);
+    expect(validateCall("apps.info", { source: "apt", id: "vlc", remote: "ppa" }).ok).toBe(false);
+    expect(validateCall("apps.search", { query: "video editor" }).ok).toBe(true);
+    expect(validateCall("apps.search", { query: "-o APT::x" }).ok).toBe(false);
+    expect(validateCall("apps.search", { query: "vlc", source: "pip" }).ok).toBe(false);
+  });
+
+  it("checks each apps.plan op's parameters", () => {
+    expect(validateCall("apps.plan", { op: "launch", desktop_id: "org.gnome.TextEditor.desktop" }).ok).toBe(true);
+    expect(validateCall("apps.plan", { op: "install", source: "flatpak", id: "org.gimp.GIMP" }).ok).toBe(true);
+    expect(validateCall("apps.plan", { op: "update" }).ok).toBe(true);
+    expect(validateCall("apps.plan", { op: "update", source: "snap" }).ok).toBe(true);
+    const refused: Array<Record<string, unknown>> = [
+      { op: "launch" }, { op: "launch", desktop_id: "../vlc.desktop" }, { op: "launch", desktop_id: "vlc.desktop", exec: "sh" },
+      { op: "launch", desktop_id: "vlc.desktop", source: "apt" }, { op: "launch", desktop_id: "/usr/share/applications/vlc.desktop" },
+      { op: "install", source: "apt" }, { op: "install", source: "apt", id: "vlc;reboot" }, { op: "remove", desktop_id: "vlc.desktop", source: "apt", id: "vlc" },
+      { op: "update", id: "vlc" }, { op: "update", source: "deb" }, { op: "run", command: "sh" },
+    ];
+    for (const params of refused) expect(validateCall("apps.plan", params).ok, JSON.stringify(params)).toBe(false);
+  });
+
+  it("checks the reserved methods' parameters", () => {
+    expect(validateCall("search.query", { text: "rover notes", kinds: ["files", "files", "apps"], limit: 20 })).toEqual({ ok: true, params: { text: "rover notes", kinds: ["files", "apps"], limit: 20 } });
+    expect(validateCall("search.query", { text: "x", kinds: ["../etc"] }).ok).toBe(false);
+    expect(validateCall("search.query", { text: "x", uid: 0 }).ok).toBe(false);
+    expect(validateCall("memory.update", { id: 3 }).ok).toBe(false);
+    expect(validateCall("memory.update", { id: 3, text: "likes green tea" }).ok).toBe(true);
+    expect(validateCall("memory.set_kind_enabled", { kind: "activity", enabled: "no" }).ok).toBe(false);
+    expect(validateCall("memory.set_kind_enabled", { kind: "activity", enabled: false }).ok).toBe(true);
+    expect(validateCall("assistant.pause", { paused: true }).ok).toBe(true);
+    expect(validateCall("context.set", { enabled: true, sources: ["window", "project"] }).ok).toBe(true);
+    expect(validateCall("context.set", { sources: ["window"] }).ok).toBe(false);
+  });
+});
+
+describe("HannahOS applications", () => {
+  function fakeBridge(answers: Record<string, unknown>) {
+    const call = vi.fn(async (method: string, _params?: Record<string, unknown>) => ({ ok: true as const, result: answers[method] }));
+    vi.stubGlobal("window", { hannahOS: { available: async () => true, call } satisfies HannahOSBridge });
+    return call;
+  }
+
+  it("reads one package and keeps unknown values unknown", async () => {
+    const call = fakeBridge({ "apps.info": { source: "flatpak", id: "org.gimp.GIMP", name: "GIMP", installed: false, verified: false, origin: "flathub",
+      sourceProblem: "The Flatpak remote 'flathub' on this computer points to https://flathub.example.net/repo/.", installedSizeBytes: null,
+      permissions: { summary: ["Can use every device."], broad: true, devices: ["all"] }, desktopEntries: [], unknown: ["homepage"], errors: {} } });
+    const info = await HannahOS.appInfo("flatpak", "org.gimp.GIMP");
+    expect(call).toHaveBeenLastCalledWith("apps.info", { source: "flatpak", id: "org.gimp.GIMP" });
+    expect(info).toMatchObject({ verified: false, broadPermissions: true, permissions: ["Can use every device."], installedSizeBytes: null, homepage: null, unknown: ["homepage"] });
+    await expect(HannahOS.appInfo("apt", "vlc; reboot")).rejects.toMatchObject({ code: "invalid-params" });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats a package homepage as a link only when it is a web address", () => {
+    expect(webAddress("https://www.videolan.org/vlc/")).toBe("https://www.videolan.org/vlc/");
+    expect(webAddress("http://example.org")).toBe("http://example.org");
+    expect(webAddress("javascript:alert(1)")).toBeNull();
+    expect(webAddress("JaVaScRiPt:alert(1)")).toBeNull();
+    expect(webAddress("data:text/html,hi")).toBeNull();
+    expect(webAddress("file:///etc/passwd")).toBeNull();
+    expect(webAddress(null)).toBeNull();
+  });
+
+  it("lists installed apps from apps.list's real shape, deb as apt, without base snaps", async () => {
+    fakeBridge({ "apps.list": { apps: {
+      deb: [{ source: "deb", id: "vlc", version: "3.0.21" }], snap: [{ source: "snap", id: "core24", kind: "base" }, { source: "snap", id: "firefox", title: "firefox" }],
+      flatpak: [], desktop: [{ id: "vlc.desktop", name: "VLC media player", source: "deb", package: "vlc" }, { id: "helper.desktop", name: "Helper", no_display: true }],
+      unavailable: { flatpak: "flatpak isn't installed" },
+    }, skills: { skills: [{ id: "weather", name: "Weather" }] } } });
+    const catalog = await HannahOS.appCatalog();
+    expect(catalog.installed).toEqual([
+      { source: "apt", id: "vlc", name: "VLC media player", version: "3.0.21", desktopIds: ["vlc.desktop"] },
+      { source: "snap", id: "firefox", name: "firefox", version: null, desktopIds: [] },
+    ]);
+    expect(catalog.launchable.map((app) => app.desktopId)).toEqual(["vlc.desktop"]);
+    expect(catalog.unavailable).toEqual({ flatpak: "flatpak isn't installed" });
+    expect(catalog.skills[0].name).toBe("Weather");
+  });
+
+  it("searches and makes plans that run only through approve", async () => {
+    const call = fakeBridge({ "apps.search": { results: [{ source: "flatpak", id: "org.videolan.VLC", name: "VLC", summary: "Media player" }, { source: "pip", id: "x" }], unavailable: { snap: "snapd isn't installed" } },
+      "apps.plan": installPlan() });
+    const found = await HannahOS.searchApps("vlc", "flatpak");
+    expect(call).toHaveBeenLastCalledWith("apps.search", { query: "vlc", source: "flatpak" });
+    expect(found.results.map((item) => item.id)).toEqual(["org.videolan.VLC"]);
+    const plan = await HannahOS.planApp({ op: "install", source: "flatpak", id: "org.gimp.GIMP" });
+    expect(call).toHaveBeenLastCalledWith("apps.plan", { op: "install", source: "flatpak", id: "org.gimp.GIMP" });
+    expect(plan.steps[0].package).toMatchObject({ source: "flatpak", origin: "flathub", verified: true, broadPermissions: true });
+    expect(call.mock.calls.map(([method]) => method)).not.toContain("intelligence.approve");
+    await expect(HannahOS.planApp({ op: "launch", desktop_id: "vlc.desktop; sh" })).rejects.toMatchObject({ code: "invalid-params" });
+  });
+});
+
+describe("The Apps screen", () => {
+  const render = (element: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(element);
+
+  it("shows the source and permissions on an install step before approval", () => {
+    const html = render(createElement(PlanView, { plan: normalizePlan(installPlan()), phase: "planned" }));
+    expect(html).toContain('data-testid="step-package"');
+    expect(html).toContain('data-verified="true"');
+    expect(html).toContain("Source: flatpak · flathub (verified)");
+    expect(html).toContain("Can read and change all your files and most of the system.");
+    expect(html).toContain("reaches outside its sandbox");
+    expect(html).toContain("Asked for on the Apps screen");
+    expect(html).toContain("Approve and run");
+  });
+
+  it("says plainly when a source isn't verified or couldn't be checked", () => {
+    const base = installPlan();
+    const step = (base.steps as Array<Record<string, unknown>>)[0];
+    const refused = normalizePlan({ ...base, steps: [{ ...step, status: "refused", error: { code: "refused", message: "would come from a PPA" },
+      package: { source: "apt", id: "obs-studio", verified: false, origin: null, originUrl: "https://ppa.launchpadcontent.net/obsproject/obs-studio/ubuntu", sourceProblem: "obs-studio would come from a PPA.", permissions: null, permissionsNote: "Debian packages aren't sandboxed." } }] });
+    const html = render(createElement(PlanView, { plan: refused, phase: "planned" }));
+    expect(html).toContain("(not a verified source)");
+    expect(html).toContain("obs-studio would come from a PPA.");
+    expect(html).toContain("Debian packages aren&#x27;t sandboxed.");
+    const unknown = normalizePlan({ ...base, steps: [{ ...step, package: { source: "snap", id: "vlc", verified: null, unavailable: "Its source and permissions couldn't be read: no broker" } }] });
+    expect(render(createElement(PlanView, { plan: unknown, phase: "planned" }))).toContain("(couldn&#x27;t be checked)");
+  });
+
+  it("replaces the read-only list: the Apps tab is the app manager", async () => {
+    const { default: AppManager } = await import("../components/system/AppManager");
+    vi.stubGlobal("window", { hannahOS: { available: async () => true, call: async () => ({ ok: true, result: null }) } });
+    const html = render(createElement(AppManager));
+    expect(html).toContain("Find an app");
+    expect(html).toContain("Asking HANNAH OS for the installed apps");
   });
 });
