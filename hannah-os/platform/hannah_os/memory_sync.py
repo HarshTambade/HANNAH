@@ -5,7 +5,7 @@ The `memory` section of the Intelligence configuration (intelligence/config.py):
     {"intelligence": {"memory": {
         "storage": "local",                       local | private | cloud | hybrid
         "exportPath": "/home/me/Backups/hannah",  private: a folder, or a file ending in .sqlite or .db
-        "server": {"endpoint": "https://hannah.example.com", "token": "<account API key>"},
+        "server": {"endpoint": "https://hannah.example.com", "token": {"keyring": "hannah-account"}},
         "autoSync": true
     }}}
 
@@ -17,10 +17,16 @@ private  local, plus a copy you choose: a folder gets hannah-memory.json (the
          over the network.
 cloud    local, plus an end-to-end encrypted copy on the HANNAH server's
          /api/sync/memory (server/cloud-sync.js): every memory kind.
-hybrid   like cloud, but only preferences, projects, applications, workflows
-         and agent memories, and only those with no data about this computer
-         (usernames, hostname, paths, addresses, serial numbers). Activity,
-         device and system memories stay here.
+hybrid   like cloud, but only preferences, projects, tasks, knowledge,
+         applications, workflows and agent memories, and only those with no
+         data about this computer (usernames, hostname, paths, addresses,
+         serial numbers). Personal, conversation-summary, activity, device and
+         system memories stay here.
+
+The server token is the account API key. Keep it in the OS keyring
+(`hannah-os secret set hannah-account`, vault.py) and write
+{"keyring": "hannah-account"} as the token; a plain string still works but is
+logged as deprecated (intelligence/config.py).
 
 Nothing is ever synced unless storage is cloud or hybrid and a server is set.
 
@@ -51,8 +57,9 @@ refused with a message saying to install it; there is no weaker fallback.
 local and private storage never need it.
 
 A sync pulls the server copy, decrypts and merges it (new memories are added,
-forgotten ones are forgotten here too; memory.Memory.apply_remote), then
-uploads the merged set. A blob that doesn't decrypt with this device's
+forgotten ones are forgotten here too, a correction newer than this copy's
+replaces the text, and a forgotten uid never comes back;
+memory.Memory.apply_remote), then uploads the merged set. A blob that doesn't decrypt with this device's
 passphrase is never overwritten.
 """
 from __future__ import annotations
@@ -75,7 +82,7 @@ from .memory import Memory
 log = logging.getLogger("hannah_os.memory_sync")
 
 STORAGE_MODES = ("local", "private", "cloud", "hybrid")
-HYBRID_KINDS = ("preference", "project", "application", "workflow", "agent")
+HYBRID_KINDS = ("preference", "project", "task", "knowledge", "application", "workflow", "agent")
 ALGORITHM = "AES-256-GCM"
 KDF = "PBKDF2-SHA-256"
 ITERATIONS = 310_000                      # the client's ITERATIONS
@@ -184,10 +191,17 @@ def load_passphrase(path: str, create: bool = True) -> Optional[str]:
 
 # --- the storage setting ---------------------------------------------------------------
 
-def settings(config: Optional[dict]) -> dict:
+def settings(config: Optional[dict], vault=None) -> dict:
     section = (config or {}).get("memory") or {}
     out = {"storage": section.get("storage") or "local", "exportPath": section.get("exportPath"),
            "server": dict(section.get("server") or {}), "autoSync": section.get("autoSync", True) is not False}
+    if out["storage"] in ("cloud", "hybrid") and isinstance(out["server"].get("token"), dict):
+        # Not resolved by intelligence.config.load (a config dict built elsewhere): look it up in the keyring now.
+        from .intelligence.config import resolve_token
+        token, problem = resolve_token(out["server"]["token"], "intelligence.memory.server.token", vault)
+        out["server"]["token"] = token
+        if problem:
+            out["server"]["tokenProblem"] = problem
     if out["storage"] not in STORAGE_MODES:
         raise SyncError(f"memory.storage must be one of {', '.join(STORAGE_MODES)}")
     return out
@@ -213,9 +227,9 @@ class MemoryStorage:
     """The storage mode for one user's Memory: exports, and the encrypted server sync."""
 
     def __init__(self, memory: Memory, config: Optional[dict] = None, redactor=None, key_path: Optional[str] = None,
-                 opener: Optional[Callable[..., Any]] = None, timeout: float = 15.0, cipher=None):
+                 opener: Optional[Callable[..., Any]] = None, timeout: float = 15.0, cipher=None, vault=None):
         self.memory = memory
-        self.config = settings(config)
+        self.config = settings(config, vault)
         self.redactor = redactor
         self.key_path = key_path or default_key_path()
         self.opener = opener or urllib.request.urlopen
@@ -254,6 +268,8 @@ class MemoryStorage:
                 passphrase = load_passphrase(self.key_path, create=False)
             except SyncError as error:
                 out["problem"] = str(error)
+            if server.get("tokenProblem"):
+                out["problem"] = server["tokenProblem"]
             out["encryption"] = f"{ALGORITHM}, {KDF} ({ITERATIONS} iterations)"
             out["syncId"] = self._sync_id(passphrase) if passphrase else None
             out["passphrasePath"] = self.key_path
@@ -336,6 +352,8 @@ class MemoryStorage:
     def _sync_server(self) -> dict:
         cipher = self.cipher()       # refused before anything else when cryptography isn't installed
         base = _check_endpoint(self.config["server"].get("endpoint"))
+        if self.config["server"].get("tokenProblem"):
+            raise SyncError(self.config["server"]["tokenProblem"])
         passphrase = load_passphrase(self.key_path, create=True)
         for attempt in range(2):
             result = self._round(base, passphrase, cipher)
@@ -366,7 +384,7 @@ class MemoryStorage:
         elif status != 404:
             raise SyncError(f"The HANNAH server answered {status} when reading the memory copy: {payload.get('error', '')}".rstrip(": "))
         state = self.memory.sync_state()
-        shared = [{k: item[k] for k in ("uid", "workspace", "kind", "text", "source", "created", "meta")}
+        shared = [{k: item[k] for k in ("uid", "workspace", "kind", "text", "source", "created", "updated", "meta")}
                   for item in state["memories"] if self._shareable(item)]
         envelope = encrypt(passphrase, {"version": 1, "memories": shared, "forgotten": state["forgotten"]}, cipher=cipher)
         blob = json.dumps(envelope, separators=(",", ":"))
@@ -379,12 +397,12 @@ class MemoryStorage:
         if status != 200:
             raise SyncError(f"The HANNAH server answered {status} when saving the memory copy: {payload.get('error', '')}".rstrip(": "))
         return {"storage": self.mode, "synced": True, "syncId": ident, "pulled": merged["added"], "removed": merged["removed"],
-                "skipped": merged["skipped"], "pushed": len(shared), "version": payload.get("version", version)}
+                "updated": merged.get("updated", 0), "skipped": merged["skipped"], "pushed": len(shared), "version": payload.get("version", version)}
 
     # --- after a change -----------------------------------------------------------------
 
     def changed(self) -> None:
-        """Keep the copy current after a memory was added or forgotten (never for local)."""
+        """Keep the copy current after a memory was added, corrected or forgotten (never for local)."""
         if self.mode == "local" or not self.config["autoSync"]:
             return
         if self.mode == "private":
