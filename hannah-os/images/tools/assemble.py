@@ -402,8 +402,10 @@ def assemble(*, edition_id: str, board_id: str, version: str, project_dir: Path,
     (project_dir / "mkosi.repart").mkdir()
     for conf in sorted((board_dir / "mkosi.repart").glob("*.conf")):
         (project_dir / "mkosi.repart" / conf.name).write_text(substitute(conf.read_text(encoding="utf-8"), sizes), encoding="utf-8")
-    if (board_dir / "mkosi.skeleton").is_dir():
-        shutil.copytree(board_dir / "mkosi.skeleton", project_dir / "mkosi.skeleton")
+    # The skeleton is laid down before any package installs: the common one, then the board's on top.
+    for skeleton in (common / "mkosi.skeleton", board_dir / "mkosi.skeleton"):
+        if skeleton.is_dir():
+            shutil.copytree(skeleton, project_dir / "mkosi.skeleton", dirs_exist_ok=True)
     if (board_dir / "postinst.chroot").is_file():
         postinsts.append((f"90-board-{board_id}", board_dir / "postinst.chroot"))
     for name, path in postinsts:

@@ -849,3 +849,12 @@ def test_initrd_carries_only_boot_drivers():
     include = common.split("KernelModulesInitrdInclude=", 1)[1]
     for needed in ("/virtio", "/drivers/nvme/", "/drivers/ata/", "/drivers/mmc/", "/fs/ext4/", "/fs/fat/"):
         assert needed in include, needed
+
+
+def test_the_skeleton_has_the_manual_directory_before_packages_install(tmp_path, platform):
+    # WithDocs=no means dpkg never makes /usr/share/man/man1, and openjdk's update-alternatives then fails the
+    # developer image's whole install (CI, 2026-12-01). The common skeleton makes it; a board's skeleton adds to it.
+    for board in ("uefi-x86-64", "rpi"):
+        project = Path(assembled(tmp_path / board, platform, "iot", board)["project"])
+        assert (project / "mkosi.skeleton/usr/share/man/man1").is_dir()
+    assert (project / "mkosi.skeleton/boot/firmware/README").is_file()

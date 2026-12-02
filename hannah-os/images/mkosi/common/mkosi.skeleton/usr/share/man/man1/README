@@ -1,0 +1,4 @@
+WithDocs=no keeps manual pages out of the image, so dpkg never creates this
+directory. Some packages (openjdk among them) register a man page with
+update-alternatives, which fails when the directory is missing, and the whole
+package install stops. It exists so those installs succeed; it stays empty.
