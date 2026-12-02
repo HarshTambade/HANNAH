@@ -114,7 +114,7 @@ export default function VoiceSettingsPanel() {
           <p className="mt-1.5 text-xs leading-5 text-slate-500">Hinglish: Hindi and English mixed, in Latin script. Device recognition listens as Indian English (en-IN); Whisper detects the language itself with a Hinglish hint. HANNAH speaks with an Indian English voice, or a Hindi one if that's all that's installed.</p>
         )}
         {language !== "en-US" && (
-          <p className="mt-1.5 text-xs leading-5 text-slate-500">This changes how HANNAH listens and which voice speaks. It doesn't tell the AI which language to answer in; it usually answers in the language you write or speak, and you can ask it to reply in {language === "hi-Latn" ? "Hinglish" : "this language"}.</p>
+          <p className="mt-1.5 text-xs leading-5 text-slate-500">This changes how HANNAH listens and which voice speaks{language === "hi-Latn" ? ", and HANNAH answers in Hinglish unless you write in another language" : ". The AI answers in the language you write or speak; you can ask it to reply in this language"}.</p>
         )}
       </fieldset>
 

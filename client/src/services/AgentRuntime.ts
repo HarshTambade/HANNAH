@@ -1,3 +1,4 @@
+import { readSpeechLanguage, withReplyLanguage } from "./voiceStyle";
 import { projectGuidance } from "./Projects";
 import type { ChatMessage, Emotion, InferenceMode } from "../types";
 import { executeHANNAHTool, getDeviceTools, type HANNAHTool } from "./DeviceTools";
@@ -277,7 +278,8 @@ async function runAgentLoop(options: AgentTurnOptions, runId: string): Promise<A
     : selectToolsForRequest(allTools, request, { preferred: profileTools.length < allTools.length ? profileTools : [], required: [...(documentsMatch(request) ? ["knowledge_search"] : []), ...MarketplaceService.getAgentTools(), ...attachmentTools()] });
   const marketplaceItemIds = MarketplaceService.getActivePackageIds();
   const marketplaceInstructions = MarketplaceService.getRuntimeInstructions();
-  const personalization = DynamicFewShotInjector.context();
+  // Hinglish mode tells the AI to answer in Hinglish too (voiceStyle.replyLanguageHint).
+  const personalization = withReplyLanguage(DynamicFewShotInjector.context(), readSpeechLanguage());
   const personalizationBlock = DynamicFewShotInjector.promptBlock(personalization);
   let memoryToolsLoaded = false;
   const conversation: AgentMessage[] = withUnansweredMarked(options.messages
@@ -292,7 +294,8 @@ async function runAgentLoop(options: AgentTurnOptions, runId: string): Promise<A
   // (the server keeps Private on self-hosted providers).
   const memoryQuery = options.messages.filter((message) => message.role === "user").slice(-2).map((message) => message.content).join("\n").slice(0, 1000);
   const routing = readRoutingPreferences();
-  const privateRouting = options.model === "auto" && (routing.mode === "private" || (routing.mode === "custom" && routing.localOnly));
+  // Local only and Offline are stricter than Private (the server keeps them on its own machine), so they qualify too.
+  const privateRouting = options.model === "auto" && (routing.mode === "private" || routing.mode === "local" || routing.mode === "offline" || (routing.mode === "custom" && routing.localOnly));
   const memorySelections = new Map<boolean, string[]>();
   const memoriesFor = (mode: InferenceMode) => {
     const allowSensitive = mode === "ollama" || (mode === "cloud" && privateRouting);

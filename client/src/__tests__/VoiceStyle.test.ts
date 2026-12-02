@@ -203,3 +203,18 @@ describe("the speech language is one setting across open screens", () => {
     }
   });
 });
+
+describe("the reply language", () => {
+  it("asks for Hinglish answers only in Hinglish mode, on top of the observed style", async () => {
+    const { replyLanguageHint, withReplyLanguage } = await import("../services/voiceStyle");
+    expect(replyLanguageHint("hi-Latn")).toMatch(/^Reply in Hinglish/);
+    for (const language of ["en-US", "hi-IN", "mr-IN"] as const) expect(replyLanguageHint(language)).toBe("");
+    expect(withReplyLanguage(undefined, "en-US")).toBeUndefined();
+    expect(withReplyLanguage(undefined, "hi-Latn")).toEqual({ summary: replyLanguageHint("hi-Latn"), examples: [] });
+    const observed = { summary: "Observed preferences: prefers concise answers.", examples: [{ prompt: "hi", response: "hello" }] };
+    const combined = withReplyLanguage(observed, "hi-Latn")!;
+    expect(combined.summary).toBe(`${replyLanguageHint("hi-Latn")} ${observed.summary}`);
+    expect(combined.examples).toBe(observed.examples);
+    expect(combined.summary.length, "the server keeps the first 500 characters").toBeLessThan(500);
+  });
+});

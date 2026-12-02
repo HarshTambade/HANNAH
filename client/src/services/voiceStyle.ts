@@ -206,3 +206,24 @@ export function styleSupport(engine: StyleEngine, openaiModel = ""): StyleSuppor
     ? { speed: true, emotion: true, note: `Emotion is sent to OpenAI (${openaiModel}) as a speaking instruction; speed is applied when the audio plays.` }
     : { speed: true, emotion: false, note: `${openaiModel || "This OpenAI model"} doesn't take speaking instructions, so emotion is unavailable; speed is applied when the audio plays.` };
 }
+
+/**
+ * The line the AI gets about which language to answer in, for a speech language that implies one.
+ * Only Hinglish does: someone who speaks Hinglish to HANNAH expects to hear it back. Everything else
+ * leaves the reply language to what the person writes or says.
+ */
+export function replyLanguageHint(language: SpeechLanguage): string {
+  return language === "hi-Latn"
+    ? "Reply in Hinglish (Hindi and English mixed, written in Latin script) unless the user writes in another language."
+    : "";
+}
+
+/** Personalization with the reply-language line added to its summary (the summary reaches the system prompt on every path). */
+export function withReplyLanguage<T extends { summary: string; examples: Array<{ prompt: string; response: string }> }>(
+  personalization: T | undefined, language: SpeechLanguage,
+): T | { summary: string; examples: Array<{ prompt: string; response: string }> } | undefined {
+  const hint = replyLanguageHint(language);
+  if (!hint) return personalization;
+  if (!personalization) return { summary: hint, examples: [] };
+  return { ...personalization, summary: `${hint} ${personalization.summary}` };
+}
