@@ -35,8 +35,6 @@ import time
 from .modbus import EXCEPTIONS, ModbusClient, ModbusError
 
 BAUDS = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200)
-# Linux keeps the line speed in c_cflag too (CBAUD, with BOTHER in CBAUDEX; CIBAUD for input); macOS has none of these.
-SPEED_BITS = getattr(termios, "CBAUD", 0) | getattr(termios, "CBAUDEX", 0) | getattr(termios, "CIBAUD", 0)
 PARITIES = {"none": "N", "even": "E", "odd": "O", "N": "N", "E": "E", "O": "O"}
 # A serial device node: /dev/ttyUSB0, /dev/ttyAMA0, /dev/serial/by-id/usb-FTDI_...-port0, /dev/pts/3 (a test pty).
 PORT_PATH = re.compile(r"^/dev/(?:[A-Za-z0-9_.:+-]+/){0,3}[A-Za-z0-9_.:+-]{1,120}$")
@@ -147,9 +145,6 @@ class SerialPort:
         oflag &= ~termios.OPOST
         lflag &= ~(termios.ECHO | termios.ECHONL | termios.ICANON | termios.ISIG | termios.IEXTEN)
         cflag &= ~(termios.CSIZE | termios.PARENB | termios.PARODD | termios.CSTOPB | getattr(termios, "CRTSCTS", 0))
-        # The speed goes in the speed fields only. A line set before (by us or anyone) can carry speed bits in
-        # c_cflag, BOTHER among them on Linux, and newer C libraries refuse those next to a standard speed (EINVAL).
-        cflag &= ~SPEED_BITS
         cflag |= termios.CS8 | termios.CREAD | termios.CLOCAL
         if self.parity != "N":
             cflag |= termios.PARENB
