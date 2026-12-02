@@ -6,9 +6,25 @@ point HANNAH at it. Paths come from the `voice` section of the Intelligence
 configuration:
 
     {"intelligence": {"voice": {
-        "whisper": {"binary": "/usr/local/bin/whisper-cli", "model": "~/models/ggml-base.en.bin", "language": "auto"},
-        "piper":   {"binary": "/usr/bin/piper", "model": "~/models/en_US-lessac-medium.onnx"}
+        "whisper": {"binary": "/usr/local/bin/whisper-cli", "model": "~/models/ggml-base.bin", "language": "auto",
+                    "models": {"en": "~/models/ggml-base.en.bin"}},
+        "piper":   {"binary": "/usr/bin/piper", "model": "~/models/en_US-lessac-medium.onnx",
+                    "models": {"hi": "~/models/hi_IN-priyamvada-medium.onnx"}}
     }}}
+
+Languages, per request: "en", "hi", "auto", "hinglish" (any other 2-3 letter
+whisper code is passed through).
+- whisper.cpp: `models.<language>` when set, otherwise `model`. An
+  English-only model (*.en.bin) is refused for anything but English, since
+  whisper.cpp would silently ignore the language. "hinglish" runs with
+  `-l auto` and a short Latin-script Hindi/English `--prompt`, so the mix is
+  kept as spoken rather than switched to Devanagari or translated.
+- Piper: `models.<language>` when set; English falls back to `model`, and
+  Hinglish (Latin script) uses `models.hinglish`, then the English voice.
+  Hindi needs its own voice. Piper also needs the voice's config file
+  (<voice>.onnx.json) next to it; a missing voice or config names the file.
+- Speed (0.75-1.5) becomes Piper's --length_scale. Piper has no emotion
+  control, which status() reports.
 
 Without a configured binary, `whisper-cli` (whisper.cpp's current name),
 `whisper-cpp` and `piper` are looked up on PATH. whisper.cpp's older `main`
@@ -32,7 +48,22 @@ from typing import Callable, Optional
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
 MAX_TEXT = 2000
 TIMEOUT = 300.0
-LANGUAGE = r"auto|[a-z]{2,3}"
+LANGUAGE = r"auto|hinglish|[a-z]{2,3}"
+HINGLISH_PROMPT = "Haan, main kal office jaungi. Please remind me ki meeting 5 baje hai, theek hai?"
+MIN_SPEED, MAX_SPEED = 0.75, 1.5
+
+
+def whisper_language(language: str):
+    """A request language as whisper.cpp's (-l value, --prompt or None)."""
+    if language == "hinglish":
+        return "auto", HINGLISH_PROMPT
+    return language, None
+
+
+def clamp_speed(speed) -> float:
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)) or speed != speed:
+        raise VoiceError("speed must be a number from 0.75 to 1.5.", "bad-request")
+    return min(MAX_SPEED, max(MIN_SPEED, float(speed)))
 
 
 class VoiceError(Exception):
@@ -81,13 +112,32 @@ class Voice:
         raise VoiceError(f"{what} isn't installed: none of {', '.join(names)} is on PATH. Install it, or set "
                          f"intelligence.voice.{section}.binary to its path.", "unavailable")
 
-    def _model(self, section: str, what: str) -> str:
-        model = _configured_path(_section(self.config, section).get("model"), f"voice.{section}.model")
+    def _model(self, section: str, what: str, language: Optional[str] = None) -> str:
+        """The model file for a language: voice.<section>.models.<language>, else voice.<section>.model."""
+        config = _section(self.config, section)
+        models = config.get("models") if isinstance(config.get("models"), dict) else {}
+        key, value = f"models.{language}", models.get(language) if language else None
+        if not value and section == "piper" and language == "hinglish":
+            key, value = "models.en", models.get("en")
+        # Whisper's single model covers every language it knows; Piper's single
+        # model is one voice, taken as the English one.
+        if not value and (section == "whisper" or language in (None, "en", "hinglish")):
+            key, value = "model", config.get("model")
+        model = _configured_path(value, f"voice.{section}.{key}")
         if not model:
+            if language and section == "piper":
+                raise VoiceError(f"No {what} for {language} is set; download one and set intelligence.voice.{section}.models.{language} "
+                                 "to its .onnx file.", "unavailable")
             raise VoiceError(f"No {what} model is set; download one and set intelligence.voice.{section}.model to its path.",
                              "unavailable")
         if not os.path.isfile(model):
-            raise VoiceError(f"The {what} model isn't at {model} (intelligence.voice.{section}.model).", "unavailable")
+            raise VoiceError(f"The {what} model isn't at {model} (intelligence.voice.{section}.{key}).", "unavailable")
+        if section == "piper" and not os.path.isfile(model + ".json"):
+            raise VoiceError(f"The {what} config isn't at {model}.json; Piper needs it next to the voice "
+                             f"(intelligence.voice.{section}.{key}).", "unavailable")
+        if section == "whisper" and language not in (None, "en", "auto") and os.path.basename(model).endswith(".en.bin"):
+            raise VoiceError(f"The {what} model {model} is English-only, so it can't transcribe {language}; set "
+                             f"intelligence.voice.whisper.models.{language} (or .model) to a multilingual model.", "unavailable")
         return model
 
     def status(self) -> dict:
@@ -100,6 +150,14 @@ class Voice:
                 out[key] = {"available": True, "binary": binary, "model": model}
             except VoiceError as error:
                 out[key] = {"available": False, "reason": str(error)}
+        languages = {}
+        for language in ("en", "hi", "hinglish"):
+            try:
+                languages[language] = {"available": True, "model": self._model("piper", "Piper voice", language)}
+            except VoiceError as error:
+                languages[language] = {"available": False, "reason": str(error)}
+        out["textToSpeech"]["languages"] = languages
+        out["textToSpeech"]["style"] = {"speed": True, "emotion": False}
         return out
 
     # --- running -------------------------------------------------------------------------
@@ -122,9 +180,9 @@ class Voice:
             raise VoiceError("Give either path (a WAV file) or audio (base64 WAV).", "bad-request")
         language = language or _section(self.config, "whisper").get("language") or "auto"
         if not isinstance(language, str) or not re.fullmatch(LANGUAGE, language):
-            raise VoiceError("language must be auto or a 2-3 letter language code.", "bad-request")
+            raise VoiceError("language must be auto, hinglish or a 2-3 letter language code.", "bad-request")
         binary = self._binary("whisper", ("whisper-cli", "whisper-cpp"), "whisper.cpp")
-        model = self._model("whisper", "whisper.cpp")
+        model = self._model("whisper", "whisper.cpp", language)
         if path is not None:
             if not isinstance(path, str) or not os.path.isabs(path) or "\0" in path:
                 raise VoiceError("path must be an absolute path.", "bad-request")
@@ -148,7 +206,10 @@ class Voice:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(raw)
             base = os.path.join(work, "transcript")
-            argv = [binary, "-m", model, "-f", path, "-l", language, "-nt", "-np", "-otxt", "-of", base]
+            flag, prompt = whisper_language(language)
+            argv = [binary, "-m", model, "-f", path, "-l", flag, "-nt", "-np", "-otxt", "-of", base]
+            if prompt:
+                argv += ["--prompt", prompt]
             done = self._exec(argv, "whisper.cpp")
             try:
                 with open(base + ".txt", encoding="utf-8", errors="replace") as handle:
@@ -160,8 +221,10 @@ class Voice:
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
-    def speak(self, text: str, output: Optional[str] = None) -> dict:
-        """Text to speech as a WAV: base64 in the answer, or written to `output` (an absolute path ending in .wav)."""
+    def speak(self, text: str, output: Optional[str] = None, language: Optional[str] = None, speed=None) -> dict:
+        """Text to speech as a WAV: base64 in the answer, or written to `output` (an absolute path ending in .wav).
+
+        `language` (en, hi, hinglish, ...) picks the voice from voice.piper.models; `speed` (0.75-1.5) sets the pace."""
         if not isinstance(text, str) or not text.strip():
             raise VoiceError("Give the text to speak.", "bad-request")
         if len(text) > MAX_TEXT:
@@ -171,13 +234,19 @@ class Voice:
                 raise VoiceError("output must be an absolute path ending in .wav.", "bad-request")
             if os.path.lexists(output):
                 raise VoiceError(f"{output} already exists; it isn't overwritten.", "bad-request")
+        if language is not None and (not isinstance(language, str) or not re.fullmatch(r"hinglish|[a-z]{2,3}", language)):
+            raise VoiceError("language must be hinglish or a 2-3 letter language code.", "bad-request")
+        length_scale = None if speed is None else round(1 / clamp_speed(speed), 3)
         binary = self._binary("piper", ("piper",), "Piper")
-        model = self._model("piper", "Piper voice")
+        model = self._model("piper", "Piper voice", language)
         work = tempfile.mkdtemp(prefix="hannah-voice-")
         try:
             os.chmod(work, 0o700)
             wav = os.path.join(work, "speech.wav")
-            self._exec([binary, "--model", model, "--output_file", wav], "Piper", stdin=" ".join(text.split()) + "\n")
+            argv = [binary, "--model", model, "--output_file", wav]
+            if length_scale is not None and length_scale != 1:
+                argv += ["--length_scale", str(length_scale)]
+            self._exec(argv, "Piper", stdin=" ".join(text.split()) + "\n")
             try:
                 with open(wav, "rb") as handle:
                     data = handle.read(MAX_AUDIO_BYTES + 1)
@@ -191,7 +260,8 @@ class Voice:
                 fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(data)
-                return {"path": output, "bytes": len(data), "format": "wav", "engine": "piper"}
-            return {"audio": base64.b64encode(data).decode("ascii"), "bytes": len(data), "format": "wav", "engine": "piper"}
+                return {"path": output, "bytes": len(data), "format": "wav", "engine": "piper", "model": os.path.basename(model)}
+            return {"audio": base64.b64encode(data).decode("ascii"), "bytes": len(data), "format": "wav", "engine": "piper",
+                    "model": os.path.basename(model)}
         finally:
             shutil.rmtree(work, ignore_errors=True)

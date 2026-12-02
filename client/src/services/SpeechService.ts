@@ -4,6 +4,7 @@ import type { SpeechLanguage } from "../types";
 import { apiFetch, apiUrl, getAccountHint, getApiAccessToken, getSessionGroqKey } from "./api";
 import { getNetworkStatus } from "./AIService";
 import { chunkForSpeech } from "./SpeakableText";
+import { mithiLanguage, pickVoice, playbackRate, synthesisLocale, systemProsody, voicesForLanguage, type VoiceStyle } from "./voiceStyle";
 
 /**
  * Whether this server offers the Mithi voice to this caller (GET
@@ -49,28 +50,15 @@ let generation = 0;
 /** The server voice's audio element while it plays, so cancel() can stop it too. */
 let currentAudio: HTMLAudioElement | null = null;
 
-const voiceNames: Record<SpeechLanguage, string[]> = {
-  "en-US": ["charvi", "zoe", "ava", "aria", "allison", "samantha", "victoria", "serena", "female", "woman"],
-  "hi-IN": ["charvi", "lekha", "aditi", "neelam", "swara", "female", "woman"],
-  "mr-IN": ["charvi", "aditi", "swara", "lekha", "female", "woman"],
-};
-
-const softVoiceStyle = { pitch: 1.18, rate: 0.84, volume: 0.86 };
-
-function preferredVoice<T extends { name: string }>(voices: T[], language: SpeechLanguage) {
-  for (const term of voiceNames[language]) {
-    const match = voices.find((voice) => voice.name.toLowerCase().includes(term));
-    if (match) return match;
-  }
-  return undefined;
-}
+// Voice choice (warm female voices by name, per language; Hinglish looks at
+// en-IN, then hi-IN, then English) and prosody live in voiceStyle.ts.
 
 /**
  * One piece in the browser. Chrome sometimes stops an utterance and never
  * fires onend; the watchdog (well past the time the piece takes to say)
  * ends the wait so HANNAH isn't stuck "speaking". Exported for tests.
  */
-export function speakInBrowser(text: string, language: SpeechLanguage, voiceName = "", { first = true, watchdogMs }: { first?: boolean; watchdogMs?: number } = {}) {
+export function speakInBrowser(text: string, language: SpeechLanguage, voiceName = "", { first = true, watchdogMs, style }: { first?: boolean; watchdogMs?: number; style?: Partial<VoiceStyle> } = {}) {
   const synthesis = typeof window !== "undefined" ? window.speechSynthesis : undefined;
   if (!synthesis || typeof SpeechSynthesisUtterance === "undefined") {
     throw new Error(`Speech output is unavailable for ${language} on this device.`);
@@ -78,22 +66,13 @@ export function speakInBrowser(text: string, language: SpeechLanguage, voiceName
 
   return new Promise<string>((resolve, reject) => {
     const utterance = new SpeechSynthesisUtterance(text);
-    const prefix = language.split("-")[0].toLowerCase();
-    const voices = synthesis.getVoices();
-    const matchingVoices = voices.filter((voice) => voice.lang.toLowerCase().startsWith(prefix));
-    const softFemaleVoices = matchingVoices.filter((voice) => !/\b(male|david|fred|daniel|james|tom|alex)\b/i.test(voice.name));
-    const chosen = voiceName ? voices.find((candidate) => candidate.name === voiceName) : undefined;
-    const voice = chosen
-      ?? preferredVoice(softFemaleVoices, language)
-      ?? softFemaleVoices.find((candidate) => /\b(female|woman)\b/i.test(candidate.name))
-      ?? softFemaleVoices[0]
-      ?? preferredVoice(matchingVoices, language)
-      ?? matchingVoices[0];
+    const voice = pickVoice(synthesis.getVoices(), language, voiceName);
+    const prosody = systemProsody(style);
     if (voice) utterance.voice = voice;
-    utterance.lang = language;
-    utterance.pitch = softVoiceStyle.pitch;
-    utterance.rate = softVoiceStyle.rate;
-    utterance.volume = softVoiceStyle.volume;
+    utterance.lang = synthesisLocale(language);
+    utterance.pitch = prosody.pitch;
+    utterance.rate = prosody.rate;
+    utterance.volume = prosody.volume;
     const name = voice?.name || `${language} system voice`;
     let settled = false;
     const finish = (done: () => void) => {
@@ -115,12 +94,12 @@ export function speakInBrowser(text: string, language: SpeechLanguage, voiceName
 }
 
 /** Say every piece in the browser, in order, until cancel(). */
-async function speakAllInBrowser(text: string, language: SpeechLanguage, voiceName: string, run: number) {
+async function speakAllInBrowser(text: string, language: SpeechLanguage, voiceName: string, run: number, style?: Partial<VoiceStyle>) {
   let name = `${language} system voice`;
   const pieces = chunkForSpeech(text, 200);
   for (let index = 0; index < pieces.length; index += 1) {
     if (run !== generation) break;
-    name = await speakInBrowser(pieces[index], language, voiceName, { first: index === 0 });
+    name = await speakInBrowser(pieces[index], language, voiceName, { first: index === 0, style });
   }
   return name;
 }
@@ -181,12 +160,12 @@ export async function speakNativeUntilDone(plugin: NativeSpeechPlugin, options: 
 }
 
 /** Play one piece of the server voice to the end (or until cancel() pauses it). */
-async function playServerAudio(blob: Blob) {
+async function playServerAudio(blob: Blob, rate = 0.96) {
   const audioUrl = URL.createObjectURL(blob);
   const audio = new Audio(audioUrl);
   currentAudio = audio;
   try {
-    audio.playbackRate = 0.96;
+    audio.playbackRate = rate;
     await new Promise<void>((resolve, reject) => {
       audio.onended = () => resolve();
       audio.onpause = () => resolve();
@@ -210,6 +189,8 @@ export type SpeakOptions = {
   systemOnly?: boolean;
   /** A specific installed voice, by name. */
   voiceName?: string;
+  /** Speed and emotion (voiceStyle.ts); HANNAH's warm voice at normal speed when left out. */
+  style?: Partial<VoiceStyle>;
 };
 
 export class SpeechService {
@@ -227,13 +208,13 @@ export class SpeechService {
           const response = await apiFetch(apiUrl("/api/tts"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: piece, language }),
+            body: JSON.stringify({ text: piece, language: mithiLanguage(language) }),
             signal: AbortSignal.timeout(30_000),
           });
           if (!response.ok) break;
           const audioBlob = await response.blob();
           if (!audioBlob.size) break;
-          await playServerAudio(audioBlob);
+          await playServerAudio(audioBlob, playbackRate("mithi", options.style));
           spoken += 1;
         }
       } catch {
@@ -244,20 +225,15 @@ export class SpeechService {
       remaining = pieces.slice(spoken).join(" ");
     }
 
-    if (Capacitor.getPlatform() === "web") return speakAllInBrowser(remaining, language, options.voiceName ?? "", run);
+    if (Capacitor.getPlatform() === "web") return speakAllInBrowser(remaining, language, options.voiceName ?? "", run, options.style);
 
     try {
       const { voices } = await SpeechSynthesis.getVoices();
-      const languagePrefix = language.split("-")[0].toLowerCase();
-      const offlineVoices = voices.filter(
-        (voice) => voice.language.toLowerCase().startsWith(languagePrefix) && !voice.isNetworkConnectionRequired,
-      );
+      const offlineVoices = voicesForLanguage(voices.filter((voice) => !voice.isNetworkConnectionRequired), language);
 
       // The OS speech plugin can select Charvi only if that voice is installed as a system voice.
-      const voice = (options.voiceName ? offlineVoices.find((candidate) => candidate.name === options.voiceName) : undefined)
-        || preferredVoice(offlineVoices, language)
-        || offlineVoices.find((candidate) => candidate.gender === "female")
-        || offlineVoices[0];
+      const voice = pickVoice(offlineVoices, language, options.voiceName);
+      const prosody = systemProsody(options.style);
 
       if (!voice) {
         throw new Error(`No offline ${language} voice is installed. Download a native voice in your device language settings.`);
@@ -268,18 +244,18 @@ export class SpeechService {
         if (run !== generation) break;
         await speakNativeUntilDone(SpeechSynthesis as unknown as NativeSpeechPlugin, {
           text: piece,
-          language,
+          language: synthesisLocale(language),
           voiceId: voice.id,
-          pitch: softVoiceStyle.pitch,
-          rate: softVoiceStyle.rate,
-          volume: softVoiceStyle.volume,
+          pitch: prosody.pitch,
+          rate: prosody.rate,
+          volume: prosody.volume,
           queueStrategy: "Flush",
         });
       }
       return voice.name;
     } catch (error) {
       if (run !== generation) return "interrupted";
-      if (typeof window !== "undefined" && window.speechSynthesis) return speakAllInBrowser(remaining, language, options.voiceName ?? "", run);
+      if (typeof window !== "undefined" && window.speechSynthesis) return speakAllInBrowser(remaining, language, options.voiceName ?? "", run, options.style);
       throw error;
     }
   }

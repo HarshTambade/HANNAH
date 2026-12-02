@@ -10,7 +10,7 @@ from unittest import mock
 from fakes import Env
 from hannah_os import cli, rpc
 from hannah_os.intelligence.server import handlers
-from hannah_os.intelligence.voice import Voice, VoiceError
+from hannah_os.intelligence.voice import HINGLISH_PROMPT, Voice, VoiceError, whisper_language
 
 # whisper-cli -m MODEL -f WAV -l LANG -nt -np -otxt -of BASE  -> writes BASE.txt; records its argv.
 FAKE_WHISPER = """#!/bin/sh
@@ -50,7 +50,7 @@ class VoiceTest(unittest.TestCase):
         self.whisper = self.script("whisper-cli", FAKE_WHISPER.format(log=self.whisper_log))
         self.piper = self.script("piper", FAKE_PIPER.format(log=self.piper_log))
         self.models = {}
-        for name in ("ggml-base.en.bin", "voice.onnx"):
+        for name in ("ggml-base.en.bin", "ggml-base.bin", "voice.onnx", "voice.onnx.json", "hi.onnx", "hi.onnx.json"):
             self.models[name] = os.path.join(self.tmp, name)
             open(self.models[name], "w").close()
         self.wav = os.path.join(self.tmp, "hello.wav")
@@ -88,7 +88,8 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(argv[:8], ["-m", self.models["ggml-base.en.bin"], "-f", self.wav, "-l", "en", "-nt", "-np"])
         self.assert_cleaned_up()
         audio = base64.b64encode(b"RIFF....WAVE").decode()
-        self.assertEqual(self.voice().transcribe(audio=audio, language="de")["language"], "de")
+        multilingual = {"models": {"de": self.models["ggml-base.bin"]}}
+        self.assertEqual(self.voice(whisper=multilingual).transcribe(audio=audio, language="de")["language"], "de")
         with open(self.whisper_log + ".input") as handle:
             self.assertTrue(handle.read().strip().startswith(self.tempdir))      # a private temp copy...
         self.assert_cleaned_up()                                                # ...removed afterwards
@@ -169,6 +170,97 @@ class VoiceTest(unittest.TestCase):
             self.assertFalse(env.intelligence.hello()["voice"]["speechToText"].get("reason"))
         finally:
             env.close()
+
+
+    # --- per-request language for whisper.cpp and a Piper voice per language (fake runner recording argv) ---
+
+    def fake_runner(self, calls):
+        def run(argv, **kwargs):
+            calls.append(argv)
+            if "-of" in argv:
+                with open(argv[argv.index("-of") + 1] + ".txt", "w") as handle:
+                    handle.write("kal meeting hai\n")
+            if "--output_file" in argv:
+                with open(argv[argv.index("--output_file") + 1], "wb") as handle:
+                    handle.write(b"RIFFfake")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        return run
+
+    def configured(self, whisper=None, piper=None):
+        voice = self.voice(whisper=whisper, piper=piper)
+        calls = []
+        voice.run = self.fake_runner(calls)
+        return voice, calls
+
+    def test_language_mapping(self):
+        self.assertEqual(whisper_language("hinglish"), ("auto", HINGLISH_PROMPT))
+        self.assertEqual(whisper_language("hi"), ("hi", None))
+        self.assertEqual(whisper_language("auto"), ("auto", None))
+
+    def test_whisper_language_per_request_and_model_per_language(self):
+        voice, calls = self.configured(whisper={"models": {"hi": self.models["ggml-base.bin"]}})
+        self.assertEqual(voice.transcribe(path=self.wav, language="en")["model"], "ggml-base.en.bin")
+        self.assertEqual(calls[-1][calls[-1].index("-l") + 1], "en")
+        self.assertNotIn("--prompt", calls[-1])
+        result = voice.transcribe(path=self.wav, language="hi")
+        self.assertEqual((result["model"], result["text"]), ("ggml-base.bin", "kal meeting hai"))
+        self.assertEqual(calls[-1][calls[-1].index("-m") + 1], self.models["ggml-base.bin"])
+        self.assertEqual(calls[-1][calls[-1].index("-l") + 1], "hi")
+        self.assertEqual(voice.transcribe(path=self.wav, language="auto")["model"], "ggml-base.en.bin")   # whisper.cpp ignores auto for .en
+        # Hinglish: no fixed language, a Latin-script prompt; an English-only model is refused with the key to set.
+        with self.assertRaises(VoiceError) as caught:
+            voice.transcribe(path=self.wav, language="hinglish")
+        self.assertIn("English-only", str(caught.exception))
+        self.assertIn("intelligence.voice.whisper.models.hinglish", str(caught.exception))
+        voice, calls = self.configured(whisper={"model": self.models["ggml-base.bin"]})
+        voice.transcribe(path=self.wav, language="hinglish")
+        argv = calls[-1]
+        self.assertEqual(argv[argv.index("-l") + 1], "auto")
+        self.assertEqual(argv[argv.index("--prompt") + 1], HINGLISH_PROMPT)
+        for args in calls:
+            self.assertIsInstance(args, list)                                      # an argv, never a shell string
+        for bad in ("hi-IN", "en; rm", 5):
+            with self.assertRaises(VoiceError):
+                voice.transcribe(path=self.wav, language=bad)
+        self.assert_cleaned_up()
+
+    def test_piper_voice_per_language_and_speed(self):
+        voice, calls = self.configured(piper={"models": {"hi": self.models["hi.onnx"]}})
+        self.assertEqual(voice.speak("hello")["model"], "voice.onnx")
+        self.assertNotIn("--length_scale", calls[-1])
+        self.assertEqual(voice.speak("namaste", language="hi")["model"], "hi.onnx")
+        self.assertEqual(calls[-1][calls[-1].index("--model") + 1], self.models["hi.onnx"])
+        self.assertEqual(voice.speak("kal milte hain", language="hinglish")["model"], "voice.onnx")  # Latin script: the English voice
+        voice.speak("fast", speed=1.25)
+        self.assertEqual(calls[-1][calls[-1].index("--length_scale") + 1], "0.8")
+        voice.speak("clamped", speed=9)
+        self.assertEqual(calls[-1][calls[-1].index("--length_scale") + 1], "0.667")
+        for bad in ({"speed": "fast"}, {"speed": True}, {"language": "hi IN"}):
+            with self.assertRaises(VoiceError):
+                voice.speak("x", **bad)
+        status = voice.status()["textToSpeech"]
+        self.assertTrue(status["languages"]["hi"]["available"])
+        self.assertEqual(status["style"], {"speed": True, "emotion": False})
+        self.assert_cleaned_up()
+
+    def test_missing_piper_files_are_named(self):
+        voice, _ = self.configured()
+        with self.assertRaises(VoiceError) as caught:
+            voice.speak("namaste", language="hi")
+        self.assertEqual(caught.exception.code, "unavailable")
+        self.assertIn("No Piper voice for hi is set", str(caught.exception))
+        self.assertIn("intelligence.voice.piper.models.hi", str(caught.exception))
+        self.assertFalse(voice.status()["textToSpeech"]["languages"]["hi"]["available"])
+        absent = os.path.join(self.tmp, "absent-hi.onnx")
+        voice, _ = self.configured(piper={"models": {"hi": absent}})
+        with self.assertRaises(VoiceError) as caught:
+            voice.speak("namaste", language="hi")
+        self.assertEqual(str(caught.exception), f"The Piper voice model isn't at {absent} (intelligence.voice.piper.models.hi).")
+        os.remove(self.models["hi.onnx.json"])
+        voice, _ = self.configured(piper={"models": {"hi": self.models["hi.onnx"]}})
+        with self.assertRaises(VoiceError) as caught:
+            voice.speak("namaste", language="hi")
+        self.assertIn(f"config isn't at {self.models['hi.onnx']}.json", str(caught.exception))
 
 
 if __name__ == "__main__":

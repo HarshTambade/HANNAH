@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
-import { Cloud, HardDrive, Mic, Play, Speaker } from "lucide-react";
+import { Cloud, Gauge, HardDrive, Languages, Mic, Play, Speaker } from "lucide-react";
 import type { SpeechLanguage } from "../types";
 import { loadVoiceProviders, readVoiceSettings, saveVoiceSettings, systemVoices, VoiceOut, type VoiceProviders, type VoiceSettings } from "../services/VoiceEngines";
+import { MAX_SPEED, MIN_SPEED, parseSpeechLanguage, SPEECH_LANGUAGES, styleSupport, VOICE_EMOTIONS, type StyleEngine } from "../services/voiceStyle";
 
 const TEST_LINE = "Hi, I'm HANNAH. This is how I'll sound.";
 
 function readLanguage(): SpeechLanguage {
   try {
-    const value = window.localStorage.getItem("hannah.speechLanguage");
-    return value === "hi-IN" || value === "mr-IN" ? value : "en-US";
+    return parseSpeechLanguage(window.localStorage.getItem("hannah.speechLanguage"));
   } catch {
     return "en-US";
   }
@@ -35,12 +35,17 @@ export default function VoiceSettingsPanel() {
   const [voices, setVoices] = useState(() => systemVoices(readLanguage()));
   const [testing, setTesting] = useState(false);
   const [status, setStatus] = useState("");
-  const language = readLanguage();
+  const [language, setLanguage] = useState<SpeechLanguage>(readLanguage);
+  const chooseLanguage = (value: SpeechLanguage) => {
+    setLanguage(value);
+    try { window.localStorage.setItem("hannah.speechLanguage", value); } catch { /* kept for this page */ }
+  };
 
   useEffect(() => {
     void loadVoiceProviders().then(setProviders);
     const synthesis = typeof window !== "undefined" ? window.speechSynthesis : undefined;
     const refresh = () => setVoices(systemVoices(language));
+    refresh();
     synthesis?.addEventListener?.("voiceschanged", refresh);
     return () => synthesis?.removeEventListener?.("voiceschanged", refresh);
   }, [language]);
@@ -49,6 +54,9 @@ export default function VoiceSettingsPanel() {
   const openai = providers?.tts.find((item) => item.id === "openai");
   const whisper = providers?.stt.find((item) => item.id === "groq-whisper");
   const recordingSupported = typeof MediaRecorder !== "undefined";
+  // Which engine speaks with these settings, so the style controls say what it can do.
+  const styleEngine: StyleEngine = settings.tts === "openai" ? "openai" : settings.tts === "auto" && providers?.mithi ? "mithi" : "system";
+  const support = styleSupport(styleEngine, openai?.model);
 
   const test = async () => {
     setTesting(true);
@@ -97,6 +105,33 @@ export default function VoiceSettingsPanel() {
           {testing && <button type="button" onClick={() => void VoiceOut.cancel()} className="btn-ghost">Stop</button>}
           {status && <span role="status" className="text-xs text-slate-500">{status}</span>}
         </div>
+      </fieldset>
+
+      <fieldset>
+        <legend className="flex items-center gap-1.5 text-sm font-semibold text-ink"><Languages size={14} /> Language</legend>
+        <select value={language} onChange={(event) => chooseLanguage(parseSpeechLanguage(event.target.value))} aria-label="Voice language" className="mt-2 w-full max-w-xs rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+          {SPEECH_LANGUAGES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+        {language === "hi-Latn" && (
+          <p className="mt-1.5 text-xs leading-5 text-slate-500">Hinglish: Hindi and English mixed, in Latin script. Device recognition listens as Indian English (en-IN); Whisper detects the language itself with a Hinglish hint. HANNAH speaks with an Indian English voice, or a Hindi one if that's all that's installed.</p>
+        )}
+      </fieldset>
+
+      <fieldset>
+        <legend className="flex items-center gap-1.5 text-sm font-semibold text-ink"><Gauge size={14} /> Speaking style</legend>
+        <div className="mt-2 grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Speed · {settings.speed.toFixed(2)}×</span>
+            <input type="range" min={MIN_SPEED} max={MAX_SPEED} step={0.05} value={settings.speed} disabled={!support.speed} onChange={(event) => update({ speed: Number(event.target.value) })} className="w-full accent-brand-600" aria-label="Speaking speed" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-slate-600">Emotion{support.emotion ? "" : " · unavailable with this voice"}</span>
+            <select value={settings.emotion} disabled={!support.emotion} onChange={(event) => update({ emotion: event.target.value as VoiceSettings["emotion"] })} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm capitalize disabled:opacity-55" aria-label="Speaking emotion">
+              {VOICE_EMOTIONS.map((emotion) => <option key={emotion} value={emotion}>{emotion}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="mt-1.5 text-xs leading-5 text-slate-500">{support.note}{styleEngine === "mithi" ? " If the Mithi voice fails, the device voice takes over with pitch and pace for the emotion." : ""}</p>
       </fieldset>
 
       <fieldset>

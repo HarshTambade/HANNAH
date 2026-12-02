@@ -9,6 +9,7 @@ import {
 import { runTeamTask } from "../services/Orchestrator";
 import { readVoiceSettings, startBargeInMonitor, VoiceIn, VoiceOut } from "../services/VoiceEngines";
 import { isRecentEcho, type SpokenReply } from "../services/EchoGuard";
+import { parseSpeechLanguage, SPEECH_LANGUAGES } from "../services/voiceStyle";
 import { speakableText } from "../services/SpeakableText";
 
 /** How long after HANNAH finishes speaking the microphone reopens. */
@@ -237,8 +238,7 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
   const [apiError, setApiError] = useState("");
   const [speechLanguage, setSpeechLanguage] = useState<SpeechLanguage>(() => {
     try {
-      const stored = window.localStorage.getItem("hannah.speechLanguage");
-      return stored === "hi-IN" || stored === "mr-IN" ? stored : "en-US";
+      return parseSpeechLanguage(window.localStorage.getItem("hannah.speechLanguage"));
     } catch {
       return "en-US";
     }
@@ -946,7 +946,7 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
       }
       voiceSessionRef.current = stop;
       setIsListening(true);
-      setVoiceStatus(`Listening in ${speechLanguage} · speak to send`);
+      setVoiceStatus(`Listening in ${SPEECH_LANGUAGES.find((option) => option.value === speechLanguage)?.label ?? speechLanguage} · speak to send`);
     } catch (voiceError) {
       voiceSessionRef.current = null;
       voiceInputEnabledRef.current = false;
@@ -1623,9 +1623,7 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
               aria-label="Voice language"
               className="max-w-32 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 outline-none"
             >
-              <option value="en-US">English</option>
-              <option value="hi-IN">हिन्दी</option>
-              <option value="mr-IN">मराठी</option>
+              {SPEECH_LANGUAGES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
             <button
               type="button"
