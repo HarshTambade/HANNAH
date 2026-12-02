@@ -5,13 +5,24 @@
     pick up where I left off on the thesis
 
 continue_context(memory, text, workspace) answers None when the text isn't
-such a request, so the pipeline plans it as usual. Otherwise it answers with
+such a request, meaning a caller should plan it as usual. Otherwise it answers with
 the stored project, task, workflow and conversation-summary memories whose
 words match X (in the current workspace, and in a workspace named after X),
 newest first, each with when it was stored and last corrected, and a plain
 answer listing them. With nothing stored, the answer says so: it never
 guesses, summarises from a model, or fills in what X might be. Kinds the
 person turned off are not used.
+
+When X looks like media or a transfer ("continue my music", "resume my
+download", "resume my playlist on spotify") and nothing is stored about it,
+the answer is None too: that is an ordinary request for the planner, not a
+question about memory. With something stored about it, the stored context is
+returned.
+
+NOT WIRED IN YET: this is a library function. Nothing in pipeline.py or
+server.py calls it, so "continue my X" typed into the app or `hannah-os ask`
+is planned like any other request today. Calling it before planning in
+Intelligence.ask is pending with the pipeline/server owner.
 """
 from __future__ import annotations
 
@@ -26,6 +37,12 @@ LIMIT = 10
 # Words that say what sort of thing X is rather than which one; they don't pick memories on their own.
 GENERIC = frozenset("project projects task tasks work workflow workflows conversation conversations chat thing things stuff "
                     "job jobs session where left off".split())
+# Topics that are things to play or move, not work to remember: with nothing stored, these go to the planner.
+MEDIA_OR_TRANSFER = frozenset(_w[:-1] if len(_w) > 3 and _w.endswith("s") and not _w.endswith("ss") else _w for _w in (
+    "music song songs playlist playlists playback play album track tracks podcast podcasts audiobook audiobooks radio "
+    "video videos movie movies film show shows episode episodes series stream streaming spotify youtube netflix "
+    "download downloads upload uploads transfer transfers copy copying backup backups sync syncing install installation "
+    "update updates upgrade torrent print printing game".split()))
 _ARTICLE = r"(?:(?:my|the|our|that|this)\s+)?"
 _OPENER = r"^(?:please\s+|ok(?:ay)?\s+|hey\s+hannah,?\s+|hannah,?\s+)?(?:let'?s\s+)?"
 # "continue/resume" only with "my"/"our" or "working on": "continue the download" or "resume playback" is an
@@ -71,6 +88,8 @@ def continue_context(memory: Optional[Memory], text: str, workspace: str = "defa
     wanted = specific or words
     out = {"topic": topic, "workspace": workspace, "found": False, "memories": []}
     if memory is None:
+        if words & MEDIA_OR_TRANSFER:
+            return None
         out["answer"] = f"OS memory isn't available, so there's nothing stored to continue {topic} from."
         return out
     if not wanted:
@@ -102,6 +121,8 @@ def continue_context(memory: Optional[Memory], text: str, workspace: str = "defa
     chosen.sort(key=lambda item: item["updated"], reverse=True)
     out["memories"] = [{"id": item["id"], "kind": item["kind"], "workspace": item["workspace"], "text": item["text"],
                         "created": item["created"], "updated": item["updated"]} for item in chosen]
+    if not chosen and words & MEDIA_OR_TRANSFER:
+        return None
     if not chosen:
         skipped = f" ({', '.join(sorted(set(CONTINUITY_KINDS) & disabled))} memories are turned off)" if set(CONTINUITY_KINDS) & disabled else ""
         out["answer"] = (f"I don't have anything stored about “{topic}”{skipped}, so I can't pick it up from memory. "

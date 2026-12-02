@@ -62,6 +62,8 @@ KIND_LABELS = {
 DEFAULT_RETENTION_DAYS: Dict[str, Optional[float]] = {"activity": 30}
 MAX_RETENTION_DAYS = 36500
 MAX_TEXT = 4000
+# How far ahead of this clock another device's timestamps may be before apply_remote stops trusting them.
+MAX_CLOCK_SKEW = 86400.0
 
 # Each pattern is something that is a credential, not a description of one.
 SECRET_PATTERNS = [
@@ -312,6 +314,8 @@ class Memory:
 
     def list(self, workspace: Optional[str] = "default", kind: Optional[str] = None, limit: int = 200,
              search: Optional[str] = None) -> List[dict]:
+        """Newest first. `search` is a plain substring (LIKE wildcards escaped); server.py's memory.list RPC
+        doesn't pass it through yet, so only in-process callers can use it."""
         query, args = "SELECT * FROM memories WHERE 1=1", []
         if workspace is not None:
             query += " AND workspace = ?"; args.append(workspace)
@@ -342,15 +346,21 @@ class Memory:
             forgotten = {row["uid"]: row["deleted"] for row in self._db.execute("SELECT uid, deleted FROM forgotten")}
         return {"memories": rows, "forgotten": forgotten}
 
-    def apply_remote(self, memories: List[dict], forgotten: Dict[str, float]) -> Dict[str, int]:
+    def apply_remote(self, memories: List[dict], forgotten: Dict[str, float], now: Optional[float] = None) -> Dict[str, int]:
         """Merge another device's copy: add what's new here, forget what was forgotten there, take newer corrections.
 
         A memory forgotten here (or there) is never added back or corrected back
         into existence, and every added or corrected memory is checked for
         secrets again (one that fails is skipped). A memory of a kind turned off
         here is skipped too.
+
+        A remote time more than MAX_CLOCK_SKEW seconds ahead of this clock is
+        not trusted: a correction stamped that far in the future is skipped
+        (otherwise it would beat every later correction made here), and a new
+        memory stamped in the future is stored as made now.
         """
         added = removed = skipped = updated = 0
+        latest = (time.time() if now is None else now) + MAX_CLOCK_SKEW
         with self._lock:
             known = {row["uid"]: (row["updated"] if row["updated"] is not None else row["created"])
                      for row in self._db.execute("SELECT uid, created, updated FROM memories")}
@@ -372,6 +382,9 @@ class Memory:
             changed = item.get("updated")
             changed = float(changed) if isinstance(changed, (int, float)) and not isinstance(changed, bool) else None
             if uid in known:
+                if changed is not None and changed > latest:
+                    skipped += 1
+                    continue
                 # A correction made on the other device after this copy's last change wins (the uid stays the same).
                 if changed is None or changed <= float(known[uid] or 0):
                     continue
@@ -387,6 +400,10 @@ class Memory:
                     known[uid] = changed
                     updated += 1
                 continue
+            if created is not None and created > latest:
+                created = None
+            if changed is not None and changed > latest:
+                changed = None
             try:
                 # `updated` is only kept when it differs from created (a correction), as a local memory would have it.
                 self.remember(item.get("text") or "", item.get("kind") or "", item.get("workspace") or "default",

@@ -14,6 +14,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -404,7 +405,7 @@ class StorageModesTest(unittest.TestCase):
         stale = dict(laptop.memory.sync_state()["memories"][0], text="The thesis is due in May", updated=1.0)
         self.assertEqual(laptop.memory.apply_remote([stale], {})["updated"], 0)
         # A remote correction that carries a secret is skipped.
-        bad = dict(laptop.memory.sync_state()["memories"][0], text="password=hunter22", updated=10 ** 12)
+        bad = dict(laptop.memory.sync_state()["memories"][0], text="password=hunter22", updated=time.time() + 60)
         self.assertEqual(laptop.memory.apply_remote([bad], {})["skipped"], 1)
         self.assertEqual(laptop.memory.list()[0]["text"], "The thesis is due in July")
 
@@ -488,6 +489,32 @@ class ServiceAndConfigTest(unittest.TestCase):
                                          {"uid": "c" * 32, "text": "fine", "kind": "preference"}], {})
             self.assertEqual(added, {"added": 1, "removed": 0, "skipped": 1, "updated": 0})
             self.assertEqual([m["text"] for m in memory.list()], ["fine"])
+            memory.close()
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_remote_times_far_in_the_future_are_not_trusted(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            memory = Memory(os.path.join(tmp, "m.sqlite"))
+            item = memory.remember("The thesis is due in July", "project")
+            now = time.time()
+            # A peer with a broken or tampered clock can't pin its version over every later correction here.
+            future = {"uid": item["uid"], "text": "The thesis is due in May", "kind": "project", "workspace": "default",
+                      "created": item["created"], "updated": 1e18}
+            self.assertEqual(memory.apply_remote([future], {}, now=now), {"added": 0, "removed": 0, "skipped": 1, "updated": 0})
+            self.assertEqual(memory.list()[0]["text"], "The thesis is due in July")
+            # Within the allowed skew a newer correction still wins.
+            near = dict(future, updated=now + 3600)
+            self.assertEqual(memory.apply_remote([near], {}, now=now)["updated"], 1)
+            self.assertEqual(memory.list()[0]["text"], "The thesis is due in May")
+            # A new memory stamped in the future is stored as made now, so a later local correction wins.
+            fresh = {"uid": "d" * 32, "text": "Rover demo on Friday", "kind": "task", "workspace": "default",
+                     "created": 1e18, "updated": 2e18}
+            self.assertEqual(memory.apply_remote([fresh], {}, now=now)["added"], 1)
+            stored = {m["uid"]: m for m in memory.list()}["d" * 32]
+            self.assertLess(stored["created"], now + 3600)
+            self.assertLess(stored["updated"], now + 3600)
             memory.close()
         finally:
             shutil.rmtree(tmp)

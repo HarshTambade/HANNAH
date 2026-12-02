@@ -9,6 +9,10 @@
  * memory.update, memory.set_retention on an older service) makes that
  * control say "unavailable" rather than pretend. No sample data: before the
  * first answer it says it is loading, and on failure it says what failed.
+ *
+ * Search and the kind filter work in the browser over the memories loaded
+ * (the newest 500 in the workspace); the service's memory.list doesn't take a
+ * search term over RPC yet, so older memories beyond those aren't searched.
  */
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { Download, LoaderCircle, Pencil, RefreshCw, Search, Trash2 } from "lucide-react";
@@ -337,7 +341,7 @@ export default function OSMemoryControls({ call, initialWorkspace = "default" }:
           <div className="relative grow">
             <label htmlFor={ids.search} className="sr-only">Search memories</label>
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" aria-hidden="true" />
-            <input id={ids.search} className={`${input} pl-8`} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" />
+            <input id={ids.search} className={`${input} pl-8`} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search loaded memories" />
           </div>
           <label htmlFor={ids.kind} className="sr-only">Category</label>
           <select id={ids.kind} className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm" value={kindFilter} onChange={(event) => setKindFilter(event.target.value)}>

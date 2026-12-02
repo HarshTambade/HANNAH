@@ -7,8 +7,10 @@ import tempfile
 import unittest
 from unittest import mock
 
+from fakes import Env
 from hannah_os import cli
 from hannah_os.intelligence import pause
+from hannah_os.intelligence.link import BrokerLink
 
 
 class PauseTest(unittest.TestCase):
@@ -63,7 +65,7 @@ class PauseTest(unittest.TestCase):
 
 
 class AssistantCliTest(unittest.TestCase):
-    """What the GNOME extension runs as argv; the service isn't needed (no Backend is made)."""
+    """The pause commands; the service isn't needed (no Backend is made)."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -96,6 +98,69 @@ class AssistantCliTest(unittest.TestCase):
         self.path = os.path.join(blocker, "inside", "paused.json")   # a file where the folder should be
         code, out = self.run_cli(["assistant", "pause"])
         self.assertEqual((code, out), (2, ""))
+
+    def test_existing_directory_keeps_its_mode(self):
+        # Documented: pause() creates the directory 0700 but doesn't change one that is already there.
+        folder = os.path.dirname(self.path)
+        os.makedirs(folder, mode=0o755)
+        os.chmod(folder, 0o755)
+        pause.pause("x", self.path)
+        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o755)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
+
+class CliRefusesWhilePausedTest(unittest.TestCase):
+    """hannah-os itself enforces the pause: no plan is made, nothing reaches the broker, scheduled runs stop."""
+
+    def setUp(self):
+        self.env = Env({"thermal.status": {"sensors": [{"label": "cpu", "celsius": 50, "critical": 100}]},
+                        "system.summary": {"cpu": {"percent": 10}}})
+        self.path = os.path.join(self.env.tmp, "state", "assistant-paused.json")
+
+    def tearDown(self):
+        self.env.close()
+
+    def run_cli(self, argv, ask=None):
+        out = io.StringIO()
+        backend = cli.Backend(os.path.join(self.env.tmp, "none.sock"), in_process=lambda: self.env.intelligence)
+        code = cli.main(argv, out=out, ask=ask or (lambda prompt: "y"), backend=backend,
+                        broker=BrokerLink(self.env.broker.path), pause_path=self.path)
+        return code, out.getvalue()
+
+    def test_a_paused_assistant_refuses_ask(self):
+        pause.pause("presenting", self.path)
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            code, out = self.run_cli(["ask", "--yes", "restart", "nginx"])
+        self.assertEqual((code, out), (3, ""))
+        self.assertIn("HANNAH is paused (presenting)", err.getvalue())
+        self.assertIn("don't check the pause yet", err.getvalue())   # the gap is said, not hidden
+        self.assertEqual(self.env.intelligence.plans(), [])
+        self.assertEqual(self.env.broker.runs, [])
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            code, out = self.run_cli(["ask", "--json", "is", "my", "computer", "overheating"])
+        self.assertEqual((code, json.loads(out)["status"]), (3, "paused"))
+        pause.resume(self.path)
+        code, out = self.run_cli(["ask", "--yes", "restart", "nginx"])
+        self.assertEqual(code, 0)
+        self.assertTrue([r for r in self.env.broker.runs if r["action"] == "service.restart"])
+
+    def test_pausing_while_the_approval_prompt_waits_cancels_the_plan(self):
+        def ask(prompt):
+            pause.pause("changed my mind", self.path)
+            return "y"
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            code, out = self.run_cli(["ask", "restart", "nginx"], ask=ask)
+        self.assertEqual(code, 3)
+        self.assertIn("Cancelled because HANNAH was paused; nothing was run.", out)
+        self.assertEqual([r for r in self.env.broker.runs if r["action"] == "service.restart"], [])
+        self.assertEqual(self.env.intelligence.plans()[0]["status"], "cancelled")
+
+    def test_a_paused_assistant_skips_scheduled_runs(self):
+        pause.pause(None, self.path)
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            code, out = self.run_cli(["ask", "--scheduled", "disk"])
+        self.assertEqual(code, 3)
+        self.assertIn("HANNAH is paused.", err.getvalue())
 
 
 if __name__ == "__main__":

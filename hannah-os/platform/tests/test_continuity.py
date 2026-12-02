@@ -30,6 +30,17 @@ class ContinuityTest(unittest.TestCase):
             self.assertIsNone(parse(text), text)
             self.assertIsNone(continue_context(self.memory, text))
 
+    def test_media_and_transfers_go_to_the_planner_unless_something_is_stored(self):
+        for text in ("resume my music", "continue my music", "continue my download", "resume my downloads",
+                     "resume my playlist on spotify", "continue my podcast"):
+            self.assertIsNotNone(parse(text), text)              # it reads like 'continue my X' ...
+            self.assertIsNone(continue_context(self.memory, text), text)   # ... but nothing stored: the planner gets it
+            self.assertIsNone(continue_context(None, text), text)
+        self.memory.remember("Practising the Chopin nocturne playlist, stopped at bar 40", "task")
+        out = continue_context(self.memory, "continue my playlist")
+        self.assertTrue(out["found"])
+        self.assertIn("bar 40", out["answer"])
+
     def test_an_empty_store_says_nothing_is_stored(self):
         out = continue_context(self.memory, "continue my rover project")
         self.assertEqual((out["found"], out["memories"], out["topic"]), (False, [], "rover project"))

@@ -1,20 +1,29 @@
-"""The global assistant pause: one switch that stops HANNAH planning or running anything for this user.
+"""The global assistant pause: a per-user switch meant to stop HANNAH planning or running anything.
 
-    hannah-os assistant pause [--reason TEXT]    (the GNOME panel's switch runs this)
+    hannah-os assistant pause [--reason TEXT]    (no panel switch runs this yet)
     hannah-os assistant resume
     hannah-os assistant status [--json]
 
 The state is one file per user, $XDG_STATE_HOME/hannah/assistant-paused.json
-(~/.local/state/hannah/..., directory 0700, file 0600; HANNAH_OS_PAUSE_FILE
+(~/.local/state/hannah/..., the directory created 0700 when pause() makes it
+(an existing directory keeps its mode), the file 0600; HANNAH_OS_PAUSE_FILE
 moves it for tests). It lives in the state directory rather than the runtime
 directory on purpose: a pause survives a reboot and is lifted only by resume.
 
-While the file exists the assistant is paused. The Intelligence Service checks
-is_paused() (or check()) at the top of ask and approve, so a paused assistant
-neither plans nor runs a step; the pause is read from disk on every check, so
-it takes effect at once without restarting anything. The check fails closed:
-a pause file that can't be read, isn't a regular file, or belongs to someone
-else still counts as paused.
+While the file exists the assistant is paused. The pause is read from disk on
+every check, so it takes effect at once without restarting anything, and the
+check fails closed: a pause file that can't be read, isn't a regular file, or
+belongs to someone else still counts as paused.
+
+Where it is enforced today: only the hannah-os CLI (cli.py) checks it, before
+ask, again before approve, and before a scheduled request runs, whether it
+talks to the Intelligence Service or runs the pipeline in-process.
+NOT enforced yet: the Intelligence Service itself (server.py's RPC handlers,
+pipeline.py's Intelligence.ask and approve) doesn't call check(), so a request
+from the HANNAH app or any other client of the service still plans and runs
+while paused. Calling check() at the top of Intelligence.ask and approve is
+pending with the pipeline/server owner; until then the pause must not be
+described as stopping everything.
 """
 from __future__ import annotations
 
@@ -36,8 +45,8 @@ class AssistantPaused(Exception):
     def __init__(self, state: dict):
         self.state = state
         reason = f" ({state['reason']})" if state.get("reason") else ""
-        super().__init__(f"HANNAH is paused{reason}. Nothing is planned or run until you resume it "
-                         "(hannah-os assistant resume, or the switch in the top bar).")
+        super().__init__(f"HANNAH is paused{reason}. Nothing is planned or run here until you resume it "
+                         "(hannah-os assistant resume).")
 
 
 def state_home() -> str:
@@ -86,7 +95,7 @@ def is_paused(path: Optional[str] = None) -> bool:
 
 
 def check(path: Optional[str] = None) -> None:
-    """Raise AssistantPaused while paused (for the top of Intelligence.ask and approve)."""
+    """Raise AssistantPaused while paused (meant for the top of Intelligence.ask and approve; not called there yet)."""
     state = status(path)
     if state["paused"]:
         raise AssistantPaused(state)

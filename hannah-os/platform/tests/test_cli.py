@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from fakes import Env
 from hannah_os import cli
@@ -15,6 +16,10 @@ from hannah_os.models import GB, Resources
 
 class CliTest(unittest.TestCase):
     def setUp(self):
+        # The CLI refuses requests while the user's assistant is paused; keep a real pause on this machine out of it.
+        patcher = mock.patch.dict(os.environ, {"HANNAH_OS_PAUSE_FILE": os.path.join(tempfile.gettempdir(), f"hannah-no-pause-{os.getpid()}.json")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.env = Env({"thermal.status": {"sensors": [{"label": "cpu", "celsius": 95, "critical": 100}]},
                         "system.summary": {"cpu": {"percent": 88}}})
         self.env.intelligence._resources = Resources(ram_total=8 * GB, ram_available=6 * GB, cpu_count=4, disk_free=80 * GB, network=True)

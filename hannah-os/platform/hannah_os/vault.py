@@ -23,7 +23,12 @@ every call raises KeyringUnavailable with a message that says so; there is no
 fallback to a plaintext file.
 
 Unverified here: this was written and tested on macOS with a fake runner;
-talking to a real GNOME Keyring has not been run.
+talking to a real GNOME Keyring has not been run. In particular, how a failure
+is classified is a guess until it is checked on a GNOME session (locked keyring,
+no D-Bus session, missing item): _NO_SERVICE matches secret-tool's stderr by
+words, including "prompt" and "locked", so a locked keyring is reported as
+"unavailable"; and lookup() treats a non-zero exit with nothing printed as
+"not found", which is what secret-tool is expected to do for a missing item.
 """
 from __future__ import annotations
 
@@ -37,6 +42,7 @@ SERVICE = "hannah-os"
 TOOL = "secret-tool"
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")   # never starting with "-": secret-tool would read an option
 MAX_SECRET = 16384
+# Unverified guesses at secret-tool/libsecret error text (see the module docstring).
 # What secret-tool needs to find the session's Secret Service; syscmd's runner passes nothing else through.
 SESSION_ENV = ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "HOME", "USER", "LOGNAME", "DISPLAY", "WAYLAND_DISPLAY")
 _NO_SERVICE = re.compile(r"(?i)(org\.freedesktop\.secrets|secret service|dbus|d-bus|no such interface|"
