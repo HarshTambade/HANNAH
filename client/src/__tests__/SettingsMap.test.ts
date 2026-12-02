@@ -3,8 +3,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import SettingsIndex from "../components/settings/SettingsIndex";
+import { focusSection, onTargetClick } from "../components/settings/navigation";
 import { ROUTE_PATHS } from "../routes";
 import {
   filterSettings, hannahOSUnavailable, OS_ASKS, resolveSettings, SETTINGS_ANCHORS, SETTINGS_SECTIONS, targetHref, UNAVAILABLE,
@@ -166,5 +167,67 @@ describe("settings map", () => {
     expect(onOS).toContain("/system?ask=1&amp;q=");
     expect(onOS).not.toMatch(/data-settings-id="network" aria-disabled/);
     for (const title of SPEC_SECTIONS) expect(onOS).toContain(`>${title}<`);
+  });
+});
+
+describe("settings map: clicking a target in the app (stubbed window, no browser)", () => {
+  function stubBrowser(pathname: string) {
+    const location = { pathname, search: "", hash: "" };
+    const events: string[] = [];
+    const history = {
+      state: null,
+      pushState: vi.fn((_state: unknown, _title: string, href: string) => {
+        const url = new URL(href, "http://app.test");
+        Object.assign(location, { pathname: url.pathname, search: url.search, hash: url.hash });
+      }),
+      replaceState: vi.fn((_state: unknown, _title: string, href: string) => {
+        const url = new URL(href, `http://app.test${location.pathname}`);
+        Object.assign(location, { pathname: url.pathname, search: url.search, hash: url.hash });
+      }),
+    };
+    class PopStateEvent extends Event {}
+    vi.stubGlobal("PopStateEvent", PopStateEvent);
+    vi.stubGlobal("window", { location, history, scrollTo: vi.fn(), dispatchEvent: (event: Event) => { events.push(event.type); return true; } });
+    return { location, history, events };
+  }
+  const click = () => ({ defaultPrevented: false, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault: vi.fn() });
+
+  it("an Ask HANNAH OS link opens This computer at /system with the request in ?q=, as SystemPage reads it", () => {
+    const browser = stubBrowser(ROUTE_PATHS.settings);
+    const markup = renderToStaticMarkup(createElement(SettingsIndex, { env: { desktopApp: true, hannahOS: "up", signedIn: true, devBuild: false, notifications: true, companionCharacter: false } }));
+    const href = markup.match(/href="([^"]*\?ask=1[^"]*)"/)?.[1]?.replace(/&amp;/g, "&");
+    expect(href).toBeTruthy();
+    const event = click();
+    onTargetClick(event as never, OS_ASKS.network);
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(browser.history.pushState).toHaveBeenCalledTimes(1);
+    expect(browser.location.pathname).toBe(ROUTE_PATHS.system);
+    expect(browser.events).toEqual(["popstate"]);
+    // SystemPage's takeAskRequest: has("ask"), then q is the prefill.
+    const params = new URLSearchParams(browser.location.search);
+    expect(params.has("ask")).toBe(true);
+    expect(params.get("q")).toBe(OS_ASKS.network.prompt);
+  });
+
+  it("a section link on the Settings page focuses the section without leaving it", () => {
+    const browser = stubBrowser(ROUTE_PATHS.settings);
+    const element = { scrollIntoView: vi.fn(), hasAttribute: () => false, setAttribute: vi.fn(), focus: vi.fn() };
+    vi.stubGlobal("document", { getElementById: (id: string) => (id === SETTINGS_ANCHORS.privacy ? element : null) });
+    const event = click();
+    onTargetClick(event as never, { kind: "section", anchor: SETTINGS_ANCHORS.privacy, label: "Privacy" });
+    expect(event.preventDefault).toHaveBeenCalled();
+    expect(element.setAttribute).toHaveBeenCalledWith("tabindex", "-1");
+    expect(element.focus).toHaveBeenCalled();
+    expect(browser.history.pushState).not.toHaveBeenCalled();
+    expect(browser.location.hash).toBe(`#${SETTINGS_ANCHORS.privacy}`);
+    expect(focusSection("settings-missing")).toBe(false);
+  });
+
+  it("a modified click keeps the browser's own behaviour", () => {
+    const browser = stubBrowser(ROUTE_PATHS.settings);
+    const event = { ...click(), metaKey: true };
+    onTargetClick(event as never, OS_ASKS.network);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(browser.history.pushState).not.toHaveBeenCalled();
   });
 });

@@ -28,7 +28,7 @@ export const DONE_BY_GNOME = ["Language", "Network", "Your computer account"] as
 
 export const FIRST_RUN_DONE_KEY = "hannah.os.firstRun.done.v1";
 export const FIRST_RUN_STEP_KEY = "hannah.os.firstRun.step.v1";
-/** Settings → "Run setup again" sends this; a mounted first run opens again. */
+/** Settings → "Run setup again" sends this; a mounted first run opens again (see requestFirstRunAgain). */
 export const FIRST_RUN_RESET_EVENT = "hannah:first-run-reset";
 
 export type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -138,6 +138,99 @@ export function shouldShowFirstRun(hannahOSAvailable: boolean, store: KeyValueSt
 export function resetFirstRunMemory() {
   memory.done = false;
   memory.step = null;
+  mountedCount = 0;
+  mountListeners.clear();
+}
+
+// ---------- the mounted first run ----------
+
+/**
+ * Whether a first run (components/firstrun/HannahOSFirstRun) is mounted in
+ * this app right now. "Run setup again" only works when one is: without it the
+ * reset event has no listener, so Settings says "Not in this build" instead of
+ * promising a setup that never opens.
+ */
+let mountedCount = 0;
+const mountListeners = new Set<() => void>();
+
+export const FIRST_RUN_NOT_MOUNTED = "Not in this build: the HANNAH OS setup isn't part of this app yet.";
+
+export function isFirstRunMounted(): boolean {
+  return mountedCount > 0;
+}
+
+/** For useSyncExternalStore: called when a first run mounts or unmounts. */
+export function subscribeFirstRunMount(listener: () => void): () => void {
+  mountListeners.add(listener);
+  return () => { mountListeners.delete(listener); };
+}
+
+/** A first run mounted; call the returned function when it unmounts. */
+export function registerFirstRunMount(): () => void {
+  mountedCount += 1;
+  mountListeners.forEach((listener) => listener());
+  let registered = true;
+  return () => {
+    if (!registered) return;
+    registered = false;
+    mountedCount -= 1;
+    mountListeners.forEach((listener) => listener());
+  };
+}
+
+export type FirstRunWatch = {
+  /** Where the reset event arrives (window in the app). */
+  target: EventTarget;
+  /** True only when HANNAH OS's Intelligence Service answers. */
+  available: () => Promise<boolean>;
+  /** Open the first run at this step. */
+  open: (step: FirstRunStep) => void;
+  store?: KeyValueStore | null;
+};
+
+/**
+ * What a mounted first run does: registers itself, decides once now, and again
+ * whenever Settings sends FIRST_RUN_RESET_EVENT. Returns the cleanup.
+ */
+export function watchFirstRun({ target, available, open, store }: FirstRunWatch): () => void {
+  const unregister = registerFirstRunMount();
+  let active = true;
+  const decide = async () => {
+    let up = false;
+    try {
+      up = await available();
+    } catch {
+      up = false;
+    }
+    const where = store === undefined ? defaultStore() : store;
+    if (active && shouldShowFirstRun(up, where)) open(savedStep(where));
+  };
+  void decide();
+  const reopen = () => { void decide(); };
+  target.addEventListener(FIRST_RUN_RESET_EVENT, reopen);
+  return () => {
+    active = false;
+    target.removeEventListener(FIRST_RUN_RESET_EVENT, reopen);
+    unregister();
+  };
+}
+
+export type SetupAgainResult = { ok: false; message: string } | { ok: true; saved: boolean; message: string };
+
+/**
+ * Settings → Run setup again. Refuses (and changes nothing) when no first run
+ * is mounted to hear it; otherwise forgets the done flag and asks the mounted
+ * first run to open again.
+ */
+export function requestFirstRunAgain(target: EventTarget, store: KeyValueStore | null = defaultStore()): SetupAgainResult {
+  if (!isFirstRunMounted()) return { ok: false, message: FIRST_RUN_NOT_MOUNTED };
+  const saved = resetFirstRun(store);
+  target.dispatchEvent(new Event(FIRST_RUN_RESET_EVENT));
+  return {
+    ok: true,
+    saved,
+    message: saved ? "Setup opens again now." : "Setup opens again now. This device's storage is blocked, so finishing it only holds for this run.",
+  };
 }
 
 // ---------- the local-model step ----------

@@ -1,11 +1,18 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import HannahOSFirstRun, { FirstRunWizard } from "../components/firstrun/HannahOSFirstRun";
+import RunSetupAgain, { runSetupAgainUnavailable } from "../components/settings/RunSetupAgain";
+import { OSPrivacyLine } from "../components/settings/PrivacySection";
 import { ROUTING_MODES } from "../services/ModelRouting";
+import type { SettingsEnvironment } from "../services/settingsMap";
 import {
-  FIRST_RUN_DONE_KEY, FIRST_RUN_STEP_KEY, FIRST_RUN_STEPS, installModelRequest, isFirstRunDone, markFirstRunDone, nextStep, previousStep, PRIVACY_MODES,
-  readModelAdvice, resetFirstRun, resetFirstRunMemory, routingModeForPrivacy, savedStep, saveStep, shouldShowFirstRun, type FirstRunStep, type KeyValueStore,
+  FIRST_RUN_DONE_KEY, FIRST_RUN_NOT_MOUNTED, FIRST_RUN_RESET_EVENT, FIRST_RUN_STEP_KEY, FIRST_RUN_STEPS, installModelRequest, isFirstRunDone, isFirstRunMounted,
+  markFirstRunDone, nextStep, previousStep, PRIVACY_MODES, readModelAdvice, registerFirstRunMount, requestFirstRunAgain, resetFirstRun, resetFirstRunMemory,
+  routingModeForPrivacy, savedStep, saveStep, shouldShowFirstRun, subscribeFirstRunMount, watchFirstRun, type FirstRunStep, type KeyValueStore,
 } from "../services/firstRun";
 
 function memoryStore(): KeyValueStore & { data: Map<string, string> } {
@@ -141,5 +148,106 @@ describe("HANNAH OS first run: privacy and local model", () => {
   it("only ever asks to install a model, as a request for HANNAH OS to plan", () => {
     expect(installModelRequest("llama3.2:3b")).toBe("Download and set up the local model llama3.2:3b");
     expect(installModelRequest("x".repeat(500)).length).toBeLessThan(260);
+  });
+});
+
+const osEnv: SettingsEnvironment = { desktopApp: true, hannahOS: "up", signedIn: true, devBuild: false, notifications: true, companionCharacter: false };
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("HANNAH OS first run: mounted in the app, and Run setup again", () => {
+  it("says 'Not in this build' and disables Run setup again while no first run is mounted", () => {
+    expect(isFirstRunMounted()).toBe(false);
+    expect(runSetupAgainUnavailable(osEnv, false)).toBe(FIRST_RUN_NOT_MOUNTED);
+    const markup = renderToStaticMarkup(createElement(RunSetupAgain, { env: osEnv }));
+    expect(markup).toContain("Not in this build");
+    expect(markup).toMatch(/<button[^>]* disabled=""/);
+  });
+
+  it("refuses the request, and changes nothing, when nothing is mounted to hear it", () => {
+    const store = memoryStore();
+    markFirstRunDone(store);
+    const target = new EventTarget();
+    const heard = vi.fn();
+    target.addEventListener(FIRST_RUN_RESET_EVENT, heard);
+    expect(requestFirstRunAgain(target, store)).toEqual({ ok: false, message: FIRST_RUN_NOT_MOUNTED });
+    expect(heard).not.toHaveBeenCalled();
+    expect(store.data.get(FIRST_RUN_DONE_KEY)).toBe("1");
+  });
+
+  it("enables Run setup again once a first run is mounted, and the HANNAH OS reason still wins", () => {
+    const changed = vi.fn();
+    const unsubscribe = subscribeFirstRunMount(changed);
+    const unregister = registerFirstRunMount();
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(runSetupAgainUnavailable(osEnv, true)).toBeNull();
+    expect(runSetupAgainUnavailable({ ...osEnv, hannahOS: "service-down" }, true)).toMatch(/Intelligence Service/);
+    const markup = renderToStaticMarkup(createElement(RunSetupAgain, { env: osEnv }));
+    expect(markup).not.toContain("Not in this build");
+    expect(markup).not.toMatch(/<button[^>]* disabled=""/);
+    unregister();
+    unregister();
+    expect(isFirstRunMounted()).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
+
+  it("a mounted first run (stub bridge: service up) opens, finishes, then opens again at privacy on Run setup again", async () => {
+    const store = memoryStore();
+    const target = new EventTarget();
+    const available = vi.fn(async () => true);
+    const opened: FirstRunStep[] = [];
+    const stop = watchFirstRun({ target, available, open: (step) => opened.push(step), store });
+    expect(isFirstRunMounted()).toBe(true);
+    await flush();
+    expect(opened).toEqual(["privacy"]);
+
+    saveStep("voice", store);
+    markFirstRunDone(store);
+    const result = requestFirstRunAgain(target, store);
+    expect(result).toMatchObject({ ok: true, saved: true, message: "Setup opens again now." });
+    await flush();
+    expect(opened).toEqual(["privacy", "privacy"]);
+    expect(available).toHaveBeenCalledTimes(2);
+
+    stop();
+    expect(isFirstRunMounted()).toBe(false);
+    target.dispatchEvent(new Event(FIRST_RUN_RESET_EVENT));
+    await flush();
+    expect(opened).toHaveLength(2);
+  });
+
+  it("a mounted first run stays closed when HANNAH OS isn't there or the bridge throws, and resumes a saved step", async () => {
+    const target = new EventTarget();
+    const opened: FirstRunStep[] = [];
+    const stopDown = watchFirstRun({ target, available: async () => false, open: (step) => opened.push(step), store: memoryStore() });
+    const stopThrow = watchFirstRun({ target, available: async () => { throw new Error("bridge gone"); }, open: (step) => opened.push(step), store: memoryStore() });
+    await flush();
+    expect(opened).toEqual([]);
+    stopDown();
+    stopThrow();
+
+    const store = memoryStore();
+    saveStep("model", store);
+    const stop = watchFirstRun({ target, available: async () => true, open: (step) => opened.push(step), store });
+    await flush();
+    expect(opened).toEqual(["model"]);
+    stop();
+  });
+
+  it("the component itself uses watchFirstRun on window, so mounting it is what enables Run setup again", () => {
+    const source = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../components/firstrun/HannahOSFirstRun.tsx"), "utf8");
+    expect(source).toMatch(/watchFirstRun\(\{\s*target: window/);
+  });
+});
+
+describe("HANNAH OS first run: one privacy read per screen", () => {
+  it("OSPrivacyLine shows the state it is given and asks the bridge for nothing itself", () => {
+    const hello = { privacy: "local" } as Parameters<typeof OSPrivacyLine>[0]["state"]["hello"];
+    const markup = renderToStaticMarkup(createElement(OSPrivacyLine, { onHannahOS: true, state: { hello, error: "" } }));
+    expect(markup).toContain("HANNAH OS privacy mode: Local");
+    expect(renderToStaticMarkup(createElement(OSPrivacyLine, { onHannahOS: true, state: { hello: null, error: "no answer" } }))).toContain("not reported");
+    expect(renderToStaticMarkup(createElement(OSPrivacyLine, { onHannahOS: false, state: { hello, error: "" } }))).toBe("");
+    const source = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../components/firstrun/HannahOSFirstRun.tsx"), "utf8");
+    expect(source.match(/useOSPrivacy\(/g)).toHaveLength(1);
   });
 });

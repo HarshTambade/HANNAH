@@ -8,6 +8,9 @@
  * whole thing can be skipped. Settings → HANNAH OS setup runs it again.
  *
  * Mount it once near the app's root: <HannahOSFirstRun onCharacterChoice={…} />.
+ * Until something mounts it, Settings → HANNAH OS setup says "Not in this
+ * build" (services/firstRun isFirstRunMounted), so nothing promises a setup
+ * that can't open.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, LoaderCircle, Sparkles } from "lucide-react";
@@ -20,8 +23,8 @@ import { setSessionGroqKey } from "../../services/api";
 import { formatValue, HannahOS, hasHannahOSBridge } from "../../services/HannahOS";
 import { ROUTING_MODES, saveRoutingPreferences } from "../../services/ModelRouting";
 import {
-  DONE_BY_GNOME, FIRST_RUN_RESET_EVENT, FIRST_RUN_STEPS, FIRST_RUN_TITLES, installModelRequest, isPrivacyMode, markFirstRunDone, nextStep, previousStep,
-  PRIVACY_MODES, readModelAdvice, routingModeForPrivacy, savedStep, saveStep, shouldShowFirstRun, type FirstRunStep, type ModelAdvice, type PrivacyMode,
+  DONE_BY_GNOME, FIRST_RUN_STEPS, FIRST_RUN_TITLES, installModelRequest, isPrivacyMode, markFirstRunDone, nextStep, previousStep,
+  PRIVACY_MODES, readModelAdvice, routingModeForPrivacy, saveStep, watchFirstRun, type FirstRunStep, type ModelAdvice, type PrivacyMode,
 } from "../../services/firstRun";
 
 const base = import.meta.env.BASE_URL;
@@ -53,7 +56,7 @@ function PrivacyStep({ onApplied }: { onApplied: (mode: PrivacyMode) => void }) 
   const selected = choice ?? (isPrivacyMode(os.hello?.privacy) ? os.hello.privacy : null);
   return (
     <StepFrame title="Where may AI requests go?">
-      <OSPrivacyLine onHannahOS />
+      <OSPrivacyLine onHannahOS state={os} />
       <div role="radiogroup" aria-label="Privacy mode" className="grid gap-2 sm:grid-cols-2">
         {PRIVACY_MODES.map((mode) => {
           const routing = ROUTING_MODES.find((item) => item.id === routingModeForPrivacy(mode.id));
@@ -214,19 +217,11 @@ export default function HannahOSFirstRun(props: HannahOSFirstRunProps) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<FirstRunStep>(FIRST_RUN_STEPS[0]);
 
-  const decide = useCallback(async () => {
-    if (!hasHannahOSBridge()) return;
-    if (shouldShowFirstRun(await HannahOS.available())) {
-      setStep(savedStep());
-      setOpen(true);
-    }
-  }, []);
-  useEffect(() => {
-    void decide();
-    const reopen = () => void decide();
-    window.addEventListener(FIRST_RUN_RESET_EVENT, reopen);
-    return () => window.removeEventListener(FIRST_RUN_RESET_EVENT, reopen);
-  }, [decide]);
+  useEffect(() => watchFirstRun({
+    target: window,
+    available: async () => hasHannahOSBridge() && (await HannahOS.available()),
+    open: (at) => { setStep(at); setOpen(true); },
+  }), []);
 
   if (!open) return null;
   return (

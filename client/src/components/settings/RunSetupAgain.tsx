@@ -1,17 +1,23 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { RotateCcw } from "lucide-react";
-import { FIRST_RUN_RESET_EVENT, isFirstRunDone, resetFirstRun } from "../../services/firstRun";
+import { FIRST_RUN_NOT_MOUNTED, isFirstRunDone, isFirstRunMounted, requestFirstRunAgain, subscribeFirstRunMount } from "../../services/firstRun";
 import { hannahOSUnavailable, type SettingsEnvironment } from "../../services/settingsMap";
 
-/** Settings → HANNAH OS setup: run the first-run steps (privacy, providers, local model, voice, companion) again. */
+/** Why "Run setup again" can't work here, or null when it can. */
+export function runSetupAgainUnavailable(env: SettingsEnvironment, mounted: boolean): string | null {
+  return hannahOSUnavailable(env) ?? (mounted ? null : FIRST_RUN_NOT_MOUNTED);
+}
+
+/**
+ * Settings → HANNAH OS setup: run the first-run steps (privacy, providers, local
+ * model, voice, companion) again. Works only while a HannahOSFirstRun is
+ * mounted in the app to hear the request; otherwise it says it isn't in this build.
+ */
 export default function RunSetupAgain({ env }: { env: SettingsEnvironment }) {
   const [message, setMessage] = useState("");
-  const reason = hannahOSUnavailable(env);
-  const run = () => {
-    const saved = resetFirstRun();
-    window.dispatchEvent(new Event(FIRST_RUN_RESET_EVENT));
-    setMessage(saved ? "Setup opens again now (or the next time the app starts)." : "Setup opens again now. This device's storage is blocked, so it's only for this run.");
-  };
+  const mounted = useSyncExternalStore(subscribeFirstRunMount, isFirstRunMounted, isFirstRunMounted);
+  const reason = runSetupAgainUnavailable(env, mounted);
+  const run = () => setMessage(requestFirstRunAgain(window).message);
   return (
     <div className="text-sm">
       {reason ? (

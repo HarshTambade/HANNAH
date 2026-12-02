@@ -26,9 +26,11 @@ export function useHostedProviders() {
   return providers;
 }
 
-/** HANNAH OS's own privacy mode, read through the bridge. null while asking or when it isn't there. */
+export type OSPrivacyState = { hello: Hello | null; error: string };
+
+/** HANNAH OS's own privacy mode, read through the bridge. null while asking or when it isn't there. Call it once per screen and pass the state down. */
 export function useOSPrivacy(onHannahOS: boolean) {
-  const [state, setState] = useState<{ hello: Hello | null; error: string }>({ hello: null, error: "" });
+  const [state, setState] = useState<OSPrivacyState>({ hello: null, error: "" });
   useEffect(() => {
     if (!onHannahOS) return;
     let active = true;
@@ -40,8 +42,9 @@ export function useOSPrivacy(onHannahOS: boolean) {
   return state;
 }
 
-export function OSPrivacyLine({ onHannahOS }: { onHannahOS: boolean }) {
-  const { hello, error } = useOSPrivacy(onHannahOS);
+/** Shows the state its parent read with useOSPrivacy (one bridge call per screen, one answer shown). */
+export function OSPrivacyLine({ onHannahOS, state }: { onHannahOS: boolean; state: OSPrivacyState }) {
+  const { hello, error } = state;
   if (!onHannahOS) return null;
   const mode = PRIVACY_MODES.find((item) => item.id === hello?.privacy);
   return (
@@ -57,9 +60,10 @@ export function OSPrivacyLine({ onHannahOS }: { onHannahOS: boolean }) {
 /** Settings → Privacy: HANNAH OS's mode (on HANNAH OS) and how the app's Auto model chooses. */
 export default function PrivacySection({ onHannahOS }: { onHannahOS: boolean }) {
   const providers = useHostedProviders();
+  const os = useOSPrivacy(onHannahOS);
   return (
     <div className="space-y-3">
-      <OSPrivacyLine onHannahOS={onHannahOS} />
+      <OSPrivacyLine onHannahOS={onHannahOS} state={os} />
       <RoutingSettings providers={providers} />
     </div>
   );
