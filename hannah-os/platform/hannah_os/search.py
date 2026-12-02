@@ -32,7 +32,9 @@ Hidden entries (".name"), dependency and cache folders are skipped, symbolic lin
 are never followed or indexed, and it stops at MAX_DEPTH and MAX_ENTRIES. A refresh
 is incremental: a folder whose change time hasn't moved since it was listed isn't
 listed again (adding, removing or renaming an entry, or changing its mode, moves it),
-only walked through. query() refreshes when the last refresh is older than REFRESH_SECONDS.
+only walked through. query() refreshes when the last refresh is older than REFRESH_SECONDS
+(refresh="auto"); refresh_index() does the same on its own, for callers such as the GNOME
+Shell provider that query with refresh="never" and refresh off the request path.
 
 Exported for the desktop bridge and the command palette: query(). The GNOME Shell
 overview reads the same results through shell_search.py.
@@ -453,6 +455,24 @@ def _setting_hits(words) -> List[Hit]:
             hits.append(Hit(id=f"setting:{section_id}", kind="setting", title=title, subtitle="Settings",
                             icon="preferences-system", score=points + 5, extra={"section": section_id}))
     return hits
+
+
+def refresh_index(home: Optional[str] = None, index_file: Optional[str] = None, max_age: float = REFRESH_SECONDS,
+                  uid: Optional[int] = None) -> Optional[dict]:
+    """Refresh this user's file index when it is older than max_age seconds.
+
+    Returns refresh()'s stats, or None when the index was fresh enough. For callers that
+    must answer quickly (the GNOME Shell provider): they query with refresh="never" and run
+    this off the request path.
+    """
+    who = caller(uid)
+    index = SearchIndex(_home(home, who), index_file)
+    try:
+        if time.time() - index.last_refresh() <= max_age:
+            return None
+        return index.refresh()
+    finally:
+        index.close()
 
 
 def query(text: str, kinds: Optional[Iterable[str]] = None, limit: int = 50, uid: Optional[int] = None,

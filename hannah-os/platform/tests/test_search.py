@@ -151,6 +151,15 @@ class IndexTest(SearchTestBase):
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode), 0o700)
 
+    def test_refresh_index_only_when_stale(self):
+        self.assertEqual(self.q("budget-2026", kinds=("file",), refresh="never"), [])   # nothing indexed yet
+        stats = search.refresh_index(home=self.home)
+        self.assertIsNotNone(stats)
+        self.assertGreater(stats["added"], 3)
+        self.assertIsNone(search.refresh_index(home=self.home))   # fresh: nothing done
+        self.assertEqual(len(self.q("budget-2026", kinds=("file",), refresh="never")), 1)
+        self.assertIsNotNone(search.refresh_index(home=self.home, max_age=-1))
+
     def test_refresh_is_incremental(self):
         old = time.time() - 3600
         for folder, subdirs, _files in os.walk(self.home):

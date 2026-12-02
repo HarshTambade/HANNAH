@@ -9,12 +9,20 @@ signed-in user, so it only ever sees that user's index, skills and apps.
 The methods:
 
     GetInitialResultSet(as terms) -> as         result ids for new terms
-    GetSubsearchResultSet(as previous, as terms) -> as   the previous ids still matching longer terms
+    GetSubsearchResultSet(as previous, as terms) -> as   the previous ids that a fresh search for the
+                                                         longer terms still finds (so hits matched on
+                                                         keywords, desktop ids or categories are kept)
     GetResultMetas(as ids) -> aa{sv}            id, name, description, gicon for each id
     ActivateResult(s id, as terms, u time)      open that one result
     LaunchSearch(as terms, u time)              open HANNAH's ask box with the terms filled in
 
-Activating a result only ever opens something, with a fixed argv and no shell:
+Activating a result only ever opens something, with a fixed argv and no shell. The
+opener is never a child of this service: it is started as a transient unit of the
+systemd user manager (LAUNCH_PREFIX: systemd-run --user ... --), so the app it opens
+does not inherit this unit's sandbox (AF_UNIX only, the seccomp filter, NoNewPrivileges)
+or its cgroup (MemoryMax, and being killed when the provider idle-exits).
+ExitType=cgroup keeps that transient unit up until the opened app exits, so an app that
+xdg-open hands off to isn't killed when xdg-open returns (systemd 250 or later).
 
     app                 gtk-launch <desktop id>       (the entry must still be installed and visible)
     file/folder/project xdg-open file://<path>        (checked again: still in the home and reachable;
@@ -22,6 +30,11 @@ Activating a result only ever opens something, with a fixed argv and no shell:
                                                        instead, so a search result never runs a program)
     action              xdg-open hannah://ask?q=<title>  fills HANNAH's ask box, never sends or runs it
     skill / memory / setting   xdg-open hannah://marketplace | hannah://memory | hannah://settings
+
+The file index is never refreshed inside a D-Bus call: the provider queries with
+refresh="never" and refreshes a stale index (search.refresh_index) in a background
+thread after it has replied, so a keystroke never waits for a walk of the home. Until
+the first refresh finishes, file results come from whatever the index already holds.
 
 Memory is left out of the overview by default (OVERVIEW_KINDS): the overview is a
 shared, glanceable surface and memories are personal notes.
@@ -37,9 +50,11 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 from typing import Callable, Dict, Iterable, List, Optional, Sequence
 from urllib.parse import quote
@@ -54,6 +69,9 @@ MAX_RESULTS = 20
 MAX_CACHE = 2000
 IDLE_EXIT_SECONDS = 300
 DESKTOP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,254}\.desktop")
+# Every opener runs as its own transient user unit, outside this service's sandbox and cgroup.
+LAUNCH_PREFIX = ("systemd-run", "--user", "--collect", "--quiet", "--slice=app.slice",
+                 "--property=ExitType=cgroup", "--")
 SCREENS = {"skill": "hannah://marketplace", "memory": "hannah://memory", "setting": "hannah://settings"}
 
 INTERFACE_XML = f"""
@@ -90,25 +108,44 @@ class ShellSearchUnavailable(RuntimeError):
     """PyGObject (gi) or a session bus isn't there, so the provider can't serve."""
 
 
+def launch_argv(argv: Sequence[str]) -> List[str]:
+    """The command that runs argv as a transient unit of the systemd user manager."""
+    return list(LAUNCH_PREFIX) + list(argv)
+
+
 def _spawn(argv: List[str]) -> None:
-    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True, close_fds=True)
+    """Start argv outside this service: through the user manager, never as a direct child."""
+    if shutil.which("systemd-run") is None:
+        raise RuntimeError("systemd-run isn't installed, so HANNAH can't open this outside the search provider's "
+                           "sandbox; nothing was opened.")
+    subprocess.run(launch_argv(argv), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   close_fds=True, timeout=10, check=True)
+
+
+def _default_search(text: str, kinds: Sequence[str], limit: int) -> List[dict]:
+    # Never refresh inside a D-Bus call; ShellSearch.refresh_in_background does that.
+    return search.query(text, kinds=kinds, limit=limit, refresh="never")
 
 
 class ShellSearch:
     """SearchProvider2 behaviour without D-Bus.
 
     search_fn(text, kinds, limit) returns search.query()-shaped hits. launcher(argv) starts
-    a program (a fixed argv, never a shell). is_reachable(path) and visible_apps() check a
-    result again just before it is opened.
+    a program (a fixed argv, never a shell; the default wraps it in LAUNCH_PREFIX).
+    is_reachable(path) and visible_apps() check a result again just before it is opened.
+    refresh_fn() brings the file index up to date; it only runs in a background thread.
     """
 
     def __init__(self, search_fn: Optional[Callable[..., List[dict]]] = None, launcher: Callable[[List[str]], None] = _spawn,
                  kinds: Sequence[str] = OVERVIEW_KINDS, max_results: int = MAX_RESULTS,
                  is_reachable: Optional[Callable[[str], bool]] = None,
                  visible_apps: Optional[Callable[[], Iterable[str]]] = None,
-                 action_title: Optional[Callable[[str], Optional[str]]] = None):
-        self.search_fn = search_fn or (lambda text, kinds, limit: search.query(text, kinds=kinds, limit=limit))
+                 action_title: Optional[Callable[[str], Optional[str]]] = None,
+                 refresh_fn: Optional[Callable[[], object]] = None):
+        self.search_fn = search_fn or _default_search
+        self.refresh_fn = refresh_fn or search.refresh_index
+        self._refresh_lock = threading.Lock()
+        self._refresh_thread: Optional[threading.Thread] = None
         self.launcher = launcher
         self.kinds = tuple(kinds)
         self.max_results = max_results
@@ -126,28 +163,48 @@ class ShellSearch:
         if not text:
             return []
         hits = self.search_fn(text, self.kinds, self.max_results)
+        self._remember(hits)
+        return [hit["id"] for hit in hits][: self.max_results]
+
+    def get_subsearch_result_set(self, previous: Sequence[str], terms: Sequence[str]) -> List[str]:
+        """The previous results that a fresh search for the longer terms still finds, in its order.
+
+        Hits are matched on more than their title (a setting's keywords, an app's desktop id and
+        categories, an action's id and category, a skill's description), so narrowing by
+        re-scoring the visible text would drop right answers. The search runs again instead.
+        """
+        self.last_used = time.monotonic()
+        text = " ".join(term for term in terms if term).strip()
+        if not text or not search.tokens(text):
+            return []
+        wanted = set(previous)
+        hits = [hit for hit in self.search_fn(text, self.kinds, self.max_results) if hit["id"] in wanted]
+        self._remember(hits)
+        return [hit["id"] for hit in hits][: self.max_results]
+
+    def _remember(self, hits: Sequence[dict]) -> None:
         if len(self.cache) > MAX_CACHE:
             self.cache.clear()
         for hit in hits:
             self.cache[hit["id"]] = hit
-        return [hit["id"] for hit in hits][: self.max_results]
 
-    def get_subsearch_result_set(self, previous: Sequence[str], terms: Sequence[str]) -> List[str]:
-        """The previous results that still match every term, best first (the terms only grew)."""
-        self.last_used = time.monotonic()
-        words = search.tokens(" ".join(terms))
-        if not words:
-            return []
-        kept = []
-        for order, result_id in enumerate(previous):
-            hit = self.cache.get(result_id)
-            if hit is None:
-                continue
-            points = search.score(words, hit.get("title", ""), hit.get("path") or "", hit.get("subtitle", ""))
-            if points:
-                kept.append((-points, order, result_id))
-        kept.sort()
-        return [result_id for _points, _order, result_id in kept][: self.max_results]
+    # --- the file index, off the request path ------------------------------------
+
+    def refresh_in_background(self) -> Optional[threading.Thread]:
+        """Refresh a stale file index in a daemon thread; at most one at a time. Returns the thread started."""
+        with self._refresh_lock:
+            if self._refresh_thread is not None and self._refresh_thread.is_alive():
+                return None
+            thread = threading.Thread(target=self._refresh_quietly, name="hannah-search-refresh", daemon=True)
+            self._refresh_thread = thread
+        thread.start()
+        return thread
+
+    def _refresh_quietly(self) -> None:
+        try:
+            self.refresh_fn()
+        except Exception as error:  # a failed refresh leaves the old index; it never stops the provider
+            print(f"hannah-search-provider: the file index wasn't refreshed: {error}", file=sys.stderr)
 
     def get_result_metas(self, ids: Sequence[str]) -> List[Dict[str, str]]:
         self.last_used = time.monotonic()
@@ -270,6 +327,8 @@ def serve(logic: Optional[ShellSearch] = None, idle_exit: Optional[float] = IDLE
                 invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
                 return
             invocation.return_value(reply)
+            if method == "GetInitialResultSet":
+                logic.refresh_in_background()   # after the reply: a stale index never delays a keystroke
         except Exception as error:  # every failure goes back to the Shell, never kills the provider
             invocation.return_dbus_error(f"{BUS_NAME}.Error", str(error))
 
@@ -279,6 +338,7 @@ def serve(logic: Optional[ShellSearch] = None, idle_exit: Optional[float] = IDLE
     def on_name_lost(_connection, _name):
         loop.quit()
 
+    logic.refresh_in_background()   # warm the index while the Shell waits for the name
     owner = Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE, on_bus_acquired, None, on_name_lost)
 
     if idle_exit:

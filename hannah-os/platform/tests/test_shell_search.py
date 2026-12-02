@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -25,16 +26,22 @@ HITS = [
     {"id": "action:disk.usage", "kind": "action", "title": "Show disk usage", "subtitle": "HANNAH action (read)",
      "icon": "hannah", "score": 8},
 ]
+# What the real sources also match on, beyond title, path and subtitle (keywords, ids, categories).
+HIDDEN_MATCH = {"setting:storage": "disk space budget quota", "action:disk.usage": "disk.usage budget files"}
 
 
 class FakeIndex:
+    """Matches like search.query: every word must hit the title or one of the hidden fields."""
+
     def __init__(self, hits):
         self.hits = hits
         self.calls = []
 
     def __call__(self, text, kinds, limit):
         self.calls.append((text, tuple(kinds), limit))
-        return [hit for hit in self.hits if hit["kind"] in kinds][:limit]
+        words = search.tokens(text)
+        return [hit for hit in self.hits if hit["kind"] in kinds and search.score(
+            words, hit["title"], hit.get("path") or "", hit["subtitle"], HIDDEN_MATCH.get(hit["id"], ""))][:limit]
 
 
 class ShellSearchTest(unittest.TestCase):
@@ -49,7 +56,7 @@ class ShellSearchTest(unittest.TestCase):
 
     def test_initial_result_set(self):
         ids = self.logic.get_initial_result_set(["bud", "get"])
-        self.assertEqual(ids, [hit["id"] for hit in HITS])
+        self.assertEqual(ids, [hit["id"] for hit in HITS])   # two of them only through hidden fields
         self.assertEqual(self.index.calls, [("bud get", shell_search.OVERVIEW_KINDS, shell_search.MAX_RESULTS)])
         self.assertNotIn("memory", shell_search.OVERVIEW_KINDS)
         self.assertEqual(self.logic.get_initial_result_set(["", " "]), [])
@@ -59,7 +66,44 @@ class ShellSearchTest(unittest.TestCase):
         self.assertEqual(self.logic.get_subsearch_result_set(previous, ["budget", "plan"]), ["app:budget-planner.desktop"])
         self.assertEqual(self.logic.get_subsearch_result_set(previous, ["budget.o"]), ["file:/home/ana/Documents/budget.ods"])
         self.assertEqual(self.logic.get_subsearch_result_set(previous + ["file:/unknown"], ["zzz"]), [])
-        self.assertEqual(len(self.index.calls), 1)   # subsearch reuses the results it has
+        self.assertEqual(self.logic.get_subsearch_result_set(previous, ["", " "]), [])
+
+    def test_subsearch_keeps_hits_matched_on_hidden_fields(self):
+        previous = self.logic.get_initial_result_set(["dis"])
+        self.assertEqual(previous, ["setting:storage", "action:disk.usage"])
+        # "disk space" is only in the setting's keywords; re-scoring the title would drop it
+        self.assertEqual(self.logic.get_subsearch_result_set(previous, ["disk", "space"]), ["setting:storage"])
+        self.assertEqual(self.logic.get_subsearch_result_set(previous, ["disk"]), previous)
+
+    def test_subsearch_never_adds_results_that_were_not_there(self):
+        previous = ["setting:storage"]
+        self.logic.get_initial_result_set(["budget"])
+        self.assertEqual(self.logic.get_subsearch_result_set(previous, ["budget"]), ["setting:storage"])
+
+    def test_subsearch_with_the_real_sources(self):
+        """Typing 'wif' then 'wifi' keeps the Network setting (matched on its keywords) and an app
+        matched on its categories, which narrowing on visible text alone dropped."""
+        tmp = os.path.realpath(tempfile.mkdtemp())
+        try:
+            home = os.path.join(tmp, "home")
+            apps = os.path.join(tmp, "usr", "share", "applications")
+            os.makedirs(home)
+            os.makedirs(apps)
+            with open(os.path.join(apps, "ledger.desktop"), "w") as handle:
+                handle.write("[Desktop Entry]\nType=Application\nName=Ledger\nExec=ledger\nCategories=Office;Finance;\n")
+            dirs = [os.path.join(tmp, "usr", "share")]
+            logic = shell_search.ShellSearch(
+                search_fn=lambda text, kinds, limit: search.query(text, kinds=kinds, limit=limit, home=home,
+                                                                   app_dirs=dirs, refresh="never"),
+                kinds=("app", "setting"), launcher=self.launched.append)
+            previous = logic.get_initial_result_set(["wif"])
+            self.assertIn("setting:network", previous)
+            self.assertIn("setting:network", logic.get_subsearch_result_set(previous, ["wifi"]))
+            previous = logic.get_initial_result_set(["fin"])
+            self.assertIn("app:ledger.desktop", previous)
+            self.assertEqual(logic.get_subsearch_result_set(previous, ["finance"]), ["app:ledger.desktop"])
+        finally:
+            shutil.rmtree(tmp)
 
     def test_result_metas(self):
         self.logic.get_initial_result_set(["budget"])
@@ -111,11 +155,67 @@ class ShellSearchTest(unittest.TestCase):
         self.assertEqual(self.logic.launch_search(["tax", "forms"], 0), ["xdg-open", "hannah://ask?q=tax%20forms"])
         self.assertEqual(self.logic.launch_search([], 0), ["xdg-open", "hannah://ask"])
 
-    def test_default_search_function_is_search_query(self):
+    def test_default_search_function_never_refreshes_in_the_call(self):
         with mock.patch.object(search, "query", return_value=HITS[:1]) as query:
             logic = shell_search.ShellSearch(launcher=self.launched.append)
             self.assertEqual(logic.get_initial_result_set(["budget"]), ["app:budget-planner.desktop"])
-        query.assert_called_once_with("budget", kinds=shell_search.OVERVIEW_KINDS, limit=shell_search.MAX_RESULTS)
+        query.assert_called_once_with("budget", kinds=shell_search.OVERVIEW_KINDS, limit=shell_search.MAX_RESULTS,
+                                      refresh="never")
+
+    def test_refresh_runs_in_the_background_one_at_a_time(self):
+        started, release = threading.Event(), threading.Event()
+        calls = []
+
+        def slow_refresh():
+            calls.append(1)
+            started.set()
+            release.wait(5)
+
+        logic = shell_search.ShellSearch(search_fn=self.index, launcher=self.launched.append, refresh_fn=slow_refresh)
+        thread = logic.refresh_in_background()
+        self.assertTrue(started.wait(5))
+        self.assertIsNone(logic.refresh_in_background())   # one is already running
+        self.assertEqual(logic.get_initial_result_set(["budget"])[0], "app:budget-planner.desktop")   # not blocked
+        release.set()
+        thread.join(5)
+        self.assertEqual(calls, [1])
+        again = logic.refresh_in_background()
+        again.join(5)
+        self.assertEqual(calls, [1, 1])
+
+    def test_a_failed_refresh_does_not_stop_the_provider(self):
+        def broken():
+            raise search.SearchRefused("no home")
+        logic = shell_search.ShellSearch(search_fn=self.index, launcher=self.launched.append, refresh_fn=broken)
+        with mock.patch("sys.stderr"):
+            logic.refresh_in_background().join(5)
+        self.assertEqual(logic.get_initial_result_set(["budget"])[0], "app:budget-planner.desktop")
+
+    def test_default_refresh_is_refresh_index(self):
+        logic = shell_search.ShellSearch(search_fn=self.index, launcher=self.launched.append)
+        self.assertIs(logic.refresh_fn, search.refresh_index)
+
+    def test_openers_run_outside_the_service(self):
+        self.assertEqual(shell_search.launch_argv(["xdg-open", "hannah://memory"]),
+                         ["systemd-run", "--user", "--collect", "--quiet", "--slice=app.slice",
+                          "--property=ExitType=cgroup", "--", "xdg-open", "hannah://memory"])
+        self.assertNotIn("--scope", shell_search.LAUNCH_PREFIX)   # a scope would still inherit the seccomp filter
+        with mock.patch.object(shell_search.shutil, "which", return_value="/usr/bin/systemd-run"), \
+                mock.patch.object(shell_search.subprocess, "run") as run, \
+                mock.patch.object(shell_search.subprocess, "Popen") as popen:
+            shell_search._spawn(["gtk-launch", "budget-planner"])
+        popen.assert_not_called()
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[: len(shell_search.LAUNCH_PREFIX)], list(shell_search.LAUNCH_PREFIX))
+        self.assertEqual(argv[-2:], ["gtk-launch", "budget-planner"])
+        self.assertNotIn("shell", run.call_args.kwargs)
+
+    def test_no_systemd_run_means_nothing_is_opened(self):
+        with mock.patch.object(shell_search.shutil, "which", return_value=None), \
+                mock.patch.object(shell_search.subprocess, "run") as run:
+            with self.assertRaises(RuntimeError):
+                shell_search._spawn(["xdg-open", "hannah://memory"])
+        run.assert_not_called()
 
     def test_real_index_end_to_end(self):
         tmp = os.path.realpath(tempfile.mkdtemp())
@@ -174,6 +274,12 @@ class DataFilesTest(unittest.TestCase):
         self.assertEqual(unit["Service"]["Type"], "dbus")
         self.assertEqual(unit["Service"]["ExecStart"], "/usr/bin/python3 -m hannah_os.shell_search")
         self.assertEqual(dbus["Exec"], unit["Service"]["ExecStart"])
+
+    def test_unit_documents_that_openers_leave_its_sandbox(self):
+        with open(os.path.join(PLATFORM, "data", "systemd-user", "hannah-search-provider.service")) as handle:
+            text = handle.read()
+        self.assertIn("systemd-run --user", text)
+        self.assertIn("RestrictAddressFamilies=AF_UNIX", text)
 
 
 if __name__ == "__main__":

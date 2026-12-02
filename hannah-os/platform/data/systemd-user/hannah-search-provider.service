@@ -3,7 +3,14 @@
 # after five idle minutes. It runs as the signed-in user, reads only that user's
 # search index (~/.local/share/hannah/search.sqlite), apps, skills and actions,
 # and opening a result only runs xdg-open or gtk-launch with a fixed argv.
-# Not verified on a real GNOME session yet.
+# Those openers are NOT children of this unit: shell_search.py starts them with
+# "systemd-run --user --collect --quiet --slice=app.slice --property=ExitType=cgroup --",
+# a transient service of the user manager, so the app they open does not inherit the
+# sandbox below (AF_UNIX only, the seccomp filter, NoNewPrivileges) or this unit's
+# cgroup (MemoryMax=, and the kill when the provider idle-exits). systemd-run only
+# talks to the user manager over its AF_UNIX socket, which the filter allows.
+# Not verified on a real GNOME session yet; "systemd-analyze --user verify" on this
+# file is still to be run on Linux (only parsed with configparser on macOS so far).
 [Unit]
 Description=HANNAH OS search provider for GNOME Shell
 PartOf=graphical-session.target
