@@ -95,6 +95,9 @@ fi
 systemctl set-default "${HANNAH_DEFAULT_TARGET}"
 # HANNAH's first boot replaces systemd's interactive one; apt never runs on an image-based system.
 systemctl mask systemd-firstboot.service apt-daily.timer apt-daily-upgrade.timer
+# The root is fixed-size and read-only (A/B). The GPT auto-generator still adds systemd-growfs-root on some
+# systemd versions, and it fails every boot: masked here (a unit in /etc wins over a generated one).
+systemctl mask systemd-growfs-root.service
 if [ "${HANNAH_ETC_OVERLAY}" != "yes" ]; then
     # Nothing should write to the read-only /etc at boot.
     systemctl mask ldconfig.service systemd-update-done.service

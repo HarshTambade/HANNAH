@@ -160,6 +160,8 @@ def test_partition_layout_is_ab_with_separate_var(board):
     assert root_a["Format"] == ["ext4"] and root_a["CopyFiles"] == ["/"]
     # Fixed size and mounted read-only: systemd-growfs-root would fail every boot trying to grow it.
     assert root_a["GrowFileSystem"] == ["no"]
+    # The GPT auto-generator still adds systemd-growfs-root on some systemd versions: masked in the image.
+    assert "systemctl mask systemd-growfs-root.service" in COMMON_POSTINST
     assert "/var/" in root_a["ExcludeFiles"], "/var lives on its own partition"
     assert root_b["Label"] == ["_empty"] and not root_b["Format"] and not root_b["CopyFiles"]
     assert root_a["SizeMinBytes"] == root_b["SizeMinBytes"] == root_a["SizeMaxBytes"] == root_b["SizeMaxBytes"] == ["@ROOT_SIZE@"]
@@ -392,6 +394,13 @@ def test_firewall_is_outbound_only():
     assert f'include "{firstboot.SYSTEM_DIR}/firewall/*.nft"' in nft
     tmpfiles = extra_file("usr/lib/tmpfiles.d/hannah-system.conf").read_text()
     assert f"{firstboot.SYSTEM_DIR}/firewall/00-local.nft" in tmpfiles, "the include pattern always matches a file"
+    # tmpfiles writes an argument without a trailing newline, and nft rejects a file holding only an unterminated
+    # comment: the whole firewall then fails to load. The rules files are created empty.
+    robot_tmpfiles = (MKOSI / "editions/robot/mkosi.extra/usr/lib/tmpfiles.d/hannah-robot-os.conf").read_text()
+    for line in (tmpfiles + robot_tmpfiles).splitlines():
+        fields = line.split()
+        if fields and fields[0].startswith(("f", "w")) and fields[1].endswith(".nft"):
+            assert len(fields) <= 6, f"no tmpfiles argument for an nft file: {line}"
     assert "inet hannah input" in firstboot.ssh_firewall_rules([ipaddress.ip_network("10.0.0.0/8")])
 
 
