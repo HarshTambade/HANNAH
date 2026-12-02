@@ -328,7 +328,8 @@ describe("companion settings", () => {
     expect(html).toMatch(/<input type="radio" disabled=""[^>]*value="3d"/);
     expect(html).toContain("Unavailable:");
     expect(html).toContain("Hide HANNAH");
-    expect(html).toContain("not yet reported");
+    expect(html).toContain("works while the agent acts");
+    expect(html).toContain("Explaining is built but not");
   });
 
   it("is mounted on the settings screen", () => {

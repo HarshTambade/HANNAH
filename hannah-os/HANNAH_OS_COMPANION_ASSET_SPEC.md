@@ -292,16 +292,14 @@ this spec exists to test against.
 
 - **States reached in the product.** The chat reports idle, listening,
   thinking and speaking; sleeping follows idle time or a hidden window; happy
-  and concerned follow the reply's emotion. **Working, explaining and warning
-  (and the waiting-for-approval pose, which shows as warning) are built in
-  the state machine and the rig but nothing reports them yet**, so they are
-  seen only in tests. Settings → Companion says so. Follow-up (owned by the
-  lead, outside this package): the chat reports `explaining` for a long
-  streamed answer and `error` for a failed request, the approval queue
-  (`ApprovalCenter`) reports `waitingApproval`, and the agent runtime reports
-  `agentTaskRunning`, each through `reportCompanionSignals`
-  (`client/src/services/avatar/companionState.ts`), with one integration test
-  per producer.
+  and concerned follow the reply's emotion. Through `reportCompanionSignals`
+  (`client/src/services/avatar/companionState.ts`): the chat reports
+  `agentTaskRunning` (working) while the agent acts and `error` (concerned)
+  when a request fails; the app watches `ApprovalCenter` and reports
+  `waitingApproval` (shown as warning) while an action waits for approval,
+  without hosting the request. **Explaining is built in the state machine and
+  the rig but nothing reports it**: replies don't stream, so there is no long
+  streamed answer to signal. Settings → Companion says so.
 - **Settings.** Display (3D, 2D, hidden) and motion (system, reduced, full)
   are under Settings, below the settings page, until the settings screen gets
   its own Companion Character section. "Show HANNAH" brings back the display

@@ -44,6 +44,7 @@ import { screenIncomingPrompt, screenOutgoingText } from "../services/AgentGuard
 import { hasDesktopBridge, runDesktopAgentTurn } from "../services/DesktopAgent";
 import { trackEvent } from "../services/events";
 import FeedbackModal from "./FeedbackModal";
+import { reportCompanionSignals } from "../services/avatar/companionState";
 import ShareDialog from "./ShareDialog";
 import ProjectsPanel from "./ProjectsPanel";
 import { Projects, PROJECTS_EVENT, type ProjectChat } from "../services/Projects";
@@ -328,6 +329,11 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
   const [isSavingMobileApiKey, setIsSavingMobileApiKey] = useState(false);
   const [isRemovingMobileApiKey, setIsRemovingMobileApiKey] = useState(false);
   const [agentActivity, setAgentActivity] = useState<AgentActivity | null>(null);
+  // The companion works while the agent acts (runs tools) and looks concerned when a request failed.
+  // Waiting for approval comes from ApprovalCenter in App; "explaining" has no producer (replies don't stream).
+  const agentActing = agentActivity?.phase === "acting";
+  useEffect(() => { reportCompanionSignals({ agentTaskRunning: agentActing }); }, [agentActing]);
+  useEffect(() => () => reportCompanionSignals({ agentTaskRunning: false, error: false }), []);
   // Team mode: plan with specialist agents, run steps in parallel, verify.
   const [teamMode, setTeamMode] = useState(() => {
     try { return window.localStorage.getItem("hannah.chat.team") === "true"; } catch { return false; }
@@ -337,6 +343,8 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
   }, [teamMode]);
   const [modelDownloadProgress, setModelDownloadProgress] = useState(0);
   const [error, setError] = useState("");
+  const failed = Boolean(error) && error !== "Stopped.";
+  useEffect(() => { reportCompanionSignals({ error: failed }); }, [failed]);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Emergency stop for the running agent turn.
   const stopRef = useRef<AbortController | null>(null);

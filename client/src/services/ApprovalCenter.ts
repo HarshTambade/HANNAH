@@ -61,6 +61,15 @@ export const ApprovalCenter = {
   hasHost() {
     return hosts > 0;
   },
+  /**
+   * Watch the pending requests without hosting them: a watcher can't answer, so it doesn't count as a
+   * host and its leaving never declines anything (the companion uses it to look like she's waiting).
+   */
+  watch(listener: (requests: ApprovalRequest[]) => void) {
+    listeners.add(listener);
+    listener(snapshot());
+    return () => { listeners.delete(listener); };
+  },
   /** A screen that renders approval cards registers itself while mounted. */
   attachHost(listener: (requests: ApprovalRequest[]) => void) {
     hosts += 1;

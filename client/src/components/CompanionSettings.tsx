@@ -99,9 +99,9 @@ export default function CompanionSettings() {
       </div>
 
       <p className="text-xs text-slate-500">
-        She shows idle, listening, thinking, speaking and sleeping from the chat today. Working, explaining, waiting
-        for approval and warning are built but not yet reported by the agent runtime, approvals or chat errors, so
-        you won't see them yet.
+        She shows idle, listening, thinking, speaking and sleeping from the chat, works while the agent acts, waits
+        when something needs your approval, and looks concerned when a request fails. Explaining is built but not
+        yet reported (replies don't stream), so you won't see it yet.
       </p>
 
       {unsaved ? (
