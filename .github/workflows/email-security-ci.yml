@@ -1,0 +1,40 @@
+name: Email security CI
+
+on:
+  push:
+    branches: [main]
+    paths: ["email-security/**", ".github/workflows/email-security-ci.yml"]
+  pull_request:
+    paths: ["email-security/**", ".github/workflows/email-security-ci.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: email-security
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: emailsec_test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[test]"
+      - run: pytest
+        env:
+          EMAIL_SECURITY_TEST_POSTGRES_URL: postgresql+psycopg://postgres:test@127.0.0.1:5432/emailsec_test
+      - run: docker build -t hannah-email-security .
+        if: matrix.python == '3.13'

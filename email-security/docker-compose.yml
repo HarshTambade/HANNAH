@@ -1,0 +1,87 @@
+# HANNAH email security, beside a HANNAH server.
+#   1. cp .env.example .env and set POSTGRES_PASSWORD (letters and digits) and EMAIL_SECURITY_VAULT_KEY
+#   2. docker compose up -d --build   ->  http://127.0.0.1:8100/health/ready
+# The local model: Ollama on this machine (default), or `docker compose --profile ollama up -d` with
+#   COMPOSE_OLLAMA_URL=http://ollama:11434, then: docker compose exec ollama ollama pull qwen3.5:9b
+# ClamAV joins here in phase 4.
+name: hannah-email-security
+
+x-service: &service
+  build: .
+  image: hannah-email-security:0.3.0
+  environment:
+    EMAIL_SECURITY_ENVIRONMENT: production
+    EMAIL_SECURITY_DATABASE_URL: postgresql+psycopg://emailsec:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/emailsec
+    EMAIL_SECURITY_VAULT_KEY: ${EMAIL_SECURITY_VAULT_KEY:?Set EMAIL_SECURITY_VAULT_KEY in .env}
+    EMAIL_SECURITY_VAULT_PREVIOUS_KEYS: ${EMAIL_SECURITY_VAULT_PREVIOUS_KEYS:-}
+    # HANNAH on this same machine. For another machine, set its https address and false on the next line.
+    EMAIL_SECURITY_HANNAH_API_URL: ${COMPOSE_HANNAH_API_URL:-http://host.docker.internal:3001}
+    EMAIL_SECURITY_ALLOW_INSECURE_HANNAH_URL: ${COMPOSE_ALLOW_INSECURE_HANNAH_URL:-true}
+    EMAIL_SECURITY_ALLOWED_ORIGINS: ${EMAIL_SECURITY_ALLOWED_ORIGINS:-}
+    EMAIL_SECURITY_AUTOMATION_DISABLED: ${EMAIL_SECURITY_AUTOMATION_DISABLED:-false}
+    EMAIL_SECURITY_RATE_LIMIT_PER_MINUTE: ${EMAIL_SECURITY_RATE_LIMIT_PER_MINUTE:-120}
+    EMAIL_SECURITY_PUBLIC_URL: ${EMAIL_SECURITY_PUBLIC_URL:-}
+    EMAIL_SECURITY_CONNECT_RETURN_URL: ${EMAIL_SECURITY_CONNECT_RETURN_URL:-}
+    EMAIL_SECURITY_GOOGLE_CLIENT_ID: ${EMAIL_SECURITY_GOOGLE_CLIENT_ID:-}
+    EMAIL_SECURITY_GOOGLE_CLIENT_SECRET: ${EMAIL_SECURITY_GOOGLE_CLIENT_SECRET:-}
+    EMAIL_SECURITY_MICROSOFT_CLIENT_ID: ${EMAIL_SECURITY_MICROSOFT_CLIENT_ID:-}
+    EMAIL_SECURITY_MICROSOFT_CLIENT_SECRET: ${EMAIL_SECURITY_MICROSOFT_CLIENT_SECRET:-}
+    EMAIL_SECURITY_MICROSOFT_TENANT: ${EMAIL_SECURITY_MICROSOFT_TENANT:-common}
+    EMAIL_SECURITY_GMAIL_PUBSUB_TOPIC: ${EMAIL_SECURITY_GMAIL_PUBSUB_TOPIC:-}
+    EMAIL_SECURITY_GMAIL_PUSH_AUDIENCE: ${EMAIL_SECURITY_GMAIL_PUSH_AUDIENCE:-}
+    EMAIL_SECURITY_GMAIL_PUSH_SERVICE_ACCOUNT: ${EMAIL_SECURITY_GMAIL_PUSH_SERVICE_ACCOUNT:-}
+    EMAIL_SECURITY_OLLAMA_URL: ${COMPOSE_OLLAMA_URL-http://host.docker.internal:11434}
+    EMAIL_SECURITY_ALLOW_REMOTE_OLLAMA: "true"
+    EMAIL_SECURITY_OLLAMA_MODEL: ${EMAIL_SECURITY_OLLAMA_MODEL:-qwen3.5:9b}
+    EMAIL_SECURITY_OLLAMA_TIMEOUT_SECONDS: ${EMAIL_SECURITY_OLLAMA_TIMEOUT_SECONDS:-300}
+    EMAIL_SECURITY_POLL_SECONDS: ${EMAIL_SECURITY_POLL_SECONDS:-120}
+    EMAIL_SECURITY_INITIAL_LOOKBACK_DAYS: ${EMAIL_SECURITY_INITIAL_LOOKBACK_DAYS:-1}
+    EMAIL_SECURITY_LOG_LEVEL: ${EMAIL_SECURITY_LOG_LEVEL:-INFO}
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  migrate:
+    <<: *service
+    command: ["python", "-m", "hannah_email_security.migrate"]
+    healthcheck: { disable: true }
+    depends_on:
+      db: { condition: service_healthy }
+  api:
+    <<: *service
+    restart: unless-stopped
+    ports: ["127.0.0.1:8100:8100"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+  worker:
+    <<: *service
+    restart: unless-stopped
+    command: ["python", "-m", "hannah_email_security.worker"]
+    healthcheck: { disable: true }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: emailsec
+      POSTGRES_DB: emailsec
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes: ["email-security-db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U emailsec -d emailsec"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  ollama:
+    image: ollama/ollama
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes: ["ollama-models:/root/.ollama"]
+
+volumes:
+  email-security-db:
+  ollama-models:

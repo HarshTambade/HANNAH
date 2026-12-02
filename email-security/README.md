@@ -1,0 +1,99 @@
+# HANNAH email security
+
+A separate service that will watch authorized Gmail and Outlook accounts, explain what looks dangerous, and quarantine confirmed threats reversibly.
+
+**Phase 3 of 10. It connects mailboxes, read-only, and analyzes new messages with fixed checks and a local model. It only recommends: it does not quarantine, alert or look anything up online yet, and it has not been run with a real mailbox.** What is done and how it was checked: [PROGRESS.md](PROGRESS.md).
+
+## How it fits HANNAH
+
+```
+Browser / app ──HANNAH session──► email security (FastAPI, :8100) ──► its own PostgreSQL
+                                        │
+                                        └─ "whose session is this?" ─► HANNAH server /api/account/status
+```
+
+- **Sign-in is HANNAH's.** This service has no passwords. Each request carries the HANNAH session or developer key, and HANNAH says whose it is. If HANNAH can't answer, the request gets 503. A developer key can read but never change protection.
+- **Its own process, database and encryption key.** Mailbox tokens don't share a process with `backend/`, which can control the desktop, or a key with the HANNAH server.
+- **Adapters behind interfaces** ([ports.py](hannah_email_security/interfaces/ports.py)). Providers, models, reputation services and scanners are replaceable. A model gives an opinion; deterministic code decides.
+- **It needs a computer that stays on.** Mailbox monitoring can't run on Vercel functions.
+
+| Folder | Holds |
+| --- | --- |
+| `api/` | HTTP, sign-in, limits |
+| `domain/` | Vocabulary and the normalized email |
+| `interfaces/` | What adapters must provide |
+| `analysis/` | The checks, the local model and the decision rules |
+| `providers/` | Gmail, Outlook, their sign-in and notifications |
+| `db/`, `../migrations/` | Tables and their migrations |
+| `security/` | Vault, identity, redaction, rate limits |
+| `services/` | Mailboxes, sync, push, retention, settings, audit, the durable queue |
+| `worker.py` | The process that polls and runs jobs |
+
+## Run
+
+Development, with a HANNAH server that has accounts (`DATABASE_URL`) on port 3001:
+
+```
+cd email-security
+python -m venv .venv                     # then activate it
+pip install -e ".[test]"
+python -m hannah_email_security.migrate
+uvicorn hannah_email_security.api.app:create_app --factory --port 8100 --no-access-log
+python -m hannah_email_security.worker     # in a second terminal
+```
+
+Docker: copy `.env.example` to `.env`, set `POSTGRES_PASSWORD` and `EMAIL_SECURITY_VAULT_KEY`, then `docker compose up -d --build`. Every setting is described in [.env.example](.env.example).
+
+## Connect a mailbox
+
+1. **Google:** in a Google Cloud project, enable the Gmail API and create a *web application* OAuth client. Redirect address: `<PUBLIC_URL>/api/v1/oauth/gmail/callback`. Reading Gmail is a restricted permission: add test users, or complete Google's review before a public release.
+2. **Microsoft:** in Entra, register a *web* app with the delegated permissions `User.Read` and `Mail.Read`. Redirect address: `<PUBLIC_URL>/api/v1/oauth/outlook/callback`.
+3. Put the ids and secrets in `.env`.
+4. `POST /api/v1/email-accounts/gmail/connect`, open the address it returns, consent, then send the code shown to `POST /api/v1/email-accounts/complete`.
+
+The code exists because consent alone doesn't prove who is consenting: without it, someone could start a connection and trick you into giving them your mailbox.
+
+**How new mail is found.** The worker asks every `POLL_SECONDS`. With a public https address, Outlook also notifies at once; with a Pub/Sub topic, so does Gmail. A notification only means "look again"; nothing in it is believed. Gmail: everything received except spam and trash. Outlook: the inbox.
+
+**What is kept.** The message, sealed, for the person's `email_content_days` (7 by default). Disconnecting deletes everything except the audit log.
+
+## How an email is judged
+
+1. **Fixed checks** (no network): what the receiving provider recorded for SPF, DKIM and DMARC; who the sender claims to be; where links really go; look-alike names; wording; attachment names; hidden text and text aimed at an AI.
+2. **The local model** (Ollama) reads the message and gives an opinion. It has no tools, and its answer must fit a fixed form.
+3. **The decision** is plain code ([decision.py](hannah_email_security/analysis/decision.py)). Evidence from at least two kinds of check is needed to recommend quarantine. The model can raise suspicion; it can't confirm a threat or outweigh evidence. An email that tricks the model therefore gains nothing.
+
+Without the model, the fixed checks still count, nothing is called legitimate, and the email is read by the model later.
+
+`confidence_score` says how settled the rules are. It isn't a probability.
+
+**The model.** Install [Ollama](https://ollama.com), then `ollama pull qwen3.5:9b`, or set `EMAIL_SECURITY_OLLAMA_MODEL` to another. Models that Ollama runs in the cloud are refused, because whole emails are sent to the model.
+
+**Measure it.** `python -m evaluation.run --model qwen3.5:9b`. The 50 emails are invented, by the same author as the rules, so the results say the parts work together. They don't say how well real mail is judged.
+
+## Test
+
+```
+pytest
+# also on PostgreSQL; the database is wiped, so its name must end in _test
+EMAIL_SECURITY_TEST_POSTGRES_URL=postgresql+psycopg://user:pass@127.0.0.1:5432/emailsec_test pytest
+```
+
+## API
+
+| Route | Who |
+| --- | --- |
+| `GET /health/live`, `GET /health/ready` | Anyone |
+| `GET /api/v1/email-accounts`, `GET /api/v1/email-accounts/{id}` | Session or developer key |
+| `POST /api/v1/email-accounts/{gmail,outlook}/connect`, `POST /api/v1/email-accounts/complete` | Signed-in person |
+| `POST /api/v1/email-accounts/{id}/sync`, `DELETE /api/v1/email-accounts/{id}` | Signed-in person |
+| `GET /api/v1/emails`, `GET /api/v1/emails/{id}`, `GET /api/v1/emails/{id}/analysis` | Session or developer key |
+| `POST /api/v1/emails/{id}/analyze` | Signed-in person |
+| `GET /api/v1/integrations/local-model` | Session or developer key |
+| `GET /api/v1/oauth/{provider}/callback` | Single-use state |
+| `POST /api/v1/webhooks/gmail`, `POST /api/v1/webhooks/outlook` | Google's signature; the channel's secret |
+| `GET /api/v1/settings/security` | Session or developer key |
+| `PATCH /api/v1/settings/security` | Signed-in person |
+| `GET /api/v1/audit-logs` | Session or developer key |
+
+The specification's other routes don't exist yet. They answer 404 until the phase that builds them.
