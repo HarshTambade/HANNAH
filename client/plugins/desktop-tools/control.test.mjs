@@ -1,13 +1,16 @@
 // Rules for computer control (electron/dist/control.mjs), with a stand-in
 // adapter that keeps a tiny window: what's checked here is when HANNAH may act,
 // what asks first, what's refused, and how actions are verified and recorded.
-// The real macOS adapter is exercised by scripts/macos-control-check.mjs.
+// The real macOS adapter is exercised by scripts/macos-control-check.mjs. The
+// Linux adapter is tested here with a fake execFile, and its Python helper by
+// client/native/linux-control/test_hannah_atspi_control.py with a fake Atspi;
+// neither has been run against a real GNOME session (unverified).
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createControlTools, createUnsupportedAdapter, riskyKey } from "./electron/dist/control.mjs";
+import { ASK_EVERY_ACTION, createControlTools, createLinuxAdapter, createPlatformAdapter, createUnsupportedAdapter, HUMAN_CHECK, linuxSessionType, NEVER_CONTROL, riskyKey } from "./electron/dist/control.mjs";
 import { ASK_BEFORE_PRESS, NEVER_PRESS } from "./electron/dist/core.mjs";
 
 function world() {
@@ -217,7 +220,7 @@ test("the emergency stop ends control, cancels the task, and drops an action wai
   await assert.rejects(tools.observeScreen({}), { code: "NO_SESSION" });
 });
 
-test("Windows and Linux say control isn't built yet instead of pretending", async () => {
+test("Windows, and Linux without its helper, say control isn't available instead of pretending", async () => {
   for (const platform of ["win32", "linux"]) {
     const { tools } = setup({ platformAdapter: createUnsupportedAdapter(platform) });
     const status = await tools.controlStatus();
@@ -225,4 +228,175 @@ test("Windows and Linux say control isn't built yet instead of pretending", asyn
     assert.match(status.reason, platform === "win32" ? /UI Automation/ : /AT-SPI/);
     await assert.rejects(tools.startControl({ reason: "x" }), { code: "UNSUPPORTED" });
   }
+  // createPlatformAdapter picks the Linux helper only when the file is in this build.
+  const missing = createPlatformAdapter({ platform: "linux", helperPath: "/opt/HANNAH/resources/linux-control/hannah_atspi_control.py", exists: () => false });
+  assert.equal(missing.available, false);
+  assert.match(missing.reason, /AT-SPI/);
+  assert.equal(createPlatformAdapter({ platform: "linux" }).available, false);
+  const present = createPlatformAdapter({ platform: "linux", helperPath: "/h.py", exists: () => true, env: { XDG_SESSION_TYPE: "wayland" } });
+  assert.equal(present.platform, "linux");
+  assert.equal(present.available, true);
+});
+
+test("CAPTCHAs, passkeys and verification codes are never pressed, clicked, filled or typed into", async () => {
+  const { tools, state } = setup();
+  state.buttons = [{ label: "I'm not a robot" }, { label: "Sign in with a passkey" }, { label: "Bold" }];
+  await tools.startControl({ reason: "sign in" });
+  const task = await tools.startControlTask({ request: "Sign in", plan: ["press"] });
+  let seen = await tools.observeScreen({ taskId: task.id });
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "press", path: "0.2.0" }), { code: "HUMAN_CHECK" });
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "click", x: 85, y: 15 }), { code: "HUMAN_CHECK" });
+  state.buttons = [{ label: "Verification code" }];
+  seen = await tools.observeScreen({ taskId: task.id });
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "set-value", path: "0.2.0", text: "123456" }), { code: "HUMAN_CHECK" });
+  assert.equal(state.calls.length, 0, "the helper was never asked");
+  for (const text of ["Enter the 6-digit one-time code", "Two-factor authentication", "Use your security key", "hCaptcha"]) assert.match(text, HUMAN_CHECK);
+  for (const text of ["Bold", "Send", "Photos", "Copy"]) assert.doesNotMatch(text, HUMAN_CHECK);
+});
+
+test("the desktop's own security prompts and keyrings on Linux are never controlled", () => {
+  const refused = (app) => NEVER_CONTROL.some((rule) => rule.test(app));
+  assert.ok(refused({ name: "gnome-shell", bundleId: "gnome-shell" }), "polkit and lock-screen prompts live in the shell");
+  assert.ok(refused({ name: "Passwords and Keys", bundleId: "seahorse" }));
+  assert.ok(refused({ name: "gcr-prompter", bundleId: "gcr-prompter" }));
+  assert.ok(refused({ name: "pinentry", bundleId: "pinentry-gnome3" }));
+  assert.ok(!refused({ name: "gnome-text-editor", bundleId: "gnome-text-editor" }));
+  assert.ok(ASK_EVERY_ACTION.test("ptyxis") && ASK_EVERY_ACTION.test("gnome-control-center"));
+});
+
+// ----- Linux: the AT-SPI helper through a fake execFile (no Python, no desktop) -----
+
+/** A fake execFile: records each call and answers with `reply(command, options)` (an answer object, or { processError, stdout }). */
+function fakeExec(reply) {
+  const calls = [];
+  const execFile = (file, args, options, callback) => {
+    const call = { file, args, options, stdin: "" };
+    calls.push(call);
+    return {
+      stdin: {
+        end(text) {
+          call.stdin = JSON.parse(text);
+          const answer = reply(args.at(-1), call.stdin);
+          setImmediate(() => {
+            if (answer?.processError || answer?.stdout !== undefined) callback(answer.processError || null, answer.stdout ?? "", "");
+            else callback(answer.ok ? null : Object.assign(new Error("exit 1"), { code: 1 }), `${JSON.stringify(answer)}\n`, "");
+          });
+        },
+      },
+    };
+  };
+  return { execFile, calls };
+}
+
+test("the Linux adapter runs the helper with the system Python, isolated, one command per process", async () => {
+  const { execFile, calls } = fakeExec((command) => (command === "status" ? { ok: true, platform: "linux", accessibility: true, sessionType: "wayland" } : { ok: true, apps: [] }));
+  const adapter = createLinuxAdapter({ helperPath: "/opt/HANNAH/resources/linux-control/hannah_atspi_control.py", execFile, env: { XDG_SESSION_TYPE: "wayland" } });
+  const status = await adapter.status();
+  assert.equal(status.accessibility, true);
+  assert.equal(calls[0].file, "/usr/bin/python3");
+  assert.deepEqual(calls[0].args, ["-I", "/opt/HANNAH/resources/linux-control/hannah_atspi_control.py", "status"]);
+  assert.equal(calls[0].options.timeout, 15_000);
+  await adapter.observe({ pid: 42, maxNodes: 100 });
+  assert.equal(calls[1].args.at(-1), "observe");
+  assert.deepEqual(calls[1].stdin, { pid: 42, maxNodes: 100 });
+});
+
+test("the Linux adapter turns helper errors, a missing Python and timeouts into clear errors", async () => {
+  const errorExec = fakeExec(() => ({ ok: false, code: "CHANGED", error: "The interface changed." }));
+  await assert.rejects(createLinuxAdapter({ helperPath: "/h.py", execFile: errorExec.execFile }).act("press", { path: "1.2" }), { code: "CHANGED", message: "The interface changed." });
+  const missing = fakeExec(() => ({ processError: Object.assign(new Error("spawn /usr/bin/python3 ENOENT"), { code: "ENOENT" }) }));
+  await assert.rejects(createLinuxAdapter({ helperPath: "/h.py", execFile: missing.execFile }).status(), { code: "UNAVAILABLE", message: /Python 3/ });
+  const slow = fakeExec(() => ({ processError: Object.assign(new Error("killed"), { killed: true, signal: "SIGTERM" }) }));
+  await assert.rejects(createLinuxAdapter({ helperPath: "/h.py", execFile: slow.execFile, timeoutMs: 50 }).observe({}), { code: "TIMEOUT" });
+  assert.equal(slow.calls[0].options.timeout, 50);
+  const garbage = fakeExec(() => ({ processError: Object.assign(new Error("exit 2"), { code: 2 }), stdout: "Traceback (most recent call last):" }));
+  await assert.rejects(createLinuxAdapter({ helperPath: "/h.py", execFile: garbage.execFile }).running(), { code: "FAILED" });
+});
+
+/** A Linux desktop behind the fake helper: a text editor with a field, a button and a password field. */
+function linuxDesktop({ env = { XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0" }, accessibility = true } = {}) {
+  const state = { field: "", pressed: 0 };
+  const observation = () => ({
+    ok: true,
+    app: { name: "gnome-text-editor", bundleId: "gnome-text-editor", pid: 42, active: true },
+    window: { index: 1, title: "Notes", active: true },
+    windows: [{ index: 1, title: "Notes", minimized: false }],
+    focused: { role: "text", label: "Body" },
+    dialogs: [], errors: [], text: state.field,
+    elements: [
+      { path: "1.0", role: "text", label: "Body", value: state.field, focused: true },
+      { path: "1.1", role: "push button", label: "Bold", actions: ["click"] },
+      { path: "1.2", role: "password text", label: "Password", secure: true },
+    ],
+    fingerprint: `${state.field}|${state.pressed}`,
+  });
+  const { execFile, calls } = fakeExec((command, options) => {
+    if (command === "status") return accessibility ? { ok: true, platform: "linux", accessibility: true, sessionType: "wayland", input: false } : { ok: true, platform: "linux", accessibility: false, reason: "The AT-SPI accessibility libraries for Python (python3-gi and gir1.2-atspi-2.0) aren't installed." };
+    if (command === "observe" || command === "frontmost") return observation();
+    if (command === "running") return { ok: true, apps: [{ name: "gnome-text-editor", bundleId: "gnome-text-editor", pid: 42, active: true }] };
+    if (command === "set-value") {
+      // The helper refuses password fields itself too.
+      if (options.path === "1.2") return { ok: false, code: "SECURE_FIELD", error: "HANNAH never types into password fields." };
+      state.field = options.value;
+      return { ok: true, value: options.value };
+    }
+    if (command === "press") { state.pressed += 1; return { ok: true, action: "click" }; }
+    return { ok: false, code: "INPUT_UNAVAILABLE", error: "refused by the helper" };
+  });
+  return { state, calls, adapter: createLinuxAdapter({ helperPath: "/h.py", execFile, env }) };
+}
+
+test("on Linux, element actions go through the helper and the usual rules; password fields are refused", async () => {
+  const { state, calls, adapter } = linuxDesktop();
+  const { tools, dialogs } = setup({ platformAdapter: adapter });
+  const status = await tools.controlStatus();
+  assert.equal(status.platform, "linux");
+  assert.equal(status.input.available, false);
+  await tools.startControl({ reason: "write a note" });
+  assert.match(dialogs[0].detail, /can't send clicks or keystrokes/);
+  const task = await tools.startControlTask({ request: "Write hello", plan: ["set text", "verify"] });
+  let seen = await tools.observeScreen({ taskId: task.id });
+  assert.equal(seen.elements.find((element) => element.path === "1.2").secure, true);
+  const set = await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "set-value", path: "1.0", text: "hello" });
+  assert.equal(set.status, "action-confirmed");
+  assert.equal(state.field, "hello");
+  assert.deepEqual(calls.find((call) => call.args.at(-1) === "set-value").stdin.expect, { role: "text", label: "Body" });
+  seen = await tools.observeScreen({ taskId: task.id });
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "set-value", path: "1.2", text: "hunter2" }), { code: "SECURE_FIELD" });
+  // The rule in control.mjs stops it before the helper is asked.
+  assert.ok(!calls.some((call) => call.args.at(-1) === "set-value" && call.stdin.path === "1.2"));
+  // And the helper's own refusal reaches HANNAH if it ever is asked.
+  await assert.rejects(adapter.act("set-value", { path: "1.2", value: "x" }), { code: "SECURE_FIELD" });
+  await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "press", path: "1.1" });
+  assert.equal(state.pressed, 1);
+});
+
+test("on Wayland, clicks, scrolling, typing and keys are refused with the reason, before any dialog or helper call", async () => {
+  const { calls, adapter } = linuxDesktop();
+  assert.equal(adapter.sessionType, "wayland");
+  assert.match(adapter.inputUnavailable, /RemoteDesktop portal/);
+  const { tools, dialogs } = setup({ platformAdapter: adapter });
+  await tools.startControl({ reason: "type" });
+  const task = await tools.startControlTask({ request: "Type", plan: ["type"] });
+  const seen = await tools.observeScreen({ taskId: task.id });
+  const before = { dialogs: dialogs.length, calls: calls.length };
+  for (const options of [{ action: "type", text: "hi" }, { action: "key", key: "return" }, { action: "click", x: 5, y: 5 }, { action: "scroll", dy: 3 }, { action: "drag", fromX: 1, fromY: 1, toX: 2, toY: 2 }]) {
+    await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, ...options }), { code: "INPUT_UNAVAILABLE", message: /Wayland/ });
+  }
+  assert.equal(dialogs.length, before.dialogs, "nobody was asked about something that can't happen");
+  assert.equal(calls.length, before.calls, "the helper wasn't started");
+  await assert.rejects(adapter.act("click", { x: 1, y: 1 }), { code: "INPUT_UNAVAILABLE" });
+  // X11 sessions are refused too (input isn't built there), with their own reason.
+  const x11 = linuxDesktop({ env: { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" } }).adapter;
+  assert.equal(x11.sessionType, "x11");
+  await assert.rejects(x11.act("type", { text: "hi" }), { code: "INPUT_UNAVAILABLE", message: /aren't built for Linux/ });
+  assert.equal(linuxSessionType({ WAYLAND_DISPLAY: "wayland-0" }), "wayland");
+  assert.equal(linuxSessionType({ DISPLAY: ":1" }), "x11");
+});
+
+test("on Linux without the AT-SPI libraries, starting control says what's missing", async () => {
+  const { adapter } = linuxDesktop({ accessibility: false });
+  const { tools } = setup({ platformAdapter: adapter });
+  await assert.rejects(tools.startControl({ reason: "x" }), { code: "ACCESSIBILITY_UNAVAILABLE", message: /gir1\.2-atspi-2\.0/ });
+  assert.match((await tools.controlStatus()).reason, /python3-gi/);
 });
