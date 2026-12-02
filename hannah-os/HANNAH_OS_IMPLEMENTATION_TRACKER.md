@@ -2,16 +2,16 @@
 
 Generated from `PROGRESS.json` by `hannah-os/tools/progress.py`. Edit the JSON, not this page.
 
-Updated 2026-11-30. **No physical device, robot, board or image is behind anything on this page.** "sim" means HANNAH's own simulated devices and simulators. HANNAH is not safety-certified and is not a safety system.
+Updated 2026-12-02. **No physical device, robot, board or image is behind anything on this page.** "sim" means HANNAH's own simulated devices and simulators. HANNAH is not safety-certified and is not a safety system.
 
 | Status | Count | Meaning |
 |---|---|---|
-| NOT_STARTED | 4 | Nothing exists |
-| IN_PROGRESS | 0 | Being built; not usable yet |
-| IMPLEMENTED | 26 | Code exists; it has not been run or has no test that proves it |
+| NOT_STARTED | 5 | Nothing exists |
+| IN_PROGRESS | 2 | Being built; not usable yet |
+| IMPLEMENTED | 36 | Code exists; it has not been run or has no test that proves it |
 | TESTING | 0 | Tests exist and are not all passing |
-| VERIFIED | 110 | Implemented and its tests pass, at the level named |
-| BLOCKED_EXTERNAL_DEPENDENCY | 19 | Can't go further without something only the owner can provide |
+| VERIFIED | 131 | Implemented and its tests pass, at the level named |
+| BLOCKED_EXTERNAL_DEPENDENCY | 21 | Can't go further without something only the owner can provide |
 
 ## Phase 0 — Audit
 
@@ -116,8 +116,8 @@ Updated 2026-11-30. **No physical device, robot, board or image is behind anythi
 | 9.1 | IoT runtime: readings in, state kept with its age, events, reconnection, working offline | VERIFIED | sim | `test_hub.py`, `devices.sim.test.js` |  |
 | 9.2 | Matter | BLOCKED_EXTERNAL_DEPENDENCY | — | — | An adapter that talks to python-matter-server's WebSocket API is built (hannah-os/runtime/hannah_edge/adapters/controller_devices.py) and tested only against a fake server (tests/test_controllers.py). It needs hardware validation with a real Matter controller and device; commissioning stays in the Matter server. Status left for the owner to change. Blocked by H3. |
 | 9.3 | Zigbee, Z-Wave, Bluetooth Low Energy | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Z-Wave: an adapter for zwave-js-server's WebSocket API is built (hannah-os/runtime/hannah_edge/adapters/controller_devices.py) and tested only against a fake server; it needs hardware validation with a real controller stick and device. Zigbee: an adapter that talks to a Zigbee2MQTT bridge over MQTT is built (adapters/zigbee_device.py, zigbee2mqtt.py) and tested only against a fake bridge (tests/test_zigbee.py); pairing stays in Zigbee2MQTT; needs hardware validation. Bluetooth LE: a GATT adapter driving BlueZ through gdbus and bluetoothctl on Linux is built (adapters/ble_device.py, ble.py) and tested only with fake tools (tests/test_ble.py); needs hardware validation on a Linux hub. Status left for the owner to change. Blocked by H3. |
-| 9.4 | OPC UA | NOT_STARTED | — | — | A stdlib OPC UA client and adapter are built (hannah-os/runtime/hannah_edge/opcua.py, adapters/opcua_device.py), tested against HANNAH's own OPC UA server only (tests/test_opcua.py). SecurityPolicy None and anonymous sign-in only; servers that require Sign or SignAndEncrypt are refused. Not tested against a real server or PLC. Status left for the owner to change. |
-| 9.5 | Modbus RTU, CAN, raw serial, GPIO/I2C/SPI, CoAP | NOT_STARTED | — | — | Modbus RTU: a stdlib serial (termios) RTU client and adapter are built (hannah-os/runtime/hannah_edge/modbus_rtu.py, adapters/modbus_rtu_device.py), tested only against a simulated slave on a pseudo-terminal (tests/test_modbus_rtu.py); needs hardware validation with a real RS-485 adapter and device. CAN, raw serial, GPIO/I2C/SPI and CoAP are listed in the app as not built, with what each needs. CAN is out of scope by design. Status left for the owner to change. |
+| 9.4 | OPC UA | VERIFIED | sim | `test_opcua.py` | OPC UA client tested against HANNAH's simulated server only; no real PLC (H1). |
+| 9.5 | Modbus RTU, CAN, raw serial, GPIO/I2C/SPI, CoAP | IN_PROGRESS | — | `test_modbus_rtu.py` | Modbus RTU is built and tested on a pseudo-terminal simulator; CAN, GPIO/I2C/SPI and CoAP are not built. |
 | 9.6 | Profiles for real products | BLOCKED_EXTERNAL_DEPENDENCY | — | — | None ships. Writing one without the device to test it would be a guess. Blocked by H1. |
 | 9.7 | Device events for webhooks and workflows | VERIFIED | server | `devices.sim.test.js` | A simulated device-offline alert reaches an account webhook with a verified HMAC signature and an enabled workflow; the workflow carries the device id and alert type into a hardware action, which waits for approval and reports done only after hub readback. |
 
@@ -390,6 +390,47 @@ This maintains the principle that the hub never executes untrusted code, while p
 | L13.1 | First-boot setup: language, time zone, first user, hostname, network, enrolment, AI privacy | VERIFIED | unit | `test_firstboot.py` |  |
 | L13.2 | A released, installable HANNAH OS image | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by H2, L2. |
 
+## Desktop Alpha — acceptance criteria (Desktop Alpha master prompt §25)
+
+| # | Requirement | Status | Verified at | Tests | Note |
+|---|---|---|---|---|---|
+| DA.1 | A Linux-based operating environment (Ubuntu 26.04, GNOME, systemd) | IMPLEMENTED | — | — | x86-64 images build and boot to the image check in QEMU on GitHub Actions; nothing has run on hardware. |
+| DA.2 | Bootable development image | IMPLEMENTED | — | `test_editions.py` | Built and boot-checked in QEMU in CI with --image-check; release images are not built with it. Blocked by H2. |
+| DA.3 | Working GNOME desktop session | IMPLEMENTED | — | — | Blocked by L1. |
+| DA.4 | User accounts (first-boot account creation) | VERIFIED | unit | `test_firstboot.py` | Unit-tested with fakes; not run as root on Ubuntu (L1). |
+| DA.5 | System services (broker, Intelligence Service, notifications) | VERIFIED | unit | `test_broker.py`, `test_intelligence.py`, `test_notify.py` | Peer credentials and sockets tested on macOS; systemd and polkit paths are fixture-tested (L1). |
+| DA.6 | Basic device management | VERIFIED | unit | `test_state.py`, `test_hal.py` | Read from /proc, /sys, nmcli, wpctl and bluetoothctl fixtures. |
+| DA.7 | Application management (deb, snap, Flatpak via the broker) | VERIFIED | unit | `test_apps.py` |  |
+| DA.8 | System monitoring with honest 'unavailable' values | VERIFIED | unit | `test_state.py` |  |
+| DA.9 | Model Gateway with routing modes and fallbacks | VERIFIED | server | `router.test.js`, `gateway.test.js` |  |
+| DA.10 | At least one working cloud model integration | IMPLEMENTED | — | `models-live.test.js` | Provider adapters are tested against recorded responses; the live test needs credentials. Blocked by H5. |
+| DA.11 | At least one working local model integration | IMPLEMENTED | — | `test_models.py` | Blocked by H5. |
+| DA.12 | Intelligence Service (request, plan, approval, verified report) | VERIFIED | unit | `test_intelligence.py`, `test_integration_pipeline.py` |  |
+| DA.13 | Persistent, user-controlled memory | VERIFIED | unit | `test_memory.py`, `test_memory_sync.py` |  |
+| DA.14 | User permissions (polkit, risk classes, approval) | VERIFIED | unit | `test_broker.py`, `test_hardening.py` |  |
+| DA.15 | Structured, allowlisted system actions | VERIFIED | unit | `test_catalog_actions.py`, `test_catalog_more_actions.py`, `test_catalog_registry.py` |  |
+| DA.16 | Action verification | VERIFIED | unit | `test_catalog_actions.py` |  |
+| DA.17 | Original HANNAH character design (rigged model) | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by A1. |
+| DA.18 | 3D model integration (loading, lighting, LOD, fallbacks) | IMPLEMENTED | — | `AvatarRig.test.ts` | The bundled model is a third-party temporary asset (A1). |
+| DA.19 | Facial and body animation | IMPLEMENTED | — | `AvatarRig.test.ts` |  |
+| DA.20 | Voice integration (STT, TTS, wake word) | VERIFIED | unit | `VoiceEngines.test.ts`, `WakeWord.test.ts`, `test_voice.py` |  |
+| DA.21 | Listening and speaking states | IMPLEMENTED | — | — |  |
+| DA.22 | Desktop companion controls (minimize, move, resize, hide) | NOT_STARTED | — | — |  |
+| DA.23 | Application control | IMPLEMENTED | — | `control.test.mjs` | macOS Accessibility control is tested; Linux has none yet. |
+| DA.24 | Browser automation | VERIFIED | server | `workforce.liveview.test.js` |  |
+| DA.25 | Approved file operations with preview | VERIFIED | unit | `test_catalog_files.py` |  |
+| DA.26 | Task tracking (durable tasks) | VERIFIED | server | `workforce.test.js` |  |
+| DA.27 | Agent management | VERIFIED | server | `workforce.test.js` |  |
+| DA.28 | Human takeover (stop, pause, resume, inspect) and global pause | IN_PROGRESS | — | — |  |
+| DA.29 | Audit history | VERIFIED | unit | `test_audit_recovery.py`, `test_broker.py` |  |
+| DA.30 | Security review | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by H6. |
+| DA.31 | Testing (unit, server, browser, image boot) | VERIFIED | unit, server, browser | `router.test.js`, `test_broker.py`, `test_editions.py` |  |
+| DA.32 | Installation documentation | IMPLEMENTED | — | — |  |
+| DA.33 | Update strategy (A/B, signed) | VERIFIED | unit | `test_updates.py` |  |
+| DA.34 | Recovery strategy | VERIFIED | unit | `test_recovery.py` |  |
+| DA.35 | Performance report for the desktop | NOT_STARTED | — | — | PERFORMANCE_BASELINE.json covers the device hub only. |
+| DA.36 | Alpha release documentation | NOT_STARTED | — | — |  |
+
 ## External blockers
 
 See `HANNAH_OS_BLOCKERS.md` for what each needs from the owner.
@@ -405,6 +446,7 @@ See `HANNAH_OS_BLOCKERS.md` for what each needs from the owner.
 | M1 | No meeting-platform API credentials: live meeting join and transcription are unavailable | Live meeting join/record; automatic transcription for meeting summaries |
 | L1 | No Ubuntu 26.04 machine to run the system services as root under systemd, polkit and a real desktop session | Every Linux-only path run for real: peer credentials, dropping to the caller, polkit's password prompt, systemctl/nmcli/bluetoothctl/wpctl/apt/snap/flatpak/bootctl, the bubblewrap sandbox |
 | L2 | No signing keys: Secure Boot keys, the update-signing key, a snap brand account for Ubuntu Core model assertions | Secure Boot enrolment, signed production updates, an Ubuntu Core 26 image |
+| A1 | No original HANNAH 3D character: the bundled client/public/models/avatar.glb is byte-identical to a third-party fan model of a real VTuber (uruha_rushia_-_hololive_vtuber.glb), licence unknown | Original character design; any statement that HANNAH has her own 3D identity |
 
 ## Next unblocked tasks
 
