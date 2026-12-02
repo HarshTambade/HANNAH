@@ -2368,13 +2368,14 @@
    "feature": "Working GNOME desktop session",
    "status": "IMPLEMENTED",
    "files": [
-    "hannah-os/images/mkosi/editions/desktop/mkosi.conf"
+    "hannah-os/images/mkosi/editions/desktop/mkosi.conf",
+    "hannah-os/adr/0012-desktop-alpha-shell-layer.md"
    ],
    "dependsOn": [
     "DA.1"
    ],
    "acceptance": "A user logs in to GNOME on Wayland with HANNAH in the tray.",
-   "remaining": "The CI boot check reaches multi-user, not the graphical session; a graphical login has not been checked.",
+   "remaining": "The CI boot check reaches multi-user, not the graphical session. The HANNAH Shell extension (status, pause, sharing indicator) and the first-run handoff are built and checked only statically; none has run in GJS or a GNOME 50 session.",
    "blockedBy": [
     "L1"
    ]
@@ -2433,8 +2434,8 @@
     "unit"
    ],
    "acceptance": "Displays, audio, network, Bluetooth and storage are listed from Linux subsystems.",
-   "remaining": "Printers, keyboards, mice; run on real hardware.",
-   "note": "Read from /proc, /sys, nmcli, wpctl and bluetoothctl fixtures."
+   "remaining": "Run on real hardware.",
+   "note": "Displays, audio, network, Bluetooth, storage, printers (lpstat) and input devices (/proc/bus/input) from recorded output and fixture trees."
   },
   {
    "id": "DA.7",
@@ -2443,7 +2444,8 @@
    "feature": "Application management (deb, snap, Flatpak via the broker)",
    "status": "VERIFIED",
    "files": [
-    "hannah-os/platform/hannah_os/catalog/apps.py"
+    "hannah-os/platform/hannah_os/catalog/apps.py",
+    "client/src/components/SystemPage.tsx"
    ],
    "tests": [
     "hannah-os/platform/tests/test_apps.py"
@@ -2452,7 +2454,8 @@
     "unit"
    ],
    "acceptance": "Install, remove and update go through approval and the broker.",
-   "remaining": "Real installs over the network on Ubuntu 26.04; the app UI for it."
+   "remaining": "Real installs over the network on Ubuntu 26.04.",
+   "note": "The System screen shows package info, verified source and Flatpak permissions, and plans every install, removal, update and launch for approval."
   },
   {
    "id": "DA.8",
@@ -2467,7 +2470,8 @@
     "unit"
    ],
    "acceptance": "Every metric is measured or shown as unavailable.",
-   "remaining": "GPU/VRAM and per-app use."
+   "remaining": "Run on real hardware.",
+   "note": "GPU and VRAM (nvidia-smi, DRM), per-app use from cgroups, boot time (systemd-analyze) and failed services, from recorded output. The summary's tool commands run inside the action rather than through the broker executor, so they aren't in the audit record yet."
   },
   {
    "id": "DA.9",
@@ -2481,13 +2485,15 @@
    ],
    "tests": [
     "server/router.test.js",
-    "server/gateway.test.js"
+    "server/gateway.test.js",
+    "server/capabilities.test.js"
    ],
    "where": [
     "server"
    ],
    "acceptance": "Requests route by mode and privacy, with honest capabilities.",
-   "remaining": "Local Only and Offline modes in the app; capability negotiation."
+   "remaining": "Live runs against each provider (H5).",
+   "note": "Eight modes: Best quality, Balanced, Budget, Fastest, Local only, Private, Offline, Custom. Capabilities are reported with their source; unknown values are null, not guessed."
   },
   {
    "id": "DA.10",
@@ -2550,13 +2556,16 @@
    ],
    "tests": [
     "hannah-os/platform/tests/test_memory.py",
-    "hannah-os/platform/tests/test_memory_sync.py"
+    "hannah-os/platform/tests/test_memory_sync.py",
+    "hannah-os/platform/tests/test_continuity.py",
+    "hannah-os/platform/tests/test_service_wiring.py"
    ],
    "where": [
     "unit"
    ],
    "acceptance": "Memory survives restarts; view, export, forget, retention and sync control work.",
-   "remaining": "Category disable/correct and 'continue my X' on the OS."
+   "remaining": "—",
+   "note": "Categories, corrections, per-kind switches and retention; 'continue my X' is answered from stored memory by the Intelligence Service; tokens are kept in the OS keyring (secret-tool), not in memory."
   },
   {
    "id": "DA.14",
@@ -2623,19 +2632,23 @@
    "stage": "DA",
    "section": "Companion",
    "feature": "3D model integration (loading, lighting, LOD, fallbacks)",
-   "status": "IMPLEMENTED",
+   "status": "VERIFIED",
    "files": [
     "client/src/components/AvatarScene.tsx"
    ],
    "tests": [
-    "client/src/__tests__/AvatarRig.test.ts"
+    "client/src/__tests__/AvatarRig.test.ts",
+    "client/src/__tests__/CompanionState.test.ts"
    ],
    "dependsOn": [
     "DA.17"
    ],
    "acceptance": "The model renders, animates and falls back when 3D is unavailable.",
-   "remaining": "Ten states, no-GPU fallback, companion window.",
-   "note": "The bundled model is a third-party temporary asset (A1)."
+   "remaining": "Replace the temporary model (A1). Rendering on real GPUs is unmeasured.",
+   "note": "The bundled model is a third-party temporary asset (A1); 2D fallback for no WebGL, software rendering or low memory; reduced motion honoured.",
+   "where": [
+    "unit"
+   ]
   },
   {
    "id": "DA.19",
@@ -2653,7 +2666,8 @@
     "DA.17"
    ],
    "acceptance": "Expressions and clips for each state.",
-   "remaining": "Clips for the states beyond idle/listening/thinking/speaking."
+   "remaining": "Face rig, blendshapes and clips for the ten states on an original model (A1).",
+   "note": "Expressions and procedural motion for the ten states drive the temporary model."
   },
   {
    "id": "DA.20",
@@ -2677,21 +2691,35 @@
    "stage": "DA",
    "section": "Companion",
    "feature": "Listening and speaking states",
-   "status": "IMPLEMENTED",
+   "status": "VERIFIED",
    "files": [
     "client/src/services/avatar/expressions.ts"
    ],
    "acceptance": "The companion shows listening, thinking and speaking.",
-   "remaining": "Happy, concerned, working, explaining, warning, sleeping."
+   "remaining": "Explaining has no producer (replies don't stream).",
+   "tests": [
+    "client/src/__tests__/CompanionState.test.ts"
+   ],
+   "where": [
+    "unit"
+   ],
+   "note": "Ten states: idle, listening, thinking, speaking, happy, concerned, working, explaining, warning, sleeping. Working comes from the agent acting, warning from a pending approval, concerned from a failed request."
   },
   {
    "id": "DA.22",
    "stage": "DA",
    "section": "Companion",
    "feature": "Desktop companion controls (minimize, move, resize, hide)",
-   "status": "NOT_STARTED",
+   "status": "IMPLEMENTED",
    "acceptance": "The companion window can be minimized, moved, resized, hidden and customized.",
-   "remaining": "Everything."
+   "remaining": "The Electron window (move, resize, minimize, tray restore) is checked by source-level tests only; not run on Windows, macOS or Linux.",
+   "files": [
+    "client/src/components/CompanionWindow.tsx",
+    "client/src/services/companionWindow.ts"
+   ],
+   "tests": [
+    "client/src/__tests__/CompanionState.test.ts"
+   ]
   },
   {
    "id": "DA.23",
@@ -2700,14 +2728,16 @@
    "feature": "Application control",
    "status": "IMPLEMENTED",
    "files": [
-    "client/plugins/desktop-tools/electron/dist/control.mjs"
+    "client/plugins/desktop-tools/electron/dist/control.mjs",
+    "client/native/linux-control/hannah_atspi_control.py"
    ],
    "tests": [
-    "client/plugins/desktop-tools/control.test.mjs"
+    "client/plugins/desktop-tools/control.test.mjs",
+    "client/native/linux-control/test_hannah_atspi_control.py"
    ],
    "acceptance": "HANNAH opens and operates an authorized app.",
-   "remaining": "Linux AT-SPI adapter.",
-   "note": "macOS Accessibility control is tested; Linux has none yet."
+   "remaining": "Run the AT-SPI adapter against a real GNOME accessibility bus.",
+   "note": "macOS Accessibility control is tested; the Linux AT-SPI adapter is tested only with a fake Atspi module."
   },
   {
    "id": "DA.24",
@@ -2737,13 +2767,15 @@
     "hannah-os/platform/hannah_os/catalog/files.py"
    ],
    "tests": [
-    "hannah-os/platform/tests/test_catalog_files.py"
+    "hannah-os/platform/tests/test_catalog_files.py",
+    "hannah-os/platform/tests/test_files_insight.py"
    ],
    "where": [
     "unit"
    ],
    "acceptance": "Bulk operations show a preview and need confirmation.",
-   "remaining": "Duplicates and project detection."
+   "remaining": "—",
+   "note": "Duplicates and project detection added; deletes are never silent."
   },
   {
    "id": "DA.26",
@@ -2779,19 +2811,33 @@
     "server"
    ],
    "acceptance": "Agents with roles, tools and revocable permissions.",
-   "remaining": "The ten named agents of §13."
+   "remaining": "—",
+   "note": "Templates cover the ten named agents of §13."
   },
   {
    "id": "DA.28",
    "stage": "DA",
    "section": "Autonomous",
    "feature": "Human takeover (stop, pause, resume, inspect) and global pause",
-   "status": "IN_PROGRESS",
+   "status": "VERIFIED",
    "files": [
-    "server/workforce/runner.js"
+    "server/workforce/runner.js",
+    "server/workforce/pause.js",
+    "hannah-os/platform/hannah_os/intelligence/pause.py"
    ],
    "acceptance": "A user can stop, pause, resume and take over a running task; a global pause stops the assistant.",
-   "remaining": "Being built (Desktop Alpha package P03)."
+   "remaining": "—",
+   "tests": [
+    "server/workforce.takeover.test.js",
+    "hannah-os/platform/tests/test_pause.py",
+    "hannah-os/platform/tests/test_service_wiring.py",
+    "client/src/__tests__/WorkforceTakeover.test.ts"
+   ],
+   "where": [
+    "server",
+    "unit"
+   ],
+   "note": "Pause, stop, resume, inspect and take over a running task; an account-wide pause for the server's agents; a per-user pause on HANNAH OS that the Intelligence Service enforces on ask, approve, scheduled runs and app plans."
   },
   {
    "id": "DA.29",
@@ -2856,7 +2902,7 @@
     "hannah-os/HANNAH_OS_DEPLOYMENT_GUIDE.md"
    ],
    "acceptance": "A user can follow it to install.",
-   "remaining": "Desktop Alpha install steps once an image is released."
+   "remaining": "Steps for a released image, once one exists."
   },
   {
    "id": "DA.33",
@@ -2912,6 +2958,89 @@
    "status": "NOT_STARTED",
    "acceptance": "Release notes listing what works, what is simulated and what is blocked.",
    "remaining": "Write it when the Alpha candidate exists."
+  },
+  {
+   "id": "DA.37",
+   "stage": "DA",
+   "section": "Desktop experience",
+   "feature": "Settings: the 22 sections of §14, each wired to a service or shown as unavailable",
+   "status": "VERIFIED",
+   "files": [
+    "client/src/services/settingsMap.ts",
+    "client/src/components/SettingsPage.tsx"
+   ],
+   "tests": [
+    "client/src/__tests__/SettingsMap.test.ts"
+   ],
+   "where": [
+    "unit"
+   ],
+   "acceptance": "Every section works or says why it's unavailable.",
+   "remaining": "No DOM or browser test of the settings screen."
+  },
+  {
+   "id": "DA.38",
+   "stage": "DA",
+   "section": "Desktop experience",
+   "feature": "Universal, permission-aware search (app palette, server, OS index, GNOME search provider)",
+   "status": "VERIFIED",
+   "files": [
+    "server/search.js",
+    "client/src/services/UniversalSearch.ts",
+    "hannah-os/platform/hannah_os/search.py",
+    "hannah-os/platform/hannah_os/shell_search.py"
+   ],
+   "tests": [
+    "server/search.test.js",
+    "client/src/__tests__/UniversalSearch.test.ts",
+    "hannah-os/platform/tests/test_search.py",
+    "hannah-os/platform/tests/test_shell_search.py"
+   ],
+   "where": [
+    "server",
+    "unit"
+   ],
+   "acceptance": "Apps, files, folders, settings, skills, notes, projects, tasks, devices and actions; never another user's data.",
+   "remaining": "The GNOME search provider has not run in a GNOME session (L1)."
+  },
+  {
+   "id": "DA.39",
+   "stage": "DA",
+   "section": "Desktop experience",
+   "feature": "Optional desktop home: companion, projects, recent work, agents, tasks, resources, notifications, devices, quick actions",
+   "status": "VERIFIED",
+   "files": [
+    "client/src/components/Dashboard.tsx",
+    "client/src/services/desktopHome.ts"
+   ],
+   "tests": [
+    "client/src/__tests__/DesktopHome.test.ts"
+   ],
+   "where": [
+    "unit"
+   ],
+   "acceptance": "Each card loads and fails on its own, and can be hidden.",
+   "remaining": "Resources on a real HANNAH OS (L1)."
+  },
+  {
+   "id": "DA.40",
+   "stage": "DA",
+   "section": "Desktop experience",
+   "feature": "HANNAH first run in the app: privacy, AI providers, local model, voice, companion",
+   "status": "VERIFIED",
+   "files": [
+    "client/src/components/firstrun/HannahOSFirstRun.tsx",
+    "client/src/services/firstRun.ts"
+   ],
+   "tests": [
+    "client/src/__tests__/FirstRun.test.ts",
+    "hannah-os/platform/tests/test_service_wiring.py"
+   ],
+   "where": [
+    "unit"
+   ],
+   "acceptance": "Shown once on HANNAH OS, every step skippable, rerunnable from Settings; finishing it tells the desktop session (firstrun.done).",
+   "remaining": "Language, network and the account are GNOME's own setup; the handoff has not run in a GNOME session (L1)."
   }
  ],
  "blockers": [
@@ -3004,13 +3133,12 @@
  "checkpoint": {
   "date": "2026-12-02",
   "completed": [
-   "Phase 0 of the Desktop Alpha: repository audit, development environment assessment, baseline build and tests, architecture, decisions, roadmap and this checkpoint (hannah-os/HANNAH_*.md).",
-   "Release 1.9.0 tagged on 38b2174 after every Build HANNAH job passed.",
-   "CI: the x86-64 HANNAH OS images (desktop, developer, iot, industrial, robot) boot in QEMU and pass the image check after the firewall, growfs and developer-image fixes."
+   "Phase 0 of the Desktop Alpha: repository audit, environment assessment, architecture, decisions, roadmap, generated status and checkpoint (hannah-os/HANNAH_*.md).",
+   "Release 1.9.0 published with installers for Windows, macOS, Linux and Android.",
+   "Desktop Alpha packages P01 to P14 built, adversarially reviewed, fixed and merged: eight routing modes and capability negotiation, ten companion states with a 2D fallback and companion window, task takeover and pauses, the 22-section settings map and first run, universal search (app, server, OS, GNOME provider), app manager, OS memory controls and keyring vault, Shell extension, resource metrics, Linux AT-SPI adapter, desktop home, Hinglish voice, and architecture/security/install docs.",
+   "Integration: the Intelligence Service enforces the pause, answers 'continue my X' from memory, records the first run, measures local model latency and forwards voice language and speed; assistant.* and context.* answer for real; the first run is mounted in the app; the companion is told when the agent works, a request fails or an approval waits; Hinglish mode asks the AI to reply in Hinglish."
   ],
-  "inProgress": [
-   "Desktop Alpha workflow wf_156f4e2a-034: 14 packages (P01 to P14) built in separate git worktrees, each reviewed adversarially and fixed; the lead merges what survives into main."
-  ],
+  "inProgress": [],
   "blocked": [
    "A1 original 3D character",
    "H2 hardware and a published image",
@@ -3020,10 +3148,11 @@
    "L2 signing keys"
   ],
   "next": [
-   "Merge the Desktop Alpha packages that pass review, one at a time, running the full suites after each.",
-   "Update DA items from each merged package's evidence; run python3 hannah-os/tools/progress.py.",
-   "Push to main and watch Build HANNAH and HANNAH OS Images.",
-   "Owner: decide on the bundled avatar model (A1)."
+   "Push and watch Build HANNAH and HANNAH OS Images on the merge.",
+   "Attach the active-app context (intelligence/context.py context_snapshot) to plans when sharing is on, with a test that it's off by default.",
+   "Run the system summary's tool commands through the broker executor so they are in the audit record.",
+   "A desktop benchmark harness (DA.35) measured on a CI VM and labelled as such; Alpha release notes (DA.36).",
+   "Owner: decide on the bundled avatar model (A1); a VM with a display or a test machine for the GNOME session (L1, H2)."
   ],
   "files": [
    "hannah-os/PROGRESS.json",
@@ -3043,7 +3172,8 @@
   ],
   "knownErrors": [
    "Client lint: 3 warnings, 0 errors.",
-   "client/public/models/avatar.glb is a third-party model (A1)."
+   "client/public/models/avatar.glb is a third-party model (A1).",
+   "The companion's 'explaining' state has no producer."
   ]
  }
 }

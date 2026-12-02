@@ -6,13 +6,14 @@ Checkpoint of 2026-12-02.
 
 ## Completed
 
-- Phase 0 of the Desktop Alpha: repository audit, development environment assessment, baseline build and tests, architecture, decisions, roadmap and this checkpoint (hannah-os/HANNAH_*.md).
-- Release 1.9.0 tagged on 38b2174 after every Build HANNAH job passed.
-- CI: the x86-64 HANNAH OS images (desktop, developer, iot, industrial, robot) boot in QEMU and pass the image check after the firewall, growfs and developer-image fixes.
+- Phase 0 of the Desktop Alpha: repository audit, environment assessment, architecture, decisions, roadmap, generated status and checkpoint (hannah-os/HANNAH_*.md).
+- Release 1.9.0 published with installers for Windows, macOS, Linux and Android.
+- Desktop Alpha packages P01 to P14 built, adversarially reviewed, fixed and merged: eight routing modes and capability negotiation, ten companion states with a 2D fallback and companion window, task takeover and pauses, the 22-section settings map and first run, universal search (app, server, OS, GNOME provider), app manager, OS memory controls and keyring vault, Shell extension, resource metrics, Linux AT-SPI adapter, desktop home, Hinglish voice, and architecture/security/install docs.
+- Integration: the Intelligence Service enforces the pause, answers 'continue my X' from memory, records the first run, measures local model latency and forwards voice language and speed; assistant.* and context.* answer for real; the first run is mounted in the app; the companion is told when the agent works, a request fails or an approval waits; Hinglish mode asks the AI to reply in Hinglish.
 
 ## In progress
 
-- Desktop Alpha workflow wf_156f4e2a-034: 14 packages (P01 to P14) built in separate git worktrees, each reviewed adversarially and fixed; the lead merges what survives into main.
+None.
 
 ## Blocked
 
@@ -25,10 +26,11 @@ Checkpoint of 2026-12-02.
 
 ## Exact next actions
 
-1. Merge the Desktop Alpha packages that pass review, one at a time, running the full suites after each.
-2. Update DA items from each merged package's evidence; run python3 hannah-os/tools/progress.py.
-3. Push to main and watch Build HANNAH and HANNAH OS Images.
-4. Owner: decide on the bundled avatar model (A1).
+1. Push and watch Build HANNAH and HANNAH OS Images on the merge.
+2. Attach the active-app context (intelligence/context.py context_snapshot) to plans when sharing is on, with a test that it's off by default.
+3. Run the system summary's tool commands through the broker executor so they are in the audit record.
+4. A desktop benchmark harness (DA.35) measured on a CI VM and labelled as such; Alpha release notes (DA.36).
+5. Owner: decide on the bundled avatar model (A1); a VM with a display or a test machine for the GNOME session (L1, H2).
 
 ## Relevant files
 
@@ -54,6 +56,7 @@ cd hannah-os/runtime && python3 -m unittest discover -s tests -t .
 
 - Client lint: 3 warnings, 0 errors.
 - client/public/models/avatar.glb is a third-party model (A1).
+- The companion's 'explaining' state has no producer.
 
 ## To resume
 

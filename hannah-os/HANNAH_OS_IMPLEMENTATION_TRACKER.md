@@ -6,11 +6,11 @@ Updated 2026-12-02. **No physical device, robot, board or image is behind anythi
 
 | Status | Count | Meaning |
 |---|---|---|
-| NOT_STARTED | 5 | Nothing exists |
-| IN_PROGRESS | 2 | Being built; not usable yet |
-| IMPLEMENTED | 36 | Code exists; it has not been run or has no test that proves it |
+| NOT_STARTED | 4 | Nothing exists |
+| IN_PROGRESS | 1 | Being built; not usable yet |
+| IMPLEMENTED | 35 | Code exists; it has not been run or has no test that proves it |
 | TESTING | 0 | Tests exist and are not all passing |
-| VERIFIED | 131 | Implemented and its tests pass, at the level named |
+| VERIFIED | 138 | Implemented and its tests pass, at the level named |
 | BLOCKED_EXTERNAL_DEPENDENCY | 21 | Can't go further without something only the owner can provide |
 
 ## Phase 0 — Audit
@@ -399,29 +399,29 @@ This maintains the principle that the hub never executes untrusted code, while p
 | DA.3 | Working GNOME desktop session | IMPLEMENTED | — | — | Blocked by L1. |
 | DA.4 | User accounts (first-boot account creation) | VERIFIED | unit | `test_firstboot.py` | Unit-tested with fakes; not run as root on Ubuntu (L1). |
 | DA.5 | System services (broker, Intelligence Service, notifications) | VERIFIED | unit | `test_broker.py`, `test_intelligence.py`, `test_notify.py` | Peer credentials and sockets tested on macOS; systemd and polkit paths are fixture-tested (L1). |
-| DA.6 | Basic device management | VERIFIED | unit | `test_state.py`, `test_hal.py` | Read from /proc, /sys, nmcli, wpctl and bluetoothctl fixtures. |
-| DA.7 | Application management (deb, snap, Flatpak via the broker) | VERIFIED | unit | `test_apps.py` |  |
-| DA.8 | System monitoring with honest 'unavailable' values | VERIFIED | unit | `test_state.py` |  |
-| DA.9 | Model Gateway with routing modes and fallbacks | VERIFIED | server | `router.test.js`, `gateway.test.js` |  |
+| DA.6 | Basic device management | VERIFIED | unit | `test_state.py`, `test_hal.py` | Displays, audio, network, Bluetooth, storage, printers (lpstat) and input devices (/proc/bus/input) from recorded output and fixture trees. |
+| DA.7 | Application management (deb, snap, Flatpak via the broker) | VERIFIED | unit | `test_apps.py` | The System screen shows package info, verified source and Flatpak permissions, and plans every install, removal, update and launch for approval. |
+| DA.8 | System monitoring with honest 'unavailable' values | VERIFIED | unit | `test_state.py` | GPU and VRAM (nvidia-smi, DRM), per-app use from cgroups, boot time (systemd-analyze) and failed services, from recorded output. The summary's tool commands run inside the action rather than through the broker executor, so they aren't in the audit record yet. |
+| DA.9 | Model Gateway with routing modes and fallbacks | VERIFIED | server | `router.test.js`, `gateway.test.js`, `capabilities.test.js` | Eight modes: Best quality, Balanced, Budget, Fastest, Local only, Private, Offline, Custom. Capabilities are reported with their source; unknown values are null, not guessed. |
 | DA.10 | At least one working cloud model integration | IMPLEMENTED | — | `models-live.test.js` | Provider adapters are tested against recorded responses; the live test needs credentials. Blocked by H5. |
 | DA.11 | At least one working local model integration | IMPLEMENTED | — | `test_models.py` | Blocked by H5. |
 | DA.12 | Intelligence Service (request, plan, approval, verified report) | VERIFIED | unit | `test_intelligence.py`, `test_integration_pipeline.py` |  |
-| DA.13 | Persistent, user-controlled memory | VERIFIED | unit | `test_memory.py`, `test_memory_sync.py` |  |
+| DA.13 | Persistent, user-controlled memory | VERIFIED | unit | `test_memory.py`, `test_memory_sync.py`, `test_continuity.py`, `test_service_wiring.py` | Categories, corrections, per-kind switches and retention; 'continue my X' is answered from stored memory by the Intelligence Service; tokens are kept in the OS keyring (secret-tool), not in memory. |
 | DA.14 | User permissions (polkit, risk classes, approval) | VERIFIED | unit | `test_broker.py`, `test_hardening.py` |  |
 | DA.15 | Structured, allowlisted system actions | VERIFIED | unit | `test_catalog_actions.py`, `test_catalog_more_actions.py`, `test_catalog_registry.py` |  |
 | DA.16 | Action verification | VERIFIED | unit | `test_catalog_actions.py` |  |
 | DA.17 | Original HANNAH character design (rigged model) | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by A1. |
-| DA.18 | 3D model integration (loading, lighting, LOD, fallbacks) | IMPLEMENTED | — | `AvatarRig.test.ts` | The bundled model is a third-party temporary asset (A1). |
-| DA.19 | Facial and body animation | IMPLEMENTED | — | `AvatarRig.test.ts` |  |
+| DA.18 | 3D model integration (loading, lighting, LOD, fallbacks) | VERIFIED | unit | `AvatarRig.test.ts`, `CompanionState.test.ts` | The bundled model is a third-party temporary asset (A1); 2D fallback for no WebGL, software rendering or low memory; reduced motion honoured. |
+| DA.19 | Facial and body animation | IMPLEMENTED | — | `AvatarRig.test.ts` | Expressions and procedural motion for the ten states drive the temporary model. |
 | DA.20 | Voice integration (STT, TTS, wake word) | VERIFIED | unit | `VoiceEngines.test.ts`, `WakeWord.test.ts`, `test_voice.py` |  |
-| DA.21 | Listening and speaking states | IMPLEMENTED | — | — |  |
-| DA.22 | Desktop companion controls (minimize, move, resize, hide) | NOT_STARTED | — | — |  |
-| DA.23 | Application control | IMPLEMENTED | — | `control.test.mjs` | macOS Accessibility control is tested; Linux has none yet. |
+| DA.21 | Listening and speaking states | VERIFIED | unit | `CompanionState.test.ts` | Ten states: idle, listening, thinking, speaking, happy, concerned, working, explaining, warning, sleeping. Working comes from the agent acting, warning from a pending approval, concerned from a failed request. |
+| DA.22 | Desktop companion controls (minimize, move, resize, hide) | IMPLEMENTED | — | `CompanionState.test.ts` |  |
+| DA.23 | Application control | IMPLEMENTED | — | `control.test.mjs`, `test_hannah_atspi_control.py` | macOS Accessibility control is tested; the Linux AT-SPI adapter is tested only with a fake Atspi module. |
 | DA.24 | Browser automation | VERIFIED | server | `workforce.liveview.test.js` |  |
-| DA.25 | Approved file operations with preview | VERIFIED | unit | `test_catalog_files.py` |  |
+| DA.25 | Approved file operations with preview | VERIFIED | unit | `test_catalog_files.py`, `test_files_insight.py` | Duplicates and project detection added; deletes are never silent. |
 | DA.26 | Task tracking (durable tasks) | VERIFIED | server | `workforce.test.js` |  |
-| DA.27 | Agent management | VERIFIED | server | `workforce.test.js` |  |
-| DA.28 | Human takeover (stop, pause, resume, inspect) and global pause | IN_PROGRESS | — | — |  |
+| DA.27 | Agent management | VERIFIED | server | `workforce.test.js` | Templates cover the ten named agents of §13. |
+| DA.28 | Human takeover (stop, pause, resume, inspect) and global pause | VERIFIED | server, unit | `workforce.takeover.test.js`, `test_pause.py`, `test_service_wiring.py`, `WorkforceTakeover.test.ts` | Pause, stop, resume, inspect and take over a running task; an account-wide pause for the server's agents; a per-user pause on HANNAH OS that the Intelligence Service enforces on ask, approve, scheduled runs and app plans. |
 | DA.29 | Audit history | VERIFIED | unit | `test_audit_recovery.py`, `test_broker.py` |  |
 | DA.30 | Security review | BLOCKED_EXTERNAL_DEPENDENCY | — | — | Blocked by H6. |
 | DA.31 | Testing (unit, server, browser, image boot) | VERIFIED | unit, server, browser | `router.test.js`, `test_broker.py`, `test_editions.py` |  |
@@ -430,6 +430,10 @@ This maintains the principle that the hub never executes untrusted code, while p
 | DA.34 | Recovery strategy | VERIFIED | unit | `test_recovery.py` |  |
 | DA.35 | Performance report for the desktop | NOT_STARTED | — | — | PERFORMANCE_BASELINE.json covers the device hub only. |
 | DA.36 | Alpha release documentation | NOT_STARTED | — | — |  |
+| DA.37 | Settings: the 22 sections of §14, each wired to a service or shown as unavailable | VERIFIED | unit | `SettingsMap.test.ts` |  |
+| DA.38 | Universal, permission-aware search (app palette, server, OS index, GNOME search provider) | VERIFIED | server, unit | `search.test.js`, `UniversalSearch.test.ts`, `test_search.py`, `test_shell_search.py` |  |
+| DA.39 | Optional desktop home: companion, projects, recent work, agents, tasks, resources, notifications, devices, quick actions | VERIFIED | unit | `DesktopHome.test.ts` |  |
+| DA.40 | HANNAH first run in the app: privacy, AI providers, local model, voice, companion | VERIFIED | unit | `FirstRun.test.ts`, `test_service_wiring.py` |  |
 
 ## External blockers
 
