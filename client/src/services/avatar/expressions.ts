@@ -10,8 +10,10 @@
  * pose uses the same numbers for both.
  */
 import type { Emotion } from "../../types";
+import type { CompanionState } from "./companionState";
 
-export type AvatarActivity = "idle" | "listening" | "thinking" | "speaking";
+/** What HANNAH is doing: one of the ten companion states (see companionState.ts). */
+export type AvatarActivity = CompanionState;
 export type Gesture = "wave" | "hmph" | "jolt" | "sigh" | "giggle" | "nod";
 
 export const BONE_ROLES = ["spine", "chest", "neck", "head", "eyes", "upperArmA", "lowerArmA", "upperArmB", "lowerArmB"] as const;
@@ -96,6 +98,39 @@ export const ACTIVITY_LAYERS: Record<AvatarActivity, { set?: Pose; add?: Pose; w
   listening: { add: { bones: { head: [0.03, 0, 0.09], chest: [0.04, 0, 0] }, face: { smile: 0.08 } }, weight: 1 },
   thinking: { set: EMOTION_POSES.thinking, weight: 1 },
   speaking: { add: { face: { smile: 0.05 } }, weight: 1 },
+  // The six below use the same bones and face channels as everything else, so any rig that
+  // can show an emotion can show them (see hannah-os/HANNAH_OS_COMPANION_ASSET_SPEC.md).
+  happy: { add: { bones: { head: [-0.02, 0, 0.05] }, face: { smile: 0.35 }, bounce: 0.3 }, weight: 1 },
+  concerned: { add: { bones: { head: [0.08, 0, -0.06], chest: [0.03, 0, 0] }, face: { smile: -0.15, frown: 0.45, browUp: 0.55 } }, weight: 1 },
+  // Looking down at the work, both forearms forward as if at a keyboard.
+  working: {
+    set: {
+      bones: {
+        head: [0.16, 0, 0], eyes: [0.3, 0, 0], chest: [0.05, 0, 0],
+        upperArmA: [0.25, 0, 0.05], lowerArmA: [-0.9, 0, -0.1], upperArmB: [0.25, 0, 0.05], lowerArmB: [-0.9, 0, -0.1],
+      },
+      face: { smile: 0.12, lid: 0.18 },
+    },
+    weight: 1,
+  },
+  // An open hand on her own side, presenting; the mouth moves as when speaking (AvatarRig).
+  explaining: {
+    set: { bones: { head: [-0.02, 0.04, 0.06], upperArmA: [-0.2, 0, 0.18], lowerArmA: [-1.1, 0, 0.35] } },
+    add: { face: { smile: 0.2, browUp: 0.25 } },
+    weight: 1,
+  },
+  // Upright, a raised hand, brows up: "look at this".
+  warning: {
+    set: { bones: { head: [-0.06, 0, 0], chest: [-0.04, 0, 0], upperArmA: [-0.3, 0, 0.35], lowerArmA: [-1.6, 0, 0.2] } },
+    add: { face: { smile: -0.3, lid: -0.2, browUp: 0.6, browDown: 0.2 } },
+    weight: 1,
+  },
+  // Head down, eyes closed, arms at rest. AvatarRig also stops gaze, gestures and blinking.
+  sleeping: {
+    set: { bones: { head: [0.32, 0, 0.12], neck: [0.08, 0, 0], chest: [0.06, 0, 0] } },
+    add: { face: { lid: 1.2, smile: -0.1 } },
+    weight: 1,
+  },
 };
 
 /** The pose to move toward for an emotion and activity, before life motion and gestures. */

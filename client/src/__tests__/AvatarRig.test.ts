@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Bone, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial } from "three";
 import { repairMorphTargets } from "../services/avatar/morphRepair";
@@ -235,5 +237,115 @@ describe("createAvatarRig", () => {
     const rig = createAvatarRig(root, { greet: false });
     expect(rig.capabilities).toEqual({ face: [], bones: [], mouth: "none" });
     expect(() => run(rig, 10, 0, { ...state, emotion: "angry" })).not.toThrow();
+  });
+});
+
+describe("companion states on the rig", () => {
+  const base = { emotion: "neutral" as const, lookAt: null, reducedMotion: false };
+
+  it("closes her eyes and ignores the pointer while sleeping", () => {
+    const { root, head, face } = humanoid();
+    const rig = createAvatarRig(root, { random: () => 0.5, greet: false });
+    const influences = face.morphTargetInfluences!;
+    for (let frame = 0; frame < 240; frame += 1) rig.update(1 / 60, frame / 60, { ...base, activity: "sleeping", lookAt: null });
+    const withoutPointer = head.quaternion.clone();
+    const { root: root2, head: head2 } = humanoid();
+    const rig2 = createAvatarRig(root2, { random: () => 0.5, greet: false });
+    for (let frame = 0; frame < 240; frame += 1) rig2.update(1 / 60, frame / 60, { ...base, activity: "sleeping", lookAt: { x: 1, y: 1 } });
+    expect(influences[0]).toBeGreaterThan(0.95);
+    expect(influences[2]).toBeLessThan(0.05);
+    expect(head2.quaternion.angleTo(withoutPointer)).toBeLessThan(1e-6);
+  });
+
+  it("talks while explaining, as while speaking", () => {
+    const { root, face } = humanoid();
+    const rig = createAvatarRig(root, { random: () => 0.5, greet: false });
+    let maxJaw = 0;
+    for (let frame = 0; frame < 120; frame += 1) {
+      rig.update(1 / 60, frame / 60, { ...base, activity: "explaining" });
+      maxJaw = Math.max(maxJaw, face.morphTargetInfluences![2]);
+    }
+    expect(maxJaw).toBeGreaterThan(0.5);
+  });
+
+  it("runs every state without errors", () => {
+    const { root } = humanoid();
+    const rig = createAvatarRig(root, { random: () => 0.5, greet: true });
+    const states = ["idle", "listening", "thinking", "speaking", "happy", "concerned", "working", "explaining", "warning", "sleeping"] as const;
+    let time = 0;
+    expect(() => {
+      for (const activity of states) for (let frame = 0; frame < 30; frame += 1) rig.update(1 / 60, (time += 1 / 60), { ...base, activity });
+    }).not.toThrow();
+    rig.dispose();
+  });
+});
+
+/** Rows of a `<!-- spec-table:name -->` table in the companion asset spec. */
+function specTable(name: string) {
+  const text = readFileSync(resolve(__dirname, "../../../hannah-os/HANNAH_OS_COMPANION_ASSET_SPEC.md"), "utf8");
+  const start = text.indexOf(`<!-- spec-table:${name} -->`);
+  const end = text.indexOf(`<!-- /spec-table:${name} -->`);
+  expect(start, `spec table ${name}`).toBeGreaterThanOrEqual(0);
+  return text.slice(start, end).split("\n")
+    .filter((line) => line.startsWith("|") && !/^\|\s*-/.test(line))
+    .slice(1)
+    .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()));
+}
+
+describe("companion asset spec", () => {
+  it("lists the ARKit 52 shapes and 15 visemes, each mapped as channelForShape maps it", () => {
+    const rows = specTable("blendshapes");
+    expect(rows).toHaveLength(52 + 15);
+    expect(new Set(rows.map(([shape]) => shape)).size).toBe(rows.length);
+    for (const [shape, required, channel] of rows) {
+      expect(["yes", "optional"]).toContain(required);
+      expect(channelForShape(shape), shape).toBe(channel === "none" ? null : channel);
+    }
+  });
+
+  it("names bones the rig recognizes, and with the required shapes they drive every role and channel", () => {
+    const rows = specTable("bones");
+    const bones = new Map<string, Bone>();
+    const root = new Group();
+    // Rough humanoid placement so the rig can tell the sides apart (the viewer's right is +x).
+    const offset = (name: string): [number, number, number] => {
+      const side = name.startsWith("Left") ? 1 : name.startsWith("Right") ? -1 : 0;
+      if (/Shoulder/.test(name)) return [0.08 * side, 0.15, 0];
+      if (/UpperArm/.test(name)) return [0.12 * side, 0, 0];
+      if (/LowerArm|Hand/.test(name)) return [0, -0.25, 0];
+      if (/Eye/.test(name)) return [0.03 * side, 0.05, 0.08];
+      if (/UpperLeg/.test(name)) return [0.1 * side, -0.05, 0];
+      if (/LowerLeg|Foot/.test(name)) return [0, -0.4, 0];
+      return [0, name === "Hips" ? 1 : 0.12, 0];
+    };
+    for (const [name, parent, keyBase] of rows) {
+      const key = boneKey(name);
+      expect(key.base, name).toBe(keyBase);
+      expect(key.ignored, name).toBe(false);
+      const bone = new Bone();
+      bone.name = name;
+      bone.position.set(...offset(name));
+      const parentNode = parent === "(root)" ? root : bones.get(parent);
+      expect(parentNode, `parent of ${name}`).toBeDefined();
+      parentNode!.add(bone);
+      bones.set(name, bone);
+    }
+
+    // A face mesh with every required blendshape from the spec.
+    const shapes = specTable("blendshapes").filter(([, required]) => required === "yes").map(([shape]) => shape);
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new Float32BufferAttribute([0, 0, 0, 0.1, 0, 0, 0, 0.1, 0], 3));
+    geometry.morphAttributes.position = shapes.map((shape) => {
+      const attribute = new Float32BufferAttribute(new Array(9).fill(0.001), 3);
+      attribute.name = shape;
+      return attribute;
+    });
+    bones.get("Head")!.add(new Mesh(geometry, new MeshBasicMaterial()));
+    root.updateMatrixWorld(true);
+
+    const rig = createAvatarRig(root, { greet: false });
+    expect([...rig.capabilities.bones].sort()).toEqual(["chest", "eyes", "head", "lowerArmA", "lowerArmB", "neck", "spine", "upperArmA", "upperArmB"]);
+    expect([...rig.capabilities.face].sort()).toEqual(["blink", "browDown", "browUp", "eyeWide", "frown", "mouthOpen", "mouthRound", "smile", "squint"]);
+    expect(rig.capabilities.mouth).toBe("shape");
   });
 });

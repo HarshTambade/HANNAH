@@ -301,23 +301,27 @@ export function createAvatarRig(root: Object3D, { random = Math.random, greet = 
       const delta = Math.min(Math.max(rawDelta, 0), 0.1);
       clock = time;
       const motion = state.reducedMotion ? 0.3 : 1;
+      const asleep = state.activity === "sleeping";
+      const talking = state.activity === "speaking" || state.activity === "explaining";
 
-      if (lastEmotion !== null && state.emotion !== lastEmotion) {
+      if (lastEmotion !== null && state.emotion !== lastEmotion && !asleep) {
         const next = gestureForEmotion(state.emotion);
         if (next) gesture = { name: next, started: time };
       }
       lastEmotion = state.emotion;
-      if (pendingGesture && time >= greetAt) {
+      // Asleep: no greeting and no gesture; she only breathes.
+      if (asleep) gesture = null;
+      if (pendingGesture && time >= greetAt && !asleep) {
         if (!gesture) gesture = { name: pendingGesture, started: time };
         pendingGesture = null;
       }
       if (gesture && time - gesture.started >= GESTURE_DURATION[gesture.name]) gesture = null;
 
       const target = targetPose(state.emotion, state.activity);
-      const life = lifeMotion(time, motion * (state.activity === "thinking" ? 0.6 : 1));
+      const life = lifeMotion(time, motion * (state.activity === "thinking" ? 0.6 : asleep ? 0.35 : 1));
       for (const [key, value] of Object.entries(life)) target[key] += value;
 
-      if (state.lookAt) {
+      if (state.lookAt && !asleep) {
         target["head.y"] += state.lookAt.x * 0.24;
         target["head.x"] -= state.lookAt.y * 0.14;
         target["eyes.y"] += state.lookAt.x * 0.3;
@@ -333,7 +337,7 @@ export function createAvatarRig(root: Object3D, { random = Math.random, greet = 
       if (state.activity === "thinking") {
         target["eyes.y"] += 0.12 * Math.sin(time * 0.9);
       }
-      if (state.activity === "speaking") {
+      if (talking) {
         const talk = talkOpenness(time);
         target["face.mouthOpen"] = Math.max(target["face.mouthOpen"], 0.15 + talk * 0.85);
         target["face.mouthRound"] = 0.25 + 0.35 * Math.max(0, Math.sin(time * 2.3));
