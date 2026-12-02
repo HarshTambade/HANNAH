@@ -23,6 +23,13 @@ import { clearAllMemories } from "../services/MemoryStore";
 import { PersonalizationEngine } from "../services/PersonalizationEngine";
 import { ChaosEngine, type DegradedState } from "../services/ChaosEngine";
 import { getAppVersion } from "../services/appInfo";
+import { SETTINGS_ANCHORS } from "../services/settingsMap";
+import SettingsIndex from "./settings/SettingsIndex";
+import PrivacySection from "./settings/PrivacySection";
+import NotificationsSection from "./settings/NotificationsSection";
+import RunSetupAgain from "./settings/RunSetupAgain";
+import { focusSection } from "./settings/navigation";
+import { useSettingsEnvironment } from "./settings/useSettingsEnvironment";
 
 type SettingsPageProps = {
   onDisconnect: () => void;
@@ -40,9 +47,9 @@ function readCounts(): Counts {
   };
 }
 
-function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+function Section({ id, title, description, children }: { id?: string; title: string; description?: string; children: React.ReactNode }) {
   return (
-    <section className="deck-frame" aria-label={title}>
+    <section id={id} className="deck-frame scroll-mt-4 outline-none" aria-label={title}>
       <div className="deck-card tone-plain">
         <h2 className="font-display text-lg font-medium tracking-tight text-ink">{title}</h2>
         {description && <p className="mt-1 text-sm leading-relaxed text-slate-500">{description}</p>}
@@ -54,6 +61,14 @@ function Section({ title, description, children }: { title: string; description?
 
 export default function SettingsPage({ onDisconnect, onGroqKeyChange }: SettingsPageProps) {
   const [counts, setCounts] = useState(readCounts);
+  const { env: settingsEnv } = useSettingsEnvironment();
+  // Opened at /settings#settings-voice (from the settings index or another screen): go to that section.
+  useEffect(() => {
+    const anchor = window.location.hash.slice(1);
+    if (!/^settings-[a-z-]+$/.test(anchor)) return;
+    const timer = window.setTimeout(() => focusSection(anchor), 50);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [health, setHealth] = useState<{ state: string; provider?: string }>({ state: "Checking…" });
   const [groqKey, setGroqKey] = useState("");
   const [showKey, setShowKey] = useState(false);
@@ -234,7 +249,11 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
 
       {notice && <p role="status" className="rounded-2xl border border-brand-100 bg-brand-50 px-4 py-3 text-sm text-brand-800">{notice}</p>}
 
-      <Section title="Connection" description="Your key and access token are kept for this browser tab only and cleared when you close it.">
+      <Section id="settings-all" title="All settings" description="Every setting HANNAH has, and where to change it. Anything this device can't change says why.">
+        <SettingsIndex env={settingsEnv} />
+      </Section>
+
+      <Section id={SETTINGS_ANCHORS.connection} title="Connection" description="Your key and access token are kept for this browser tab only and cleared when you close it.">
         <dl className="space-y-3 text-sm">
           <div className="flex items-center justify-between gap-3">
             <dt className="flex items-center gap-2 text-slate-500"><Server size={15} /> Server</dt>
@@ -275,7 +294,7 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
         <button type="button" onClick={onDisconnect} className="btn-outline mt-5 text-rose-600 hover:!border-rose-300 hover:!text-rose-700"><LogOut size={15} /> Disconnect this tab</button>
       </Section>
 
-      <Section title="Account" description="Optional. Signing in keeps your provider keys (encrypted), memories, reminders and preferences on this server's database so they follow you across devices.">
+      <Section id={SETTINGS_ANCHORS.account} title="Account" description="Optional. Signing in keeps your provider keys (encrypted), memories, reminders and preferences on this server's database so they follow you across devices.">
         <AccountPanel
           onSignedOut={() => { if (!getApiAccessToken() && !getSessionGroqKey()) onDisconnect(); else setNotice("Signed out."); }}
           onTabGroqKey={(key) => { setSessionGroqKey(key); onGroqKeyChange(key); setHasGroqKey(true); }}
@@ -286,10 +305,20 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
         <ConnectionsPanel />
       </Section>
 
-      <Section title="Voice" description="Choose how HANNAH speaks and listens. Device engines keep audio on this device; hosted engines send it to the provider named.">
+      <Section id={SETTINGS_ANCHORS.voice} title="Voice" description="Choose how HANNAH speaks and listens. Device engines keep audio on this device; hosted engines send it to the provider named.">
         <VoiceSettingsPanel />
         <WakeWordSetting />
       </Section>
+
+      <Section id={SETTINGS_ANCHORS.privacy} title="Privacy" description="Where AI requests may go. Private keeps chat on models on your own hardware or this HANNAH server; nothing goes to a cloud AI provider.">
+        <PrivacySection onHannahOS={settingsEnv.hannahOS === "up"} />
+      </Section>
+
+      {settingsEnv.notifications && (
+        <Section id={SETTINGS_ANCHORS.notifications} title="Notifications" description="Reminders and automation results notify you only if you allow it.">
+          <NotificationsSection />
+        </Section>
+      )}
 
       <Section title="Daily briefing" description="One short spoken summary of the day: today's calendar, reminders due, the newest mail, your routines, and (if you turn them on) the weather and the news. Say “good morning” in chat, add the Daily briefing step to an automation, or preview it here.">
         <BriefingSettings />
@@ -300,7 +329,7 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
       </Section>
 
       {desktopFilesAvailable() && (
-        <Section title="Desktop access" description="Folders on this computer HANNAH may work in, and the commands she may run there. The desktop app enforces these rules itself, outside the AI model.">
+        <Section id={SETTINGS_ANCHORS.desktopAccess} title="Desktop access" description="Folders on this computer HANNAH may work in, and the commands she may run there. The desktop app enforces these rules itself, outside the AI model.">
           <DesktopAccessPanel />
         </Section>
       )}
@@ -322,9 +351,9 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
         </form>
       </Section>
 
-      <DesktopAppPanel />
+      <div id={SETTINGS_ANCHORS.desktopApp} className="scroll-mt-4 outline-none"><DesktopAppPanel /></div>
 
-      <Section title="Appearance" description="Text size applies to every screen on this device. Motion already follows your system's reduced-motion setting.">
+      <Section id={SETTINGS_ANCHORS.appearance} title="Appearance" description="Text size applies to every screen on this device. Motion already follows your system's reduced-motion setting.">
         <label className="flex items-center justify-between gap-4 text-sm">
           <span className="font-medium text-ink">Text size</span>
           <select value={textSize} onChange={(event) => changeTextSize(event.target.value as TextSize)} aria-label="Text size" className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-ink">
@@ -335,7 +364,7 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
         </label>
       </Section>
 
-      <Section title="Your data" description={usingAccount ? "Kept in this browser and synced to your account. Clearing here also clears it on your other devices at the next sync." : "Stored only in this browser’s local storage. Nothing here is uploaded except the messages and saved memories sent with each chat request."}>
+      <Section id={SETTINGS_ANCHORS.data} title="Your data" description={usingAccount ? "Kept in this browser and synced to your account. Clearing here also clears it on your other devices at the next sync." : "Stored only in this browser’s local storage. Nothing here is uploaded except the messages and saved memories sent with each chat request."}>
         <ul className="divide-y divide-slate-100">
           {dataRows.map((row) => (
             <li key={row.label} className="flex items-center justify-between gap-3 py-3 first:pt-0">
@@ -352,7 +381,7 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
         </div>
       </Section>
 
-      <Section title="Backup and restore" description="One file with your conversation, memories, reminders, automations, agent settings, skills, personalization and preferences, and which providers and models you chose. Never your keys, access token, sign-in or device identity: after restoring on another device, sign in there again.">
+      <Section id={SETTINGS_ANCHORS.backup} title="Backup and restore" description="One file with your conversation, memories, reminders, automations, agent settings, skills, personalization and preferences, and which providers and models you chose. Never your keys, access token, sign-in or device identity: after restoring on another device, sign in there again.">
         <p className="text-xs text-slate-500">{backupContents.length ? `Includes: ${backupContents.map((section) => `${section.label} (${section.items.toLocaleString()})`).join(", ")}.` : "There's nothing to back up yet."}</p>
         <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void downloadBackup(); }}>
           <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-medium text-slate-600">
@@ -392,11 +421,15 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
         </div>
       </Section>
 
-      <Section title="Setup check" description="One pass over what HANNAH needs on this device: the server, your AI model, account, calendar and email, voice, microphone, notifications, storage, the desktop app and recent errors. Nothing is changed.">
+      <Section id={SETTINGS_ANCHORS.setup} title="HANNAH OS setup" description="The first-run steps after GNOME's setup: privacy, AI providers, a local model, voice and the companion. Only on HANNAH OS.">
+        <RunSetupAgain env={settingsEnv} />
+      </Section>
+
+      <Section id={SETTINGS_ANCHORS.setupCheck} title="Setup check" description="One pass over what HANNAH needs on this device: the server, your AI model, account, calendar and email, voice, microphone, notifications, storage, the desktop app and recent errors. Nothing is changed.">
         <SetupCheckPanel />
       </Section>
 
-      <Section title="Diagnostics" description="What went wrong on this device: crashes, errors, freezes, failed connections, agent and automation failures. Keys, tokens and file paths are removed before anything is recorded. An export holds these entries, the app version and platform; never your conversation, memories, keys or account.">
+      <Section id={SETTINGS_ANCHORS.diagnostics} title="Diagnostics" description="What went wrong on this device: crashes, errors, freezes, failed connections, agent and automation failures. Keys, tokens and file paths are removed before anything is recorded. An export holds these entries, the app version and platform; never your conversation, memories, keys or account.">
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5">
             <Search size={14} className="text-slate-400" />
@@ -431,7 +464,7 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
       </Section>
 
       {ChaosEngine.available() && (
-        <Section title="Developer" description="Only shown in development and test builds.">
+        <Section id={SETTINGS_ANCHORS.developer} title="Developer" description="Only shown in development and test builds.">
           <label className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4">
             <span>
               <span className="block text-sm font-semibold text-ink">Chaos mode</span>
