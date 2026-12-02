@@ -9,7 +9,9 @@ import { STATE_LABELS, type CompanionState } from "../services/avatar/companionS
  *
  * The state shows through the face (eyes, brows, mouth) and small marks around
  * her (rings, dots, a "!" or "z"). Movement is CSS only and stops entirely when
- * `still` is set or the system asks for reduced motion.
+ * `still` is set. With `followSystemMotion` (the default) it also stops when the
+ * system asks for reduced motion; the companion's "Full motion" choice turns
+ * that off, so the user's choice wins over the system setting.
  */
 
 const PALETTE = {
@@ -49,7 +51,7 @@ const CSS = `
 .cf-anim.cf-sleeping .cf-z{animation:cf-float 3s ease-out infinite}
 .cf-anim.cf-sleeping .cf-lids{animation:none}
 .cf-anim.cf-sleeping .cf-body{animation-duration:7s}
-@media (prefers-reduced-motion: reduce){.cf-root *{animation:none!important;transition:none!important}}
+@media (prefers-reduced-motion: reduce){.cf-system *{animation:none!important;transition:none!important}}
 `;
 
 /** Face features per state: eye openness, brow tilt (+ = worried), brow lift, mouth curve and openness. */
@@ -66,10 +68,12 @@ const FACE: Record<CompanionState, { eyes: number; browTilt: number; browLift: n
   sleeping: { eyes: 0, browTilt: 0, browLift: -1, smile: 0.2, open: 0, head: 5 },
 };
 
-export default function CompanionFallback({ state, still = false, note }: {
+export default function CompanionFallback({ state, still = false, note, followSystemMotion = true }: {
   state: CompanionState;
   /** No animation at all (reduced motion, or the "static" mode). */
   still?: boolean;
+  /** Also stop moving when the system asks for reduced motion (false when the user chose "Full motion"). */
+  followSystemMotion?: boolean;
   /** Why this portrait is shown instead of the 3D character, if it should be said. */
   note?: string;
 }) {
@@ -83,7 +87,7 @@ export default function CompanionFallback({ state, still = false, note }: {
     <div className="relative grid h-full w-full place-items-center" data-companion-state={state} data-companion-mode={still ? "static" : "2d"}>
       <svg
         viewBox="0 0 200 240"
-        className={`cf-root cf-${state} ${still ? "" : "cf-anim"}`}
+        className={`cf-root cf-${state} ${still ? "" : "cf-anim"} ${followSystemMotion ? "cf-system" : ""}`}
         role="img"
         aria-label={`HANNAH companion, 2D portrait: ${STATE_LABELS[state]}`}
         preserveAspectRatio="xMidYMid meet"

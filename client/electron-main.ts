@@ -238,6 +238,8 @@ type CompanionBounds = { x: number; y: number; width: number; height: number };
 type CompanionWindowSettings = { enabled?: boolean; bounds?: CompanionBounds };
 let companionWindow: BrowserWindow | null = null;
 let quitting = false;
+/** Set while the companion closes because the main window did; its setting stays on. */
+let closingWithMainWindow = false;
 app.on("before-quit", () => { quitting = true; });
 let companionSettings: CompanionWindowSettings = readJson<CompanionWindowSettings>("companion-window.json", {});
 
@@ -281,7 +283,9 @@ function openCompanionWindow() {
   const window = new BrowserWindow({
     ...bounds,
     minWidth: 160, minHeight: 200, maxWidth: 720, maxHeight: 900,
-    frame: false, resizable: true, movable: true, minimizable: true, maximizable: false, fullscreenable: false,
+    // Not OS-minimizable: with no taskbar entry a minimized window can't be brought back on Windows or Linux.
+    // The page's own minimize shrinks her to a bubble inside this window instead.
+    frame: false, resizable: true, movable: true, minimizable: false, maximizable: false, fullscreenable: false,
     alwaysOnTop: true, skipTaskbar: true, show: false, title: "HANNAH companion", backgroundColor: "#0d1b3d",
     // The page only shows the character; it needs no Node, no preload and no native plugins.
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -295,23 +299,43 @@ function openCompanionWindow() {
   };
   window.on("moved", rememberBounds);
   window.on("resized", rememberBounds);
-  // The page's minimize and hide buttons set one of these two hashes (src/services/companionWindow.ts); nothing else is acted on.
+  // The page's hide button sets this one hash, with a counter after it so a repeat click still navigates
+  // (src/services/companionWindow.ts, desktopHideHash); nothing else is acted on.
   window.webContents.on("did-navigate-in-page", (_event, address) => {
     let hash = "";
     try { hash = new URL(address).hash; } catch { return; }
-    if (hash === "#companion-minimize") window.minimize();
-    else if (hash === "#companion-hide") setCompanionWindowEnabled(false);
+    if (/^#companion-hide(-\d{1,12})?$/.test(hash)) setCompanionWindowEnabled(false);
   });
+  // Minimized some other way (a window manager shortcut): the tray menu offers Show Companion.
+  window.on("minimize", refreshIndicator);
+  window.on("restore", refreshIndicator);
   // It stays on its one page.
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.once("ready-to-show", () => window.showInactive());
   window.on("closed", () => {
     if (companionWindow === window) companionWindow = null;
-    // Closed some other way (Alt+F4): it stays off. Quitting the app keeps the setting for the next run.
-    if (!quitting && companionSettings.enabled) saveCompanionSettings({ enabled: false });
+    // Closed some other way (Alt+F4): it stays off. Quitting the app, or closing the main window
+    // (which closes this one too), keeps the setting so it comes back with the main window.
+    if (!quitting && !closingWithMainWindow && companionSettings.enabled) saveCompanionSettings({ enabled: false });
+    closingWithMainWindow = false;
     refreshIndicator();
   });
   void window.loadURL(url);
+}
+
+/** Whether the companion window exists but can't be seen (minimized by the window manager, or hidden). */
+function companionWindowOutOfSight() {
+  return Boolean(companionWindow && !companionWindow.isDestroyed() && (companionWindow.isMinimized() || !companionWindow.isVisible()));
+}
+
+/** Tray → Companion Window: brings back a window that is on but out of sight; otherwise turns it on or off. */
+function toggleCompanionFromTray() {
+  if (companionSettings.enabled === true && companionWindowOutOfSight()) {
+    openCompanionWindow();
+    refreshIndicator();
+    return;
+  }
+  setCompanionWindowEnabled(companionSettings.enabled !== true);
 }
 
 function setCompanionWindowEnabled(enabled: boolean) {
@@ -322,10 +346,19 @@ function setCompanionWindowEnabled(enabled: boolean) {
 }
 
 // Turned on in an earlier run: open it again once the main page has loaded (never during the CI launch check).
+// The companion never outlives the main window: it would be left floating with nothing to tell it what
+// HANNAH is doing, and on Windows and Linux it would keep the app running with no way back to HANNAH.
 app.on("browser-window-created", (_event, window) => {
   window.webContents.once("did-finish-load", () => {
-    if (process.env.HANNAH_SMOKE_TEST === "1" || companionSettings.enabled !== true || companionWindow || window === companionWindow) return;
-    if (window.webContents.getURL().startsWith("capacitor-electron://")) openCompanionWindow();
+    if (window === companionWindow || !window.webContents.getURL().startsWith("capacitor-electron://")) return;
+    window.once("closed", () => {
+      if (quitting || !companionWindow || companionWindow.isDestroyed()) return;
+      if (BrowserWindow.getAllWindows().some((other) => other !== companionWindow && !other.isDestroyed() && other.webContents.getURL().startsWith("capacitor-electron://"))) return;
+      closingWithMainWindow = true;
+      companionWindow.close();
+    });
+    if (process.env.HANNAH_SMOKE_TEST === "1" || companionSettings.enabled !== true || companionWindow) return;
+    openCompanionWindow();
   });
 });
 
@@ -421,7 +454,8 @@ function trayMenu() {
     ...(wakeListening ? [{ label: "Listening for “Hey HANNAH”", enabled: false }, { label: "Turn it off in Settings → Voice", click: () => openScreen("/settings") }, { type: "separator" }] as MenuItemConstructorOptions[] : []),
     { label: "Open HANNAH", click: () => showWindow() },
     { label: "Talk to HANNAH", accelerator: TALK_SHORTCUT, click: () => openScreen("/chat") },
-    { label: "Companion Window", type: "checkbox", checked: companionSettings.enabled === true, click: () => setCompanionWindowEnabled(companionSettings.enabled !== true) },
+    ...(companionWindowOutOfSight() ? [{ label: "Show Companion", click: () => { openCompanionWindow(); refreshIndicator(); } }] as MenuItemConstructorOptions[] : []),
+    { label: "Companion Window", type: "checkbox", checked: companionSettings.enabled === true, click: () => toggleCompanionFromTray() },
     { type: "separator" },
     { label: "Check for Updates…", click: () => void checkForUpdatesInteractively() },
     { type: "separator" },

@@ -4,7 +4,7 @@ import AvatarScene from "./AvatarScene";
 import CompanionFallback from "./CompanionFallback";
 import { STATE_LABELS, useCompanionState, usePageHidden } from "../services/avatar/companionState";
 import {
-  DESKTOP_WINDOW_COMMANDS, inDesktopCompanionWindow, nextCompanionView, openCompanionChannel, readCompanionView, saveCompanionView,
+  desktopHideHash, desktopWindowHandles, inDesktopCompanionWindow, nextCompanionView, openCompanionChannel, readCompanionView, saveCompanionView,
   signalsFromShared, type CompanionMessage, type CompanionView, type CompanionViewAction,
 } from "../services/companionWindow";
 
@@ -52,10 +52,12 @@ export default function CompanionWindow() {
   const state = useCompanionState(signals, shared?.idleSince ?? openedAt);
 
   const act = useCallback((action: CompanionViewAction) => {
-    // In the desktop app the window itself minimizes or hides (electron-main.ts watches for these exact hashes).
-    if (desktop && (action === "minimize" || action === "hide")) {
-      window.location.hash = action === "minimize" ? DESKTOP_WINDOW_COMMANDS.minimize : DESKTOP_WINDOW_COMMANDS.hide;
-      window.setTimeout(() => history.replaceState(null, "", window.location.pathname + window.location.search), 100);
+    // In the desktop app, hide closes the window (electron-main.ts watches for this one hash). Minimize stays
+    // in the page as the bubble below: the window has no taskbar entry to restore an OS-minimized window from.
+    if (desktop && desktopWindowHandles(action)) {
+      // Clear any earlier hash first, then set a new one: each click is a fresh in-page navigation.
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      window.location.hash = desktopHideHash();
       return;
     }
     setView((current) => {

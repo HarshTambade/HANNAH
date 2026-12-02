@@ -109,3 +109,43 @@ export function useCompanionPrefs(): CompanionPrefs {
   }, []);
   return prefs;
 }
+
+// ---------- hiding and showing her again ----------
+
+/** The display in use when she was last hidden, so "Show HANNAH" brings back the same one. */
+export const COMPANION_LAST_SHOWN_KEY = "hannah.companion.lastShown";
+let sessionLastShown: Exclude<CompanionDisplay, "hidden"> | null = null;
+
+/**
+ * The display "Show HANNAH" returns to: the one in use before she was hidden;
+ * with none remembered, 3D where 3D can run here and the 2D portrait otherwise.
+ */
+export function displayToShow(threeDAvailable: boolean, store: StorageLike | null = storage()): Exclude<CompanionDisplay, "hidden"> {
+  let last = sessionLastShown;
+  try {
+    const raw = store?.getItem(COMPANION_LAST_SHOWN_KEY);
+    if (raw === "3d" || raw === "2d") last = raw;
+  } catch { /* the session value stands */ }
+  return last ?? (threeDAvailable ? "3d" : "2d");
+}
+
+/** Hide her, remembering the display she had. */
+export function hideCompanion(store: StorageLike | null = storage()) {
+  const current = sessionPrefs ?? readCompanionPrefs(store);
+  if (current.display !== "hidden") {
+    let stored = false;
+    try {
+      if (store) {
+        store.setItem(COMPANION_LAST_SHOWN_KEY, current.display);
+        stored = true;
+      }
+    } catch { /* kept for this page below */ }
+    sessionLastShown = stored ? null : current.display;
+  }
+  return saveCompanionPrefs({ display: "hidden" }, store);
+}
+
+/** Show her again, as she was before she was hidden (see displayToShow). */
+export function showCompanion(threeDAvailable: boolean, store: StorageLike | null = storage()) {
+  return saveCompanionPrefs({ display: displayToShow(threeDAvailable, store) }, store);
+}

@@ -91,10 +91,25 @@ function safeStorage(): Storage | null {
 
 /**
  * The desktop app's frameless companion window has no title bar buttons. The
- * page asks for these two actions by setting the URL hash; electron-main.ts
- * acts only on exactly these values.
+ * page asks the app to hide (close) it by setting this hash, with a counter
+ * after it so a second click still changes the hash and is seen even if the
+ * first one was never cleared; electron-main.ts acts only on
+ * /^#companion-hide(-\d{1,12})?$/. Minimize is not a window command: an OS-
+ * minimized window with no taskbar entry can't be brought back on Windows or
+ * Linux, so the page shrinks her to its in-page bubble instead.
  */
-export const DESKTOP_WINDOW_COMMANDS = { minimize: "#companion-minimize", hide: "#companion-hide" } as const;
+export const DESKTOP_HIDE_HASH = "#companion-hide";
+export const DESKTOP_HIDE_PATTERN = /^#companion-hide(-\d{1,12})?$/;
+let hideCount = 0;
+export function desktopHideHash() {
+  hideCount = (hideCount + 1) % 1_000_000_000_000;
+  return `${DESKTOP_HIDE_HASH}-${hideCount}`;
+}
+
+/** Whether a view action is handled by the desktop window itself rather than by the page. */
+export function desktopWindowHandles(action: CompanionViewAction) {
+  return action === "hide";
+}
 
 /** Whether this page runs in the desktop app's companion window (opened with ?desktop=1). */
 export function inDesktopCompanionWindow(search: string) {

@@ -65,7 +65,7 @@ describe("routes", () => {
     // /dashboard stays the Dashboard ("companion" is its historical screen id).
     expect(screenForLocation(at("/dashboard"))).toBe("companion");
     // Its hash commands for the desktop window are not legacy "#/" routes.
-    expect(legacyHashRedirect(at("/companion", "#companion-minimize"))).toBeNull();
+    expect(legacyHashRedirect(at("/companion", "#companion-hide-1"))).toBeNull();
   });
 
   it("gives every screen a title and every app path a built page", () => {

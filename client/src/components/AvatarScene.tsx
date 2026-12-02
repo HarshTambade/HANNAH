@@ -7,8 +7,8 @@ import type { Emotion } from "../types";
 import { createAvatarRig, type AvatarActivity, type AvatarRig } from "../services/avatar/AvatarRig";
 import { repairMorphTargets } from "../services/avatar/morphRepair";
 import { STATE_LABELS } from "../services/avatar/companionState";
-import { readCompanionPrefs, saveCompanionPrefs, useCompanionPrefs } from "../services/avatar/companionPrefs";
-import { cachedGpuProbe, decideCompanionMode, FALLBACK_REASON_TEXT } from "../services/avatar/gpuSupport";
+import { showCompanion, useCompanionPrefs } from "../services/avatar/companionPrefs";
+import { cachedGpuProbe, createFrameRateWatchdog, decideCompanionMode, FALLBACK_REASON_TEXT, threeDAvailableHere, type RuntimeFailure } from "../services/avatar/gpuSupport";
 import CompanionFallback from "./CompanionFallback";
 
 export type { AvatarActivity } from "../services/avatar/AvatarRig";
@@ -375,7 +375,7 @@ function HiddenCompanion() {
     <div className="grid h-full w-full place-items-center p-3">
       <button
         type="button"
-        onClick={() => saveCompanionPrefs({ display: "3d" })}
+        onClick={() => showCompanion(threeDAvailableHere())}
         className="rounded-full border border-white/60 bg-white/70 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
       >
         Show HANNAH
@@ -394,11 +394,13 @@ export default function AvatarScene({ emotion, activity = "idle", onMotionChange
 }) {
   const prefs = useCompanionPrefs();
   const systemReducedMotion = usePrefersReducedMotion();
-  const [modelFailed, setModelFailed] = useState(false);
-  const markModelFailed = useCallback(() => setModelFailed(true), []);
+  const [runtimeFailure, setRuntimeFailure] = useState<RuntimeFailure | null>(null);
+  const markModelFailed = useCallback(() => setRuntimeFailure("model-failed"), []);
+  const markTooSlow = useCallback(() => setRuntimeFailure((current) => current ?? "too-slow"), []);
+  // Probed when the first AvatarScene renders, not when the module is imported (pages that never show her pay nothing).
   const decision = useMemo(
-    () => decideCompanionMode({ ...cachedGpuProbe(), reducedMotion: systemReducedMotion }, prefs, modelFailed),
-    [prefs, systemReducedMotion, modelFailed],
+    () => decideCompanionMode({ ...cachedGpuProbe(), reducedMotion: systemReducedMotion }, prefs, runtimeFailure ?? false),
+    [prefs, systemReducedMotion, runtimeFailure],
   );
   const hidden = prefs.display === "hidden";
   const fallbackMotion: AvatarMotion | null = hidden ? "hidden" : decision.mode === "3d" ? null : "fallback-2d";
@@ -410,7 +412,7 @@ export default function AvatarScene({ emotion, activity = "idle", onMotionChange
   if (decision.mode !== "3d") {
     const why = decision.reasons.filter((reason) => reason !== "user-choice").map((reason) => FALLBACK_REASON_TEXT[reason]);
     const note = why.length ? `2D companion: ${why.join("; ")}.` : undefined;
-    return <CompanionFallback state={activity} still={decision.mode === "static"} note={compact ? undefined : note} />;
+    return <CompanionFallback state={activity} still={decision.mode === "static"} followSystemMotion={prefs.motion === "system"} note={compact ? undefined : note} />;
   }
   return (
     <Avatar3DStage
@@ -420,18 +422,41 @@ export default function AvatarScene({ emotion, activity = "idle", onMotionChange
       reducedMotion={decision.reducedMotion}
       compact={compact}
       onModelFailed={markModelFailed}
+      onTooSlow={markTooSlow}
     />
   );
 }
 
-function Avatar3DStage({ emotion, activity, onMotionChange, reducedMotion, compact, onModelFailed }: {
+/** Runs inside the Canvas: switches to the 2D portrait when the character keeps drawing below about 20 fps. */
+function FrameRateWatchdog({ onTooSlow }: { onTooSlow: () => void }) {
+  const watchdog = useRef(createFrameRateWatchdog());
+  const reported = useRef(false);
+  useFrame((_state, delta) => {
+    if (reported.current || !watchdog.current(delta)) return;
+    reported.current = true;
+    onTooSlow();
+  });
+  return null;
+}
+
+let modelPreloadStarted = false;
+/** Fetch the model once, when the first 3D stage mounts (never at import time). */
+function preloadAvatarModel() {
+  if (modelPreloadStarted) return;
+  modelPreloadStarted = true;
+  useGLTF.preload(avatarModelUrl, false, false, (loader) => loader.setDRACOLoader(dracoLoader));
+}
+
+function Avatar3DStage({ emotion, activity, onMotionChange, reducedMotion, compact, onModelFailed, onTooSlow }: {
   emotion: Emotion;
   activity: AvatarActivity;
   onMotionChange?: (motion: AvatarMotion) => void;
   reducedMotion: boolean;
   compact: boolean;
   onModelFailed: () => void;
+  onTooSlow: () => void;
 }) {
+  useEffect(() => { preloadAvatarModel(); }, []);
   const [useUncompressedModel, setUseUncompressedModel] = useState(false);
   const canFallback = !configuredAvatarModelUrl && avatarModelUrl !== uncompressedAvatarModelUrl;
   const modelUrl = useUncompressedModel ? uncompressedAvatarModelUrl : avatarModelUrl;
@@ -498,6 +523,7 @@ function Avatar3DStage({ emotion, activity, onMotionChange, reducedMotion, compa
             <directionalLight position={[3, 5, 4]} intensity={3.1} color="#fff2df" />
             <directionalLight position={[-4, 2, -3]} intensity={2.2} color="#a6a5ff" />
             <pointLight position={[0, 1.8, 2.5]} intensity={0.95} color={emotionLight[emotion]} />
+            <FrameRateWatchdog onTooSlow={onTooSlow} />
             <AvatarLoadBoundary
               key={modelUrl}
               onError={canFallback && !useUncompressedModel ? () => setUseUncompressedModel(true) : undefined}
@@ -516,7 +542,3 @@ function Avatar3DStage({ emotion, activity, onMotionChange, reducedMotion, compa
   );
 }
 
-// Fetch the model early only when the 3D character will be shown.
-if (readCompanionPrefs().display !== "hidden" && decideCompanionMode(cachedGpuProbe(), readCompanionPrefs()).mode === "3d") {
-  useGLTF.preload(avatarModelUrl, false, false, (loader) => loader.setDRACOLoader(dracoLoader));
-}

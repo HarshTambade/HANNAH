@@ -47,6 +47,7 @@ import AppWelcome from "./components/AppWelcome";
 import { MarketplaceService } from "./services/MarketplaceService";
 import { IS_WEBSITE } from "./config/site";
 import CompanionWindow from "./components/CompanionWindow";
+import { CompanionSettingsSection } from "./components/CompanionSettings";
 import { signalsFromActivity, useCompanionState, useLastInteraction, usePageHidden, useReportedSignals } from "./services/avatar/companionState";
 import { useShareCompanionSignals } from "./services/companionWindow";
 
@@ -441,6 +442,7 @@ function MainApp() {
     return (
       <AppShell {...shellProps}>
         <SettingsPage onDisconnect={disconnect} onGroqKeyChange={setGroqApiKey} />
+        <CompanionSettingsSection />
       </AppShell>
     );
   }
@@ -458,3 +460,4 @@ function MainApp() {
     </AppShell>
   );
 }
+

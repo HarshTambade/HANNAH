@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { saveCompanionPrefs, useCompanionPrefs, type CompanionDisplay, type CompanionMotion } from "../services/avatar/companionPrefs";
+import { hideCompanion, saveCompanionPrefs, showCompanion, useCompanionPrefs, type CompanionDisplay, type CompanionMotion } from "../services/avatar/companionPrefs";
 import { cachedGpuProbe, decideCompanionMode, FALLBACK_REASON_TEXT } from "../services/avatar/gpuSupport";
 
 /**
@@ -30,7 +30,12 @@ export default function CompanionSettings() {
   const unavailableBecause = capability.reasons.map((reason) => FALLBACK_REASON_TEXT[reason]).join("; ");
 
   const save = (change: Parameters<typeof saveCompanionPrefs>[0]) => {
-    const { stored } = saveCompanionPrefs(change);
+    // Hiding goes through hideCompanion so "Show HANNAH" brings back the display she had.
+    const { stored } = change.display === "hidden" ? hideCompanion() : saveCompanionPrefs(change);
+    setUnsaved(!stored);
+  };
+  const toggleHidden = () => {
+    const { stored } = prefs.display === "hidden" ? showCompanion(threeDAvailable) : hideCompanion();
     setUnsaved(!stored);
   };
 
@@ -82,7 +87,7 @@ export default function CompanionSettings() {
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => save({ display: prefs.display === "hidden" ? (threeDAvailable ? "3d" : "2d") : "hidden" })}
+          onClick={toggleHidden}
           className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-ink hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
           aria-pressed={prefs.display === "hidden"}
         >
@@ -93,9 +98,32 @@ export default function CompanionSettings() {
         </p>
       </div>
 
+      <p className="text-xs text-slate-500">
+        She shows idle, listening, thinking, speaking and sleeping from the chat today. Working, explaining, waiting
+        for approval and warning are built but not yet reported by the agent runtime, approvals or chat errors, so
+        you won't see them yet.
+      </p>
+
       {unsaved ? (
         <p role="status" className="text-xs text-amber-700">This browser isn't keeping site data, so the choice lasts until this page closes.</p>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Settings → Companion: display (3D, 2D, hidden) and motion. Shown under the
+ * settings page until the settings screen gets its own Companion Character
+ * section (it then moves there).
+ */
+export function CompanionSettingsSection() {
+  return (
+    <div className="mx-auto w-full max-w-3xl px-4 pb-12 sm:px-6">
+      <section className="deck-frame" aria-label="Companion character" id="companion-settings">
+        <div className="deck-card tone-plain">
+          <CompanionSettings />
+        </div>
+      </section>
+    </div>
   );
 }

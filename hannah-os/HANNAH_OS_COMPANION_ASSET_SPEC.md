@@ -287,3 +287,37 @@ The app runs these; the model is accepted when all pass.
 
 Checks 1 is automated today. Checks 2–7 are manual until a model that meets
 this spec exists to test against.
+
+## 9. What the app shows today (not part of the artist's brief)
+
+- **States reached in the product.** The chat reports idle, listening,
+  thinking and speaking; sleeping follows idle time or a hidden window; happy
+  and concerned follow the reply's emotion. **Working, explaining and warning
+  (and the waiting-for-approval pose, which shows as warning) are built in
+  the state machine and the rig but nothing reports them yet**, so they are
+  seen only in tests. Settings → Companion says so. Follow-up (owned by the
+  lead, outside this package): the chat reports `explaining` for a long
+  streamed answer and `error` for a failed request, the approval queue
+  (`ApprovalCenter`) reports `waitingApproval`, and the agent runtime reports
+  `agentTaskRunning`, each through `reportCompanionSignals`
+  (`client/src/services/avatar/companionState.ts`), with one integration test
+  per producer.
+- **Settings.** Display (3D, 2D, hidden) and motion (system, reduced, full)
+  are under Settings, below the settings page, until the settings screen gets
+  its own Companion Character section. "Show HANNAH" brings back the display
+  she had before she was hidden.
+- **Low-end devices.** 2D is chosen up front for no WebGL, a software
+  renderer, 2 GB of memory or less (`navigator.deviceMemory`, Chromium only)
+  or 2 processor cores or fewer (`navigator.hardwareConcurrency`, all
+  browsers). A device that passes those but draws the character below about
+  20 fps for 15 seconds (after a 4-second warm-up) switches to the 2D portrait
+  for the rest of the page.
+- **Companion window (desktop app).** Its minimize button shrinks her to a
+  bubble inside the window; the window itself is never OS-minimized, because
+  it has no taskbar entry to bring it back from on Windows and Linux. If the
+  window manager minimizes it anyway, the tray menu shows "Show Companion" and
+  the "Companion Window" item brings it back instead of turning it off.
+  Closing the main HANNAH window closes the companion too and keeps it turned
+  on, so it returns with the main window. These desktop behaviours are checked
+  by source tests only; they have not been tried in a running Electron build
+  on Windows or Linux.

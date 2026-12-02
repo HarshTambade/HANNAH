@@ -7,16 +7,18 @@ import {
   COMPANION_STATES, CompanionStateMachine, DEFAULT_SIGNALS, FALL_DELAY_MS, readReportedSignals, resolveCompanionState,
   signalsFromActivity, SLEEP_AFTER_MS, type CompanionSignals,
 } from "../services/avatar/companionState";
-import { decideCompanionMode, probeGpu, type GpuProbe, type ProbeEnv } from "../services/avatar/gpuSupport";
+import { createFrameRateWatchdog, decideCompanionMode, FRAME_WATCHDOG, probeGpu, type GpuProbe, type ProbeEnv } from "../services/avatar/gpuSupport";
 import {
-  COMPANION_PREFS_EVENT, COMPANION_PREFS_KEY, defaultCompanionPrefs, normalizeCompanionPrefs, readCompanionPrefs, saveCompanionPrefs,
+  COMPANION_LAST_SHOWN_KEY, COMPANION_PREFS_EVENT, COMPANION_PREFS_KEY, defaultCompanionPrefs, displayToShow, hideCompanion, normalizeCompanionPrefs,
+  readCompanionPrefs, saveCompanionPrefs, showCompanion,
 } from "../services/avatar/companionPrefs";
 import {
-  clampCompanionBounds, defaultCompanionBounds, nextCompanionView, readCompanionMessage, readCompanionView, restoreCompanionBounds,
+  clampCompanionBounds, defaultCompanionBounds, DESKTOP_HIDE_PATTERN, desktopHideHash, desktopWindowHandles, nextCompanionView, readCompanionMessage, readCompanionView, restoreCompanionBounds,
   saveCompanionView, shareableSignals, signalsFromShared,
 } from "../services/companionWindow";
 import { ACTIVITY_LAYERS, targetPose } from "../services/avatar/expressions";
 import CompanionFallback from "../components/CompanionFallback";
+import { CompanionSettingsSection } from "../components/CompanionSettings";
 
 const signals = (change: Partial<CompanionSignals> = {}): CompanionSignals => ({ ...DEFAULT_SIGNALS, ...change });
 
@@ -189,7 +191,7 @@ function fakeEnv({ contexts = ["webgl2", "webgl"], renderer = "ANGLE (NVIDIA GeF
 describe("gpu support", () => {
   it("probes WebGL2, the renderer, memory and reduced motion, and releases the test context", () => {
     const { env, lost } = fakeEnv({ memory: 4, reduced: true });
-    expect(probeGpu(env)).toEqual({ webgl2: true, webgl: true, renderer: "ANGLE (NVIDIA GeForce RTX 3060)", deviceMemoryGb: 4, reducedMotion: true });
+    expect(probeGpu(env)).toEqual({ webgl2: true, webgl: true, renderer: "ANGLE (NVIDIA GeForce RTX 3060)", deviceMemoryGb: 4, cpuCores: null, reducedMotion: true });
     expect(lost).toHaveBeenCalled();
   });
 
@@ -209,6 +211,36 @@ describe("gpu support", () => {
     expect(decideCompanionMode(probe({ deviceMemoryGb: 2 }), systemPrefs).reasons).toEqual(["low-memory"]);
     expect(decideCompanionMode(probe({ deviceMemoryGb: null }), systemPrefs).mode).toBe("3d");
     expect(decideCompanionMode(probe(), systemPrefs, true)).toMatchObject({ mode: "2d", reasons: ["model-failed"] });
+    expect(decideCompanionMode(probe(), systemPrefs, "too-slow")).toMatchObject({ mode: "2d", reasons: ["too-slow"] });
+  });
+
+  it("treats two or fewer processor cores as low-end, in every browser", () => {
+    const env = { ...fakeEnv().env, navigator: { hardwareConcurrency: 2 } };
+    expect(probeGpu(env)).toMatchObject({ cpuCores: 2, deviceMemoryGb: null });
+    expect(decideCompanionMode(probe({ cpuCores: 2, deviceMemoryGb: null }), systemPrefs)).toMatchObject({ mode: "2d", reasons: ["few-cores"] });
+    expect(decideCompanionMode(probe({ cpuCores: 4 }), systemPrefs).mode).toBe("3d");
+    expect(decideCompanionMode(probe({ cpuCores: null }), systemPrefs).mode).toBe("3d");
+  });
+
+  it("trips the frame-rate watchdog only after sustained slow drawing", () => {
+    const run = (fps: number, seconds: number, check = createFrameRateWatchdog()) => {
+      let tripped = false;
+      for (let elapsed = 0; elapsed < seconds; elapsed += 1 / fps) tripped = check(1 / fps) || tripped;
+      return { tripped, check };
+    };
+    // Smooth drawing never trips it.
+    expect(run(60, 60).tripped).toBe(false);
+    // 10 fps: warm-up plus three 5-second windows.
+    const limit = (FRAME_WATCHDOG.warmupMs + FRAME_WATCHDOG.windowMs * FRAME_WATCHDOG.windows) / 1000;
+    expect(run(10, limit - 3).tripped).toBe(false);
+    expect(run(10, limit + 1).tripped).toBe(true);
+    // A fast window in between resets the count.
+    const { check } = run(10, (FRAME_WATCHDOG.warmupMs + FRAME_WATCHDOG.windowMs * 2) / 1000 + 0.5);
+    expect(run(60, 6, check).tripped).toBe(false);
+    expect(run(10, 10.5, check).tripped).toBe(false);
+    // A paused window (one long gap) is not a slow frame.
+    const paused = createFrameRateWatchdog();
+    for (let i = 0; i < 40; i += 1) expect(paused(5)).toBe(false);
   });
 
   it("keeps 3D for reduced motion alone, but makes the fallback static", () => {
@@ -267,6 +299,54 @@ describe("companion prefs", () => {
   });
 });
 
+describe("hiding and showing the companion", () => {
+  it("brings back the display she had before she was hidden", () => {
+    vi.stubGlobal("window", new EventTarget());
+    const store = memoryStorage();
+    saveCompanionPrefs({ display: "2d" }, store);
+    hideCompanion(store);
+    expect(readCompanionPrefs(store).display).toBe("hidden");
+    expect(store.data.get(COMPANION_LAST_SHOWN_KEY)).toBe("2d");
+    // 3D could run here, but she was 2D: she comes back 2D.
+    expect(showCompanion(true, store).prefs.display).toBe("2d");
+  });
+
+  it("with nothing remembered, shows 3D only where 3D can run", () => {
+    expect(displayToShow(true, memoryStorage())).toBe("3d");
+    expect(displayToShow(false, memoryStorage())).toBe("2d");
+    expect(displayToShow(false, memoryStorage({ [COMPANION_LAST_SHOWN_KEY]: "3d" }))).toBe("3d");
+  });
+});
+
+describe("companion settings", () => {
+  it("renders the display and motion choices, and the honest list of live states", () => {
+    const html = renderToStaticMarkup(createElement(CompanionSettingsSection));
+    expect(html).toContain('id="companion-settings"');
+    for (const value of ["3d", "2d", "hidden"]) expect(html).toMatch(new RegExp(`<input type="radio"[^>]*name="companion-display"[^>]*value="${value}"`));
+    for (const value of ["system", "reduced", "full"]) expect(html).toMatch(new RegExp(`<input type="radio"[^>]*name="companion-motion"[^>]*value="${value}"`));
+    // No WebGL in this test environment: 3D is shown as unavailable, not offered.
+    expect(html).toMatch(/<input type="radio" disabled=""[^>]*value="3d"/);
+    expect(html).toContain("Unavailable:");
+    expect(html).toContain("Hide HANNAH");
+    expect(html).toContain("not yet reported");
+  });
+
+  it("is mounted on the settings screen", () => {
+    const app = readFileSync(resolve(__dirname, "../App.tsx"), "utf8");
+    const settings = app.slice(app.indexOf('if (screen === "settings")'));
+    expect(settings.slice(0, settings.indexOf("</AppShell>"))).toContain("<CompanionSettingsSection />");
+  });
+});
+
+describe("companion scene module", () => {
+  it("probes the GPU and preloads the model only when a scene mounts, not on import", () => {
+    const source = readFileSync(resolve(__dirname, "../components/AvatarScene.tsx"), "utf8");
+    const topLevel = source.split("\n").filter((line) => /^(if|useGLTF|cachedGpuProbe|const \w+ = cachedGpuProbe)/.test(line));
+    expect(topLevel).toEqual([]);
+    expect(source).toMatch(/useEffect\(\(\) => \{ preloadAvatarModel\(\); \}, \[\]\)/);
+  });
+});
+
 describe("companion window", () => {
   const area = { x: 0, y: 25, width: 1440, height: 875 };
 
@@ -303,6 +383,33 @@ describe("companion window", () => {
     const shared = between(readFileSync(resolve(__dirname, "../services/companionWindow.ts"), "utf8"));
     const desktop = between(readFileSync(resolve(__dirname, "../../electron-main.ts"), "utf8"));
     expect(desktop).toBe(shared);
+  });
+
+  it("asks the desktop app only to hide, with a fresh hash each time", () => {
+    const first = desktopHideHash();
+    const second = desktopHideHash();
+    expect(first).not.toBe(second);
+    for (const hash of [first, second, "#companion-hide"]) expect(DESKTOP_HIDE_PATTERN.test(hash)).toBe(true);
+    for (const hash of ["#companion-minimize", "#companion-hide-x", "#companion-hide-1;close", "#/companion-hide"]) expect(DESKTOP_HIDE_PATTERN.test(hash)).toBe(false);
+    expect(desktopWindowHandles("hide")).toBe(true);
+    // Minimize stays in the page: an OS-minimized window without a taskbar entry can't come back on Windows or Linux.
+    expect(desktopWindowHandles("minimize")).toBe(false);
+  });
+
+  it("keeps the desktop window reachable and never outliving the main window", () => {
+    const main = readFileSync(resolve(__dirname, "../../electron-main.ts"), "utf8");
+    expect(main).toContain(`/${DESKTOP_HIDE_PATTERN.source}/.test(hash)`);
+    expect(main).not.toContain("companion-minimize");
+    expect(main).not.toMatch(/window\.minimize\(\)/);
+    expect(main).toMatch(/skipTaskbar: true/);
+    expect(main).toMatch(/minimizable: false/);
+    // The tray brings back a window that is on but out of sight, instead of turning it off.
+    expect(main).toMatch(/label: "Companion Window"[^\n]*click: \(\) => toggleCompanionFromTray\(\)/);
+    expect(main).toMatch(/companionSettings\.enabled === true && companionWindowOutOfSight\(\)/);
+    expect(main).toContain('label: "Show Companion"');
+    // Closing the main window closes the companion but keeps it turned on for next time.
+    expect(main).toMatch(/closingWithMainWindow = true;\s*companionWindow\.close\(\);/);
+    expect(main).toMatch(/!quitting && !closingWithMainWindow && companionSettings\.enabled/);
   });
 
   it("minimizes, restores, hides and shows", () => {
@@ -365,6 +472,15 @@ describe("2D companion", () => {
     const still = renderToStaticMarkup(createElement(CompanionFallback, { state: "speaking", still: true }));
     expect(still).not.toMatch(/class="cf-root[^"]*cf-anim/);
     expect(still).toContain('data-companion-mode="static"');
+  });
+
+  it("lets Full motion override the system's reduced-motion setting", () => {
+    expect(renderToStaticMarkup(createElement(CompanionFallback, { state: "speaking" }))).toMatch(/class="cf-root[^"]*cf-system/);
+    const full = renderToStaticMarkup(createElement(CompanionFallback, { state: "speaking", followSystemMotion: false }));
+    expect(full).not.toMatch(/class="cf-root[^"]*cf-system/);
+    expect(full).toContain("cf-anim");
+    // The reduced-motion rule only applies under cf-system.
+    expect(full).toMatch(/prefers-reduced-motion: reduce\)\{\.cf-system \*/);
   });
 
   it("uses the HANNAH palette", () => {
