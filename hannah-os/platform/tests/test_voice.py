@@ -10,7 +10,7 @@ from unittest import mock
 from fakes import Env
 from hannah_os import cli, rpc
 from hannah_os.intelligence.server import handlers
-from hannah_os.intelligence.voice import HINGLISH_PROMPT, Voice, VoiceError, whisper_language
+from hannah_os.intelligence.voice import HINGLISH_PROMPT, SPEAK_RPC_LIMIT, Voice, VoiceError, whisper_language
 
 # whisper-cli -m MODEL -f WAV -l LANG -nt -np -otxt -of BASE  -> writes BASE.txt; records its argv.
 FAKE_WHISPER = """#!/bin/sh
@@ -239,8 +239,27 @@ class VoiceTest(unittest.TestCase):
             with self.assertRaises(VoiceError):
                 voice.speak("x", **bad)
         status = voice.status()["textToSpeech"]
-        self.assertTrue(status["languages"]["hi"]["available"])
-        self.assertEqual(status["style"], {"speed": True, "emotion": False})
+        self.assertTrue(status["configuredVoices"]["hi"]["available"])
+        # The intelligence.speak request can't pass language or speed, so status() doesn't offer them.
+        self.assertEqual(status["style"], {"speed": False, "emotion": False, "language": False, "reason": SPEAK_RPC_LIMIT})
+        self.assert_cleaned_up()
+
+    def test_speak_request_uses_the_default_voice_and_status_says_so(self):
+        # What an RPC caller actually gets: intelligence.speak forwards text and output only.
+        env = Env()
+        try:
+            voice, calls = self.configured(piper={"models": {"hi": self.models["hi.onnx"], "hinglish": self.models["hi.onnx"]}})
+            env.intelligence.voice = voice
+            table = handlers(env.intelligence, env.memory)
+            ctx = rpc.Context(peer=rpc.PeerCredentials(os.getuid(), os.getgid(), os.getpid()), server=None)
+            result = table["intelligence.speak"](ctx, {"text": "kal milte hain", "language": "hinglish", "speed": 1.25})
+            self.assertEqual(result["model"], "voice.onnx")
+            self.assertNotIn("--length_scale", calls[-1])
+            style = env.intelligence.hello()["voice"]["textToSpeech"]["style"]
+            self.assertFalse(style["speed"] or style["language"] or style["emotion"])
+            self.assertIn("intelligence.speak", style["reason"])
+        finally:
+            env.close()
         self.assert_cleaned_up()
 
     def test_missing_piper_files_are_named(self):
@@ -250,7 +269,7 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, "unavailable")
         self.assertIn("No Piper voice for hi is set", str(caught.exception))
         self.assertIn("intelligence.voice.piper.models.hi", str(caught.exception))
-        self.assertFalse(voice.status()["textToSpeech"]["languages"]["hi"]["available"])
+        self.assertFalse(voice.status()["textToSpeech"]["configuredVoices"]["hi"]["available"])
         absent = os.path.join(self.tmp, "absent-hi.onnx")
         voice, _ = self.configured(piper={"models": {"hi": absent}})
         with self.assertRaises(VoiceError) as caught:

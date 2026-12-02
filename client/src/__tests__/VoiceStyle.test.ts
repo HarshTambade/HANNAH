@@ -171,3 +171,35 @@ describe("voice goes through the same authorization as typed text", () => {
     expect(teammate).toMatch(/const send = async[\s\S]*?workforce\.conversationSend\(bot\.id,/);
   });
 });
+
+describe("the speech language is one setting across open screens", () => {
+  it("saving a new language tells every screen once; saving the same value again sends nothing", () => {
+    const store = new Map<string, string>();
+    const target = new EventTarget();
+    vi.stubGlobal("window", Object.assign(target, { localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); } } }));
+    const events: string[] = [];
+    const listener = (event: Event) => events.push(event.type);
+    target.addEventListener(style.SETTINGS_EVENT, listener);
+    try {
+      expect(style.readSpeechLanguage()).toBe("en-US");
+      style.saveSpeechLanguage("hi-Latn");
+      expect(store.get(style.SPEECH_LANGUAGE_KEY)).toBe("hi-Latn");
+      expect(style.readSpeechLanguage()).toBe("hi-Latn");
+      expect(events).toEqual(["hannah:settings"]);
+      style.saveSpeechLanguage("hi-Latn");
+      expect(events).toHaveLength(1);
+    } finally {
+      target.removeEventListener(style.SETTINGS_EVENT, listener);
+    }
+  });
+
+  it("chat and Settings both re-read the language when a setting changes", () => {
+    const read = (name: string) => readFileSync(fileURLToPath(new URL(`../components/${name}`, import.meta.url)), "utf8");
+    for (const file of ["ChatUI.tsx", "VoiceSettingsPanel.tsx"]) {
+      const source = read(file);
+      expect(source, file).toContain("window.addEventListener(SETTINGS_EVENT, reread)");
+      expect(source, file).toContain("saveSpeechLanguage(");
+      expect(source, file).not.toContain('localStorage.setItem("hannah.speechLanguage"');
+    }
+  });
+});

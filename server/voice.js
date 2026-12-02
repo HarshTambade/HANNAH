@@ -11,7 +11,9 @@
  *                           serious) becomes a speaking instruction for the
  *                           gpt-4o voices (other models take no instructions)
  *   POST /voice/transcribe  speech → text (Groq Whisper); raw audio body;
- *                           ?language= a 2-letter code, "auto", or "hinglish"
+ *                           ?language= a 2-letter code or a tag such as
+ *                           en-US (its 2-letter part is used; "eng" or other
+ *                           tags without one mean auto), "auto", or "hinglish"
  *                           (no fixed language, plus a short prompt in
  *                           Latin-script Hindi/English so Whisper keeps the
  *                           mix as spoken instead of Devanagari or a translation)
@@ -40,7 +42,12 @@ function transcribeLanguage(value) {
   const code = raw.trim().toLowerCase();
   if (!code || code === "auto") return { language: "", prompt: "" };
   if (code === "hinglish" || code === "hi-latn") return { language: "", prompt: HINGLISH_PROMPT };
-  return /^[a-z]{2}$/.test(code) ? { language: code, prompt: "" } : null;
+  // A language tag ("en", "en-US", "hi_IN") is cut to its 2-letter primary
+  // subtag. A well-formed tag without one ("eng", "english") means auto, as it
+  // did before this endpoint checked the value; only a malformed value is refused.
+  if (!/^[a-z]{2,8}([-_][a-z0-9]{1,8})*$/.test(code)) return null;
+  const primary = code.split(/[-_]/)[0];
+  return { language: primary.length === 2 ? primary : "", prompt: "" };
 }
 
 const AUDIO_TYPES = new Set(["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/flac", "audio/m4a", "audio/x-m4a"]);
@@ -108,7 +115,7 @@ function createVoiceRouter({ getRequestProvider, allowedProviderIds, timeoutMs =
     const type = String(req.get("content-type") || "").split(";")[0].trim().toLowerCase();
     if (!AUDIO_TYPES.has(type)) return res.status(415).json({ error: "Send audio as webm, ogg, mp4, mpeg, wav or flac." });
     const spoken = transcribeLanguage(req.query.language);
-    if (!spoken) return res.status(400).json({ error: "language must be a 2-letter code, auto or hinglish." });
+    if (!spoken) return res.status(400).json({ error: "language must be a language code such as en or en-US, auto or hinglish." });
     if (!Buffer.isBuffer(req.body) || req.body.length < 100) return res.status(400).json({ error: "The recording is empty." });
     const target = available(req, res, "groq");
     if (!target) return res.status(403).json({ error: "Groq Whisper needs a Groq key: yours, your account's, or the server's.", reason: "voice-unavailable" });

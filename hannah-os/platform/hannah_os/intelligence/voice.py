@@ -25,6 +25,12 @@ whisper code is passed through).
   (<voice>.onnx.json) next to it; a missing voice or config names the file.
 - Speed (0.75-1.5) becomes Piper's --length_scale. Piper has no emotion
   control, which status() reports.
+- Reach: the language and speed arguments of speak() are Python-API only for
+  now. The intelligence.speak request (server.py) carries text and output
+  alone, so every RPC caller gets voice.piper.model at normal speed;
+  status() says so (textToSpeech.style, textToSpeech.configuredVoices) rather
+  than advertising them. intelligence.transcribe does forward language, so
+  Hinglish recognition is reachable.
 
 Without a configured binary, `whisper-cli` (whisper.cpp's current name),
 `whisper-cpp` and `piper` are looked up on PATH. whisper.cpp's older `main`
@@ -51,6 +57,8 @@ TIMEOUT = 300.0
 LANGUAGE = r"auto|hinglish|[a-z]{2,3}"
 HINGLISH_PROMPT = "Haan, main kal office jaungi. Please remind me ki meeting 5 baje hai, theek hai?"
 MIN_SPEED, MAX_SPEED = 0.75, 1.5
+SPEAK_RPC_LIMIT = ("The intelligence.speak request carries only text and output, so it always speaks with "
+                   "voice.piper.model at normal speed; Piper has no emotion control.")
 
 
 def whisper_language(language: str):
@@ -156,8 +164,11 @@ class Voice:
                 languages[language] = {"available": True, "model": self._model("piper", "Piper voice", language)}
             except VoiceError as error:
                 languages[language] = {"available": False, "reason": str(error)}
-        out["textToSpeech"]["languages"] = languages
-        out["textToSpeech"]["style"] = {"speed": True, "emotion": False}
+        # Voices that are installed per language. The intelligence.speak request
+        # can't choose one or a speed yet (see the module docstring), so neither
+        # is presented as usable.
+        out["textToSpeech"]["configuredVoices"] = languages
+        out["textToSpeech"]["style"] = {"speed": False, "emotion": False, "language": False, "reason": SPEAK_RPC_LIMIT}
         return out
 
     # --- running -------------------------------------------------------------------------

@@ -91,14 +91,19 @@ test("speak returns OpenAI audio and validates the voice", async () => {
   assert.equal(visitor.status, 403);
 });
 
-test("transcribe language: a 2-letter code, auto, or Hinglish (auto-detect plus a prompt); anything else is refused", async () => {
+test("transcribe language: a language code or locale, auto, or Hinglish (auto-detect plus a prompt); malformed values are refused", async () => {
   const { transcribeLanguage, HINGLISH_PROMPT } = require("./voice");
   assert.deepEqual(transcribeLanguage("hi"), { language: "hi", prompt: "" });
   assert.deepEqual(transcribeLanguage(undefined), { language: "", prompt: "" });
   assert.deepEqual(transcribeLanguage("auto"), { language: "", prompt: "" });
   assert.deepEqual(transcribeLanguage("hinglish"), { language: "", prompt: HINGLISH_PROMPT });
   assert.deepEqual(transcribeLanguage("hi-Latn"), { language: "", prompt: HINGLISH_PROMPT });
-  for (const bad of ["english", "en-US", "e", "en&x=1", ["en", "hi"]]) assert.equal(transcribeLanguage(bad), null, String(bad));
+  // Locales outside callers already send keep working: the 2-letter part is used, other tags mean auto (as before).
+  assert.deepEqual(transcribeLanguage("en-US"), { language: "en", prompt: "" });
+  assert.deepEqual(transcribeLanguage("hi_IN"), { language: "hi", prompt: "" });
+  assert.deepEqual(transcribeLanguage("eng"), { language: "", prompt: "" });
+  assert.deepEqual(transcribeLanguage("english"), { language: "", prompt: "" });
+  for (const bad of ["e", "en&x=1", "en;rm", "en-", ["en", "hi"]]) assert.equal(transcribeLanguage(bad), null, String(bad));
 
   const audio = Buffer.alloc(2048, 7);
   seen.length = 0;
@@ -109,6 +114,11 @@ test("transcribe language: a 2-letter code, auto, or Hinglish (auto-detect plus 
   const form = seen[0].raw.toString("utf8");
   assert.doesNotMatch(form, /name="language"/, "no fixed language: Whisper detects it");
   assert.ok(form.includes(`name="prompt"\r\n\r\n${HINGLISH_PROMPT}`));
+
+  seen.length = 0;
+  const locale = await fetch(`${baseUrl}/api/voice/transcribe?language=en-US`, { method: "POST", headers: { ...operator, "Content-Type": "audio/webm" }, body: audio });
+  assert.equal(locale.status, 200);
+  assert.match(seen[0].raw.toString("utf8"), /name="language"\r\n\r\nen\r\n/);
 
   seen.length = 0;
   const bad = await fetch(`${baseUrl}/api/voice/transcribe?language=en%3Brm`, { method: "POST", headers: { ...operator, "Content-Type": "audio/webm" }, body: audio });

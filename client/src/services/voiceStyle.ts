@@ -40,6 +40,34 @@ export function parseSpeechLanguage(value: unknown): SpeechLanguage {
   return SPEECH_LANGUAGES.some((option) => option.value === value) ? value as SpeechLanguage : "en-US";
 }
 
+export const SPEECH_LANGUAGE_KEY = "hannah.speechLanguage";
+/** Sent when a setting changes; AccountSync and Backup use it for this key too. */
+export const SETTINGS_EVENT = "hannah:settings";
+
+/** The chosen speech language from this browser's storage (English when unset or unreadable). */
+export function readSpeechLanguage(): SpeechLanguage {
+  try {
+    return parseSpeechLanguage(window.localStorage.getItem(SPEECH_LANGUAGE_KEY));
+  } catch {
+    return "en-US";
+  }
+}
+
+/**
+ * Stores the speech language and, when it changed, tells every open screen
+ * (chat, Settings) so they all listen and speak in it. An unchanged value
+ * sends nothing, so a screen that re-saves what it just read can't loop.
+ */
+export function saveSpeechLanguage(language: SpeechLanguage): void {
+  try {
+    if (window.localStorage.getItem(SPEECH_LANGUAGE_KEY) === language) return;
+    window.localStorage.setItem(SPEECH_LANGUAGE_KEY, language);
+  } catch {
+    return; // kept for this page only
+  }
+  window.dispatchEvent(new Event(SETTINGS_EVENT));
+}
+
 /** The locale handed to the browser's or device's speech recognizer. */
 export function recognitionLocale(language: SpeechLanguage): string {
   return language === "hi-Latn" ? "en-IN" : language;

@@ -2,17 +2,9 @@ import { useEffect, useState } from "react";
 import { Cloud, Gauge, HardDrive, Languages, Mic, Play, Speaker } from "lucide-react";
 import type { SpeechLanguage } from "../types";
 import { loadVoiceProviders, readVoiceSettings, saveVoiceSettings, systemVoices, VoiceOut, type VoiceProviders, type VoiceSettings } from "../services/VoiceEngines";
-import { MAX_SPEED, MIN_SPEED, parseSpeechLanguage, SPEECH_LANGUAGES, styleSupport, VOICE_EMOTIONS, type StyleEngine } from "../services/voiceStyle";
+import { MAX_SPEED, MIN_SPEED, parseSpeechLanguage, readSpeechLanguage, saveSpeechLanguage, SETTINGS_EVENT, SPEECH_LANGUAGES, styleSupport, VOICE_EMOTIONS, type StyleEngine } from "../services/voiceStyle";
 
 const TEST_LINE = "Hi, I'm HANNAH. This is how I'll sound.";
-
-function readLanguage(): SpeechLanguage {
-  try {
-    return parseSpeechLanguage(window.localStorage.getItem("hannah.speechLanguage"));
-  } catch {
-    return "en-US";
-  }
-}
 
 function Choice({ name, value, checked, onChange, title, detail, badge, disabled }: { name: string; value: string; checked: boolean; onChange: () => void; title: string; detail: string; badge: "device" | "hosted"; disabled?: boolean }) {
   return (
@@ -32,14 +24,20 @@ function Choice({ name, value, checked, onChange, title, detail, badge, disabled
 export default function VoiceSettingsPanel() {
   const [settings, setSettings] = useState<VoiceSettings>(readVoiceSettings);
   const [providers, setProviders] = useState<VoiceProviders | null>(null);
-  const [voices, setVoices] = useState(() => systemVoices(readLanguage()));
+  const [voices, setVoices] = useState(() => systemVoices(readSpeechLanguage()));
   const [testing, setTesting] = useState(false);
   const [status, setStatus] = useState("");
-  const [language, setLanguage] = useState<SpeechLanguage>(readLanguage);
+  const [language, setLanguage] = useState<SpeechLanguage>(readSpeechLanguage);
   const chooseLanguage = (value: SpeechLanguage) => {
     setLanguage(value);
-    try { window.localStorage.setItem("hannah.speechLanguage", value); } catch { /* kept for this page */ }
+    saveSpeechLanguage(value);
   };
+  // The chat's language menu, a restored backup or a synced account can change it too.
+  useEffect(() => {
+    const reread = () => setLanguage(readSpeechLanguage());
+    window.addEventListener(SETTINGS_EVENT, reread);
+    return () => window.removeEventListener(SETTINGS_EVENT, reread);
+  }, []);
 
   useEffect(() => {
     void loadVoiceProviders().then(setProviders);
@@ -114,6 +112,9 @@ export default function VoiceSettingsPanel() {
         </select>
         {language === "hi-Latn" && (
           <p className="mt-1.5 text-xs leading-5 text-slate-500">Hinglish: Hindi and English mixed, in Latin script. Device recognition listens as Indian English (en-IN); Whisper detects the language itself with a Hinglish hint. HANNAH speaks with an Indian English voice, or a Hindi one if that's all that's installed.</p>
+        )}
+        {language !== "en-US" && (
+          <p className="mt-1.5 text-xs leading-5 text-slate-500">This changes how HANNAH listens and which voice speaks. It doesn't tell the AI which language to answer in; it usually answers in the language you write or speak, and you can ask it to reply in {language === "hi-Latn" ? "Hinglish" : "this language"}.</p>
         )}
       </fieldset>
 
