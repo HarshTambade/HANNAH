@@ -13,14 +13,22 @@ RESERVED lists methods other HANNAH OS parts implement (search, memory kinds,
 the assistant pause, context). Each is a thin, schema-checked call into its
 module, imported only when the method is first used, so this service starts
 and answers "not-available" until that part is installed.
+
+The global assistant pause (intelligence/pause.py) is enforced here: while it
+is on, intelligence.ask, intelligence.approve, intelligence.run_scheduled and
+apps.plan answer "refused" and nothing is planned or run. "Continue my X" is
+answered from stored memory (intelligence/continuity.py) before any planning.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
 import inspect
+import json
 import logging
 import os
 import threading
+import time
 from typing import Any, Callable, Dict, Optional
 
 from .. import api, rpc, service
@@ -28,7 +36,10 @@ from ..apps import sources as app_sources
 from ..schema import obj, validate
 from ..memory import KINDS, Memory, SecretRejected
 from ..memory_sync import SyncError
+from .. import models as local_models
 from . import config as configuration
+from . import continuity
+from . import pause as assistant_pause
 from .link import BrokerLink
 from .pipeline import Intelligence
 from .voice import VoiceError
@@ -67,6 +78,9 @@ SCHEMAS = {
     "assistant.status": obj({}),
     "context.status": obj({}),
     "context.set": obj({"enabled": {"type": "boolean"}, "sources": {"type": "array", "items": KIND, "maxItems": 16}}, ("enabled",)),
+    "models.measure_latency": obj({"endpoint": {"type": "string", "pattern": r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$", "maxLength": 200},
+                                   "model": {"type": "string", "minLength": 1, "maxLength": 200}}, ("endpoint", "model")),
+    "firstrun.complete": obj({}),
 }
 # method -> (module, function, passes the caller's uid). Memory methods call the Memory object instead.
 RESERVED = {
@@ -108,7 +122,12 @@ def call_reserved(fn: Callable, what: str, *args, **kwargs) -> Any:
             signature.bind(*args, **kwargs)
         except TypeError as error:
             raise rpc.RpcError("not-available", f"{what} is installed but doesn't take the arguments HANNAH passes ({error}).")
-    return fn(*args, **kwargs)
+    try:
+        return fn(*args, **kwargs)
+    except PermissionError as error:
+        raise rpc.RpcError("not-authorized", str(error))
+    except ValueError as error:
+        raise rpc.RpcError("invalid-params", str(error))
 
 
 def reserved_call(method: str, params: dict, uid: int, importer=importlib.import_module) -> Any:
@@ -130,6 +149,29 @@ def reserved_call(method: str, params: dict, uid: int, importer=importlib.import
     if with_uid:
         kwargs["uid"] = uid
     return call_reserved(fn, what, **kwargs)
+
+
+def firstrun_marker() -> str:
+    """$XDG_STATE_HOME/hannah/firstrun.done: the desktop's start-desktop-app keeps the app's window open at login until it exists."""
+    home = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(home, "hannah", "firstrun.done")
+
+
+def mark_firstrun_done(path: Optional[str] = None) -> dict:
+    path = path or firstrun_marker()
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(f"{int(time.time())}\n")
+    return {"done": True}
+
+
+def not_paused() -> None:
+    """Raise "refused" while the global assistant pause is on (read from disk on every call; fails closed)."""
+    state = assistant_pause.status()
+    if state.get("paused"):
+        reason = f" ({state['reason']})" if state.get("reason") else ""
+        raise rpc.RpcError("refused", f"HANNAH is paused{reason}. Resume her to plan or run anything.", {"paused": state})
 
 
 def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, Callable[[rpc.Context, dict], Any]]:
@@ -180,14 +222,26 @@ def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, 
         return {**result, "status": storage.status()}
 
     def approve(p):
+        not_paused()
         steps = p.get("steps")
         return intelligence.approve(_string(p, "plan_id"), _string(p, "plan_hash"), steps)
 
     def ask(p):
+        not_paused()
         notify = p.get("notify", False)
         if not isinstance(notify, bool):
             raise rpc.RpcError("bad-request", "notify must be true or false.")
-        return intelligence.ask(_string(p, "text"), p.get("workspace") or "default", _string(p, "cwd", required=False),
+        text, workspace = _string(p, "text"), p.get("workspace") or "default"
+        # "Continue my X" is answered from what is stored about X, never planned or guessed.
+        resumed = continuity.continue_context(memory, text, workspace)
+        if resumed is not None:
+            # Shaped like a plan with nothing to run, so every client shows it the way it shows a plan's report.
+            digest = hashlib.sha256(json.dumps(resumed, sort_keys=True, default=str).encode()).hexdigest()
+            return {"id": f"continue-{digest[:16]}", "hash": digest, "request": text, "understood": f"continue {resumed['topic']}",
+                    "capabilities": [], "inspected": [], "steps": [], "source": "memory", "workspace": workspace,
+                    "created": time.time(), "status": "answered", "notes": [], "report": resumed["answer"],
+                    "needsApproval": False, "continuation": resumed, "answer": resumed["answer"]}
+        return intelligence.ask(text, workspace, _string(p, "cwd", required=False),
                                 agent=_string(p, "agent", required=False), workflow=_string(p, "workflow", required=False),
                                 notify=notify)
 
@@ -204,6 +258,7 @@ def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, 
         return intelligence.read("apps.search", params)
 
     def plan_app(p):
+        not_paused()
         params = dict(checked("apps.plan", p))
         op, workspace = params.pop("op"), params.pop("workspace", "default")
         return intelligence.plan_app(op, params, workspace)
@@ -223,6 +278,25 @@ def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, 
             return answer
         return call
 
+    def measure(p):
+        params = checked("models.measure_latency", p)
+        return local_models.measure_latency(params["endpoint"], params["model"])
+
+    def speak(p):
+        speed = p.get("speed")
+        if speed is not None and (isinstance(speed, bool) or not isinstance(speed, (int, float))):
+            raise rpc.RpcError("bad-request", "speed must be a number.")
+        return intelligence.voice.speak(_string(p, "text"), _string(p, "output", required=False),
+                                        _string(p, "language", required=False), speed)
+
+    def run_scheduled(p):
+        not_paused()
+        return intelligence.run_scheduled(_string(p, "name"))
+
+    def memory_list(p):
+        search = _string(p, "search", required=False)
+        return {"memories": need_memory().list(p.get("workspace") or "default", p.get("kind"), int(p.get("limit") or 200), search)}
+
     def voice(fn):
         def call(p):
             try:
@@ -234,10 +308,10 @@ def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, 
     table = {
         "intelligence.hello": lambda p: intelligence.hello(),
         "intelligence.ask": ask,
-        "intelligence.run_scheduled": lambda p: intelligence.run_scheduled(_string(p, "name")),
+        "intelligence.run_scheduled": run_scheduled,
         "intelligence.transcribe": voice(lambda p: intelligence.voice.transcribe(
             _string(p, "path", required=False), _string(p, "audio", required=False), _string(p, "language", required=False))),
-        "intelligence.speak": voice(lambda p: intelligence.voice.speak(_string(p, "text"), _string(p, "output", required=False))),
+        "intelligence.speak": voice(speak),
         "memory.sync": sync,
         "intelligence.approve": approve,
         "intelligence.cancel": lambda p: intelligence.cancel(_string(p, "plan_id")),
@@ -250,11 +324,13 @@ def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, 
         "apps.plan": plan_app,
         **{method: reserved(method) for method in RESERVED},
         **{method: reserved_memory(method) for method in RESERVED_MEMORY},
-        "memory.list": lambda p: {"memories": need_memory().list(p.get("workspace") or "default", p.get("kind"), int(p.get("limit") or 200))},
+        "memory.list": memory_list,
         "memory.remember": remember,
         "memory.forget": forget,
         "memory.export": lambda p: need_memory().export(),
         "models.recommend": lambda p: intelligence.models_recommend(p.get("preferences") if isinstance(p.get("preferences"), dict) else None),
+        "models.measure_latency": measure,
+        "firstrun.complete": lambda p: mark_firstrun_done(),
     }
     if set(table) != set(api.INTELLIGENCE_METHODS):
         raise RuntimeError("The Intelligence Service must answer exactly api.INTELLIGENCE_METHODS.")

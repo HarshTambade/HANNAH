@@ -314,8 +314,7 @@ class Memory:
 
     def list(self, workspace: Optional[str] = "default", kind: Optional[str] = None, limit: int = 200,
              search: Optional[str] = None) -> List[dict]:
-        """Newest first. `search` is a plain substring (LIKE wildcards escaped); server.py's memory.list RPC
-        doesn't pass it through yet, so only in-process callers can use it."""
+        """Newest first. `search` is a plain substring (LIKE wildcards escaped); memory.list passes it through."""
         query, args = "SELECT * FROM memories WHERE 1=1", []
         if workspace is not None:
             query += " AND workspace = ?"; args.append(workspace)

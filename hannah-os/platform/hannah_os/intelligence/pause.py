@@ -1,6 +1,6 @@
 """The global assistant pause: a per-user switch meant to stop HANNAH planning or running anything.
 
-    hannah-os assistant pause [--reason TEXT]    (no panel switch runs this yet)
+    hannah-os assistant pause [--reason TEXT]    (also the app's assistant.pause, through the Intelligence Service)
     hannah-os assistant resume
     hannah-os assistant status [--json]
 
@@ -15,15 +15,14 @@ every check, so it takes effect at once without restarting anything, and the
 check fails closed: a pause file that can't be read, isn't a regular file, or
 belongs to someone else still counts as paused.
 
-Where it is enforced today: only the hannah-os CLI (cli.py) checks it, before
-ask, again before approve, and before a scheduled request runs, whether it
-talks to the Intelligence Service or runs the pipeline in-process.
-NOT enforced yet: the Intelligence Service itself (server.py's RPC handlers,
-pipeline.py's Intelligence.ask and approve) doesn't call check(), so a request
-from the HANNAH app or any other client of the service still plans and runs
-while paused. Calling check() at the top of Intelligence.ask and approve is
-pending with the pipeline/server owner; until then the pause must not be
-described as stopping everything.
+Where it is enforced: the hannah-os CLI (cli.py) checks it before ask, again
+before approve, and before a scheduled request runs; the Intelligence Service
+(intelligence/server.py not_paused) refuses intelligence.ask,
+intelligence.approve, intelligence.run_scheduled and apps.plan while it is on,
+so a request from the HANNAH app is stopped too. A plan the broker is already
+running finishes its current step; nothing new starts. The pause does not reach
+the HANNAH server's cloud agents: those have their own account-wide pause
+(server/workforce/pause.js).
 """
 from __future__ import annotations
 

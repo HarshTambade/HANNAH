@@ -21,13 +21,11 @@ focused window is read at all in that state.
 The switch file is trusted only when it is a regular file owned by this user
 with no group or other permissions; anything else counts as "off".
 
-Not wired yet: nothing in the platform calls context_snapshot() or
-busctl_reader() today. The Intelligence Service (intelligence/server.py,
-pipeline.py) does not attach this snapshot to requests, so the active-app
-context the extension publishes reaches no part of HANNAH. Wiring it in, with
-a test that a request carries {"shared": False} by default, is a follow-up
-for the Intelligence Service; it is outside the GNOME package (P09) that
-added this module.
+The switch is reachable from the app too (context.status and context.set,
+through hannah_os/context.py). Not wired yet: nothing calls context_snapshot()
+or busctl_reader() when planning, so the active-app context the extension
+publishes reaches no plan today. Attaching it to requests, with a test that a
+request carries {"shared": False} by default, is a follow-up.
 
 The extension (hannah@os.hannah) watches the switch file and applies the same
 rule (regular, owned by the user, no group/other bits), so set_sharing() here

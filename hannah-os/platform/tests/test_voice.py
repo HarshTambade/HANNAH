@@ -241,11 +241,11 @@ class VoiceTest(unittest.TestCase):
         status = voice.status()["textToSpeech"]
         self.assertTrue(status["configuredVoices"]["hi"]["available"])
         # The intelligence.speak request can't pass language or speed, so status() doesn't offer them.
-        self.assertEqual(status["style"], {"speed": False, "emotion": False, "language": False, "reason": SPEAK_RPC_LIMIT})
+        self.assertEqual(status["style"], {"speed": True, "emotion": False, "language": True, "reason": SPEAK_RPC_LIMIT})
         self.assert_cleaned_up()
 
-    def test_speak_request_uses_the_default_voice_and_status_says_so(self):
-        # What an RPC caller actually gets: intelligence.speak forwards text and output only.
+    def test_speak_request_picks_the_voice_and_speed_and_status_says_so(self):
+        # What an RPC caller actually gets: intelligence.speak forwards language and speed.
         env = Env()
         try:
             voice, calls = self.configured(piper={"models": {"hi": self.models["hi.onnx"], "hinglish": self.models["hi.onnx"]}})
@@ -253,11 +253,12 @@ class VoiceTest(unittest.TestCase):
             table = handlers(env.intelligence, env.memory)
             ctx = rpc.Context(peer=rpc.PeerCredentials(os.getuid(), os.getgid(), os.getpid()), server=None)
             result = table["intelligence.speak"](ctx, {"text": "kal milte hain", "language": "hinglish", "speed": 1.25})
-            self.assertEqual(result["model"], "voice.onnx")
-            self.assertNotIn("--length_scale", calls[-1])
+            self.assertEqual(result["model"], "hi.onnx")
+            self.assertIn("--length_scale", calls[-1])
             style = env.intelligence.hello()["voice"]["textToSpeech"]["style"]
-            self.assertFalse(style["speed"] or style["language"] or style["emotion"])
-            self.assertIn("intelligence.speak", style["reason"])
+            self.assertTrue(style["speed"] and style["language"])
+            self.assertFalse(style["emotion"])
+            self.assertIn("emotion", style["reason"])
         finally:
             env.close()
         self.assert_cleaned_up()

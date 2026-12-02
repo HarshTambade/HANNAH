@@ -19,10 +19,9 @@ the answer is None too: that is an ordinary request for the planner, not a
 question about memory. With something stored about it, the stored context is
 returned.
 
-NOT WIRED IN YET: this is a library function. Nothing in pipeline.py or
-server.py calls it, so "continue my X" typed into the app or `hannah-os ask`
-is planned like any other request today. Calling it before planning in
-Intelligence.ask is pending with the pipeline/server owner.
+Wired into the Intelligence Service: intelligence.ask (server.py) calls it
+before planning and returns its answer instead of a plan. `hannah-os ask`
+running the pipeline in-process (no service) does not call it yet.
 """
 from __future__ import annotations
 

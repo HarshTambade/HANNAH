@@ -368,7 +368,7 @@ def measure_latency(server, model: str, runner: Optional[Callable[[str, dict, fl
 
     `server` is an item from detect_servers() or an OpenAI-compatible base URL. Only loopback servers are
     timed, and the request is sent with no proxy and no redirects ("localhost" pinned to 127.0.0.1), so the
-    prompt goes only to this computer. Nothing in the product calls this yet (see the module notes). The result is "measured" with the time it ran, or
+    prompt goes only to this computer. The Intelligence Service's models.measure_latency calls it when asked. The result is "measured" with the time it ran, or
     "failed" with the reason; the latency includes loading the model if it wasn't loaded yet.
     """
     endpoint = server.get("endpoint") if isinstance(server, dict) else str(server)
