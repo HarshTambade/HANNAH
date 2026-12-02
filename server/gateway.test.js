@@ -5,6 +5,10 @@ const { test, before, after } = require("node:test");
 
 process.env.NODE_ENV = "test";
 process.env.HANNAH_API_TOKEN = "gateway-test-token-0123456789-abcdefghijklmnop";
+// A placeholder Groq key, set before index.js loads dotenv (which never overrides a set variable): with a
+// developer's real key from server/.env, discovery would fetch Groq's live model list and these
+// catalog-based assertions would depend on what Groq serves today.
+process.env.GROQ_API_KEY = "gsk_test_placeholder_not_a_real_key";
 
 // A fake OpenAI-compatible provider on loopback.
 const requests = [];

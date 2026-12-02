@@ -469,6 +469,13 @@ test("routine webhooks: verified per provider, once per delivery, filtered by ev
   assert.equal((await deliver(opened, github(opened, secret, "issues", "d4"))).status, 401);
   assert.equal((await deliver(opened, github(opened, rotated.body.secret, "issues", "d4"))).status, 202);
 
+  // While the account's assistants are paused a delivery starts nothing, and the answer says so.
+  assert.equal((await api("POST", "/workforce/pause", { paused: true, reason: "webhook test" })).status, 200);
+  const held = await deliver(opened, github(opened, rotated.body.secret, "issues", "d5"));
+  assert.equal(held.status, 202);
+  assert.deepEqual(await held.json(), { ok: true, ignored: "assistant-paused" });
+  assert.equal((await api("POST", "/workforce/pause", { paused: false })).status, 200);
+
   // The generic format: HANNAH's own timestamped signature, refused when stale.
   const generic = await api("POST", "/workforce/routines", { name: "Any service", botId: state.pip.id, mode: "webhook", status: "active", trigger: { provider: "generic" } });
   const signGeneric = (raw, at) => ({ "X-HANNAH-Timestamp": String(at), "X-HANNAH-Delivery": `g${at}`, "X-HANNAH-Signature": `sha256=${crypto.createHmac("sha256", generic.body.secret).update(`${at}.${raw}`).digest("hex")}` });

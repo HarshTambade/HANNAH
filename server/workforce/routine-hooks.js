@@ -171,6 +171,8 @@ function createRoutineHookEndpoint() {
       });
       if (!run) return res.status(409).json({ error: "The routine's skill is missing; it was paused." });
       if (run.limited) return res.status(429).json({ error: run.error });
+      // The account's assistants are paused: the delivery is acknowledged and dropped, never queued for later.
+      if (run.paused) return res.status(202).json({ ok: true, ignored: "assistant-paused" });
       res.status(202).json({ ok: true, runId: run.runId, taskId: run.taskId });
     } catch (error) {
       console.error(`Routine webhook failed (${error?.code || error?.name || "error"}).`);
