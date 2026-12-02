@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { MessageSquare } from "lucide-react";
-import { PanelBoundary } from "../robotops/PanelBoundary";
+import { CardBoundary, COMPANION_SCENE_FAILED } from "./CardBoundary";
 import { CARD_FRAME } from "./HomeCard";
 
 // The 3D scene loads only when the companion is shown, so the rest of the home never waits for it.
@@ -30,16 +30,16 @@ export function CompanionCard({ status, statusTone, hasHistory, onOpenChat }: { 
     <section className={`${CARD_FRAME} tone-lavender`} aria-labelledby="home-companion-title" data-card="companion">
       <div className="flex items-start justify-between gap-2">
         <h2 id="home-companion-title" className="text-sm font-semibold text-ink">HANNAH</h2>
-        <button type="button" onClick={toggle} aria-pressed={!hidden} className="btn-ghost text-xs">{hidden ? "Show companion" : "Hide companion"}</button>
+        <button type="button" onClick={toggle} className="btn-ghost text-xs">{hidden ? "Show companion" : "Hide companion"}</button>
       </div>
       <p className="mt-1 flex items-center gap-2 text-xs text-slate-700" role="status"><span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />{status}</p>
       {!hidden && (
         <div className="relative mt-2 h-48 overflow-hidden rounded-2xl sm:h-56">
-          <PanelBoundary name="The 3D companion">
+          <CardBoundary name="The 3D companion" message={COMPANION_SCENE_FAILED}>
             <Suspense fallback={<p className="flex h-full items-center justify-center text-xs text-slate-600">Loading HANNAH…</p>}>
               <AvatarScene emotion="neutral" activity="idle" />
             </Suspense>
-          </PanelBoundary>
+          </CardBoundary>
         </div>
       )}
       <button type="button" onClick={onOpenChat} className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-ink px-5 text-sm font-semibold text-white transition hover:bg-slate-800">

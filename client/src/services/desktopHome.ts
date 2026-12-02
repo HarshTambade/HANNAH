@@ -234,7 +234,10 @@ export type ResourcesSnapshot = {
   notMeasured: string[];
 };
 
-/** hannah_os/state/system.py summary() → what the card shows. Missing sections stay null, never zero. */
+/**
+ * hannah_os/state/system.py summary() → what the card shows. Missing sections stay null, never zero.
+ * Sensor names: hwmon entries carry `label`; thermal zones (sysfs.py) carry `type` such as x86_pkg_temp.
+ */
 export function normalizeSummary(value: unknown): ResourcesSnapshot {
   const raw = asRecord(value);
   const cpuRaw = raw.cpu ? asRecord(raw.cpu) : null;
@@ -255,7 +258,7 @@ export function normalizeSummary(value: unknown): ResourcesSnapshot {
     memory: memRaw ? { usedPercent: num(memRaw.usedPercent), usedBytes: num(memRaw.usedBytes), totalBytes: num(memRaw.totalBytes) } : null,
     disk: root ? { path: str(root.path, "/"), usedPercent: num(root.usedPercent), usedBytes: num(root.usedBytes), totalBytes: num(root.totalBytes) } : null,
     battery: firstBattery ? { percent: num(firstBattery.capacityPercent), status: typeof firstBattery.status === "string" ? firstBattery.status : null, onExternalPower: typeof batteryRaw?.onExternalPower === "boolean" ? batteryRaw.onExternalPower : null } : null,
-    hottest: hot ? { label: str(hot.label) || str(hot.id) || "Sensor", celsius: num(hot.celsius) as number } : null,
+    hottest: hot ? { label: str(hot.label) || str(hot.type) || str(hot.id) || "Sensor", celsius: num(hot.celsius) as number } : null,
     notMeasured: Object.entries(asRecord(raw.reasons)).filter(([, reason]) => typeof reason === "string").map(([key, reason]) => `${key}: ${reason as string}`),
   };
 }

@@ -20,6 +20,9 @@ import {
 import { HomeCard } from "../components/home/HomeCard";
 import { QuickActionsCard } from "../components/home/QuickActionsCard";
 import { ResourcesCard } from "../components/home/ResourcesCard";
+import { CardBoundary, CARD_FAILED_DEFAULT, COMPANION_SCENE_FAILED } from "../components/home/CardBoundary";
+import { CompanionCard } from "../components/home/CompanionCard";
+import { HOME_HIDDEN_KEY, HomeView, readHomeHidden } from "../components/home/DesktopHome";
 import { pathForScreen } from "../routes";
 
 const never = <T,>() => new Promise<T>(() => undefined);
@@ -212,7 +215,7 @@ describe("resources (HANNAH OS system.summary)", () => {
     cpu: { count: 8, load1: 2, load5: 1, load15: 1, runnable: 1, tasks: 300 },
     memory: { totalBytes: 16e9, availableBytes: 4e9, usedBytes: 12e9, usedPercent: 75 }, swap: null,
     disks: [{ path: "/boot", totalBytes: 1e9, usedBytes: 1e8, availableBytes: 9e8, usedPercent: 10 }, { path: "/", totalBytes: 5e11, usedBytes: 1e11, availableBytes: 4e11, usedPercent: 20 }],
-    temperatures: [{ source: "thermal", id: "zone0", label: "x86_pkg_temp", celsius: 61.5 }, { source: "hwmon", id: "nvme", label: "Composite", celsius: 44 }],
+    temperatures: [{ source: "thermal", id: "thermal_zone0", type: "x86_pkg_temp", celsius: 61.5, trips: [] }, { source: "hwmon", id: "nvme", label: "Composite", celsius: 44 }],
     battery: { name: "BAT0", type: "Battery", present: true, status: "Discharging", capacityPercent: 83, onExternalPower: false },
     uptimeSeconds: 100, network: [], reasons: { swap: "/proc/meminfo has no swap lines." },
   };
@@ -239,6 +242,12 @@ describe("resources (HANNAH OS system.summary)", () => {
       hottest: { label: "x86_pkg_temp", celsius: 61.5 },
       notMeasured: ["swap: /proc/meminfo has no swap lines."],
     } });
+  });
+  it("names a thermal zone by its type, an hwmon sensor by its label, else its id", () => {
+    const hottest = (entry: Record<string, unknown>) => normalizeSummary({ temperatures: [entry] }).hottest;
+    expect(hottest({ source: "thermal", id: "thermal_zone3", type: "acpitz", celsius: 50, trips: [] })).toEqual({ label: "acpitz", celsius: 50 });
+    expect(hottest({ source: "hwmon", id: "coretemp/temp1", chip: "coretemp", label: "Package id 0", celsius: 55 })).toEqual({ label: "Package id 0", celsius: 55 });
+    expect(hottest({ source: "thermal", id: "thermal_zone1", celsius: 40 })).toEqual({ label: "thermal_zone1", celsius: 40 });
   });
   it("keeps unmeasured sections null, never zero", () => {
     const snapshot = normalizeSummary({ cpu: { count: null }, memory: null, disks: null, battery: null, temperatures: null });
@@ -334,6 +343,41 @@ describe("home cards render each state", () => {
     const html = renderToStaticMarkup(createElement(QuickActionsCard, { actions: quickActions({ signedIn: false, onHannahOS: false }), onRun: () => undefined }));
     expect(html).toContain("Unavailable: Sign in to use this.");
     expect((html.match(/disabled=""/g) ?? []).length).toBe(4);
+  });
+});
+
+describe("hiding and crashing", () => {
+  it("the companion toggle names its action and is not a pressed-state toggle", () => {
+    storage.delete("hannah.home.companionHidden.v1");
+    const html = renderToStaticMarkup(createElement(CompanionCard, { status: "Online", statusTone: "green", hasHistory: false, onOpenChat: () => undefined }));
+    expect(html).toContain("Hide companion");
+    expect(html).not.toContain("aria-pressed");
+  });
+  it("the home cards can be hidden; hidden is remembered and renders no card", () => {
+    // setup.ts unstubs globals after each test, so this test stubs its own window.
+    vi.stubGlobal("window", { localStorage: { getItem: (key: string) => storage.get(key) ?? null } });
+    storage.set(HOME_HIDDEN_KEY, "1");
+    expect(readHomeHidden()).toBe(true);
+    storage.delete(HOME_HIDDEN_KEY);
+    expect(readHomeHidden()).toBe(false);
+    const hidden = renderToStaticMarkup(createElement(HomeView, { hidden: true, onToggle: () => undefined, children: null }));
+    expect(hidden).toContain("Show home cards");
+    expect(hidden).toContain("none of them load");
+    expect(hidden).not.toContain("data-card");
+    const shown = renderToStaticMarkup(createElement(HomeView, { hidden: false, onToggle: () => undefined, children: createElement("div", { "data-card": "x" }) }));
+    expect(shown).toContain("Hide home cards");
+    expect(shown).toContain('data-card="x"');
+  });
+  it("a crashed companion scene says the 3D scene couldn't load, not that a server answered oddly", () => {
+    const boundary = new CardBoundary({ name: "The 3D companion", message: COMPANION_SCENE_FAILED, children: null });
+    boundary.state = CardBoundary.getDerivedStateFromError(new Error("WebGL context lost"));
+    const html = renderToStaticMarkup(boundary.render() as ReturnType<typeof createElement>);
+    expect(html).toContain("3D companion couldn&#x27;t load on this device");
+    expect(html).toContain("WebGL context lost");
+    expect(html).not.toContain("server");
+    const generic = new CardBoundary({ name: "Devices", children: null });
+    generic.state = CardBoundary.getDerivedStateFromError("bad shape");
+    expect(renderToStaticMarkup(generic.render() as ReturnType<typeof createElement>)).toContain(CARD_FAILED_DEFAULT.replace("'", "&#x27;"));
   });
 });
 
