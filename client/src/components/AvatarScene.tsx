@@ -6,6 +6,10 @@ import { DRACOLoader, SkeletonUtils } from "three-stdlib";
 import type { Emotion } from "../types";
 import { createAvatarRig, type AvatarActivity, type AvatarRig } from "../services/avatar/AvatarRig";
 import { repairMorphTargets } from "../services/avatar/morphRepair";
+import { STATE_LABELS } from "../services/avatar/companionState";
+import { readCompanionPrefs, saveCompanionPrefs, useCompanionPrefs } from "../services/avatar/companionPrefs";
+import { cachedGpuProbe, decideCompanionMode, FALLBACK_REASON_TEXT } from "../services/avatar/gpuSupport";
+import CompanionFallback from "./CompanionFallback";
 
 export type { AvatarActivity } from "../services/avatar/AvatarRig";
 
@@ -26,8 +30,11 @@ const configuredAvatarModelUrl = import.meta.env.VITE_AVATAR_MODEL_URL?.trim();
 const avatarModelUrl = configuredAvatarModelUrl || `${publicBaseUrl}models/avatar.draco.glb`;
 const uncompressedAvatarModelUrl = `${publicBaseUrl}models/avatar.glb`;
 const cachedSceneUsers = new WeakMap<Group, number>();
+/** The bundled model is a stand-in until HANNAH's own character exists; the artist brief is this spec. */
+export const COMPANION_ASSET_SPEC_URL = "https://github.com/HarshTambade/HANNAH/blob/main/hannah-os/HANNAH_OS_COMPANION_ASSET_SPEC.md";
+const usingTemporaryModel = !configuredAvatarModelUrl;
 
-export type AvatarMotion = "loading" | "animation" | "procedural" | "error";
+export type AvatarMotion = "loading" | "animation" | "procedural" | "error" | "fallback-2d" | "hidden";
 
 class AvatarLoadBoundary extends Component<{
   children: ReactNode;
@@ -347,11 +354,83 @@ function usePrefersReducedMotion() {
   return reduced;
 }
 
-export default function AvatarScene({ emotion, activity = "idle", onMotionChange }: {
+function TemporaryModelBadge({ compact }: { compact: boolean }) {
+  return (
+    <a
+      href={COMPANION_ASSET_SPEC_URL}
+      target="_blank"
+      rel="noreferrer"
+      onPointerDown={(event) => event.stopPropagation()}
+      title="Temporary third-party model; not the final HANNAH character. Opens the character asset spec."
+      className="absolute left-2 top-2 z-10 max-w-[calc(100%-1rem)] rounded-full border border-amber-300/50 bg-[#0d1b3d]/80 px-2 py-0.5 text-[10px] font-medium leading-4 text-amber-100 shadow-sm backdrop-blur hover:bg-[#0d1b3d] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+    >
+      {compact ? "Temporary model" : "Temporary third-party model; not the final HANNAH character"}
+      <span className="sr-only"> (opens the character asset spec)</span>
+    </a>
+  );
+}
+
+function HiddenCompanion() {
+  return (
+    <div className="grid h-full w-full place-items-center p-3">
+      <button
+        type="button"
+        onClick={() => saveCompanionPrefs({ display: "3d" })}
+        className="rounded-full border border-white/60 bg-white/70 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+      >
+        Show HANNAH
+      </button>
+    </div>
+  );
+}
+
+export default function AvatarScene({ emotion, activity = "idle", onMotionChange, compact = false }: {
   emotion: Emotion;
-  /** What HANNAH is doing right now: she leans in to listen, thinks with a hand to her cheek, and talks. */
+  /** What HANNAH is doing right now: one of the ten companion states (services/avatar/companionState.ts). */
   activity?: AvatarActivity;
   onMotionChange?: (motion: AvatarMotion) => void;
+  /** A small space (the companion window): shorter labels. */
+  compact?: boolean;
+}) {
+  const prefs = useCompanionPrefs();
+  const systemReducedMotion = usePrefersReducedMotion();
+  const [modelFailed, setModelFailed] = useState(false);
+  const markModelFailed = useCallback(() => setModelFailed(true), []);
+  const decision = useMemo(
+    () => decideCompanionMode({ ...cachedGpuProbe(), reducedMotion: systemReducedMotion }, prefs, modelFailed),
+    [prefs, systemReducedMotion, modelFailed],
+  );
+  const hidden = prefs.display === "hidden";
+  const fallbackMotion: AvatarMotion | null = hidden ? "hidden" : decision.mode === "3d" ? null : "fallback-2d";
+  useEffect(() => {
+    if (fallbackMotion) onMotionChange?.(fallbackMotion);
+  }, [fallbackMotion, onMotionChange]);
+
+  if (hidden) return <HiddenCompanion />;
+  if (decision.mode !== "3d") {
+    const why = decision.reasons.filter((reason) => reason !== "user-choice").map((reason) => FALLBACK_REASON_TEXT[reason]);
+    const note = why.length ? `2D companion: ${why.join("; ")}.` : undefined;
+    return <CompanionFallback state={activity} still={decision.mode === "static"} note={compact ? undefined : note} />;
+  }
+  return (
+    <Avatar3DStage
+      emotion={emotion}
+      activity={activity}
+      onMotionChange={onMotionChange}
+      reducedMotion={decision.reducedMotion}
+      compact={compact}
+      onModelFailed={markModelFailed}
+    />
+  );
+}
+
+function Avatar3DStage({ emotion, activity, onMotionChange, reducedMotion, compact, onModelFailed }: {
+  emotion: Emotion;
+  activity: AvatarActivity;
+  onMotionChange?: (motion: AvatarMotion) => void;
+  reducedMotion: boolean;
+  compact: boolean;
+  onModelFailed: () => void;
 }) {
   const [useUncompressedModel, setUseUncompressedModel] = useState(false);
   const canFallback = !configuredAvatarModelUrl && avatarModelUrl !== uncompressedAvatarModelUrl;
@@ -359,7 +438,6 @@ export default function AvatarScene({ emotion, activity = "idle", onMotionChange
   const container = useRef<HTMLDivElement>(null);
   const pointer = useRef<PointerState>(null);
   const pokes = useRef(0);
-  const reducedMotion = usePrefersReducedMotion();
   // Shown only while the scene is waiting for the model (a cached model may never wait).
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -367,6 +445,10 @@ export default function AvatarScene({ emotion, activity = "idle", onMotionChange
   const retrying = canFallback && !useUncompressedModel;
   // Trying the uncompressed model after the compressed one failed starts over.
   useEffect(() => { setFailed(false); }, [modelUrl]);
+  // Every model failed: the 2D portrait takes over instead of an error box.
+  useEffect(() => {
+    if (failed && !retrying) onModelFailed();
+  }, [failed, retrying, onModelFailed]);
 
   // She follows the pointer with her head and eyes, measured from her face
   // (about a third of the way down the stage).
@@ -391,39 +473,50 @@ export default function AvatarScene({ emotion, activity = "idle", onMotionChange
       className="relative h-full w-full"
       data-emotion={emotion}
       data-activity={activity}
+      data-companion-state={activity}
+      data-companion-mode="3d"
       onPointerDown={() => { pokes.current += 1; }}
-      role="img"
-      aria-label={`HANNAH avatar showing ${emotion} expression`}
     >
-      <Canvas
-        camera={{ position: [0, 1.1, 5.4], fov: 35 }}
-        dpr={[1, 2]}
-        gl={{ alpha: true, antialias: true }}
-        onCreated={({ gl, camera }) => {
-          gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-          gl.setClearColor("#000000", 0);
-          camera.position.set(0, 1.1, 5.4);
-          camera.lookAt(0, 1.1, 0);
-          camera.updateProjectionMatrix();
-        }}
-      >
-        <ambientLight intensity={1.8} />
-        <directionalLight position={[3, 5, 4]} intensity={3.1} color="#fff2df" />
-        <directionalLight position={[-4, 2, -3]} intensity={2.2} color="#a6a5ff" />
-        <pointLight position={[0, 1.8, 2.5]} intensity={0.95} color={emotionLight[emotion]} />
-        <AvatarLoadBoundary
-          key={modelUrl}
-          onError={canFallback && !useUncompressedModel ? () => setUseUncompressedModel(true) : undefined}
-          fallback={<ErrorSignal onFailed={markFailed} onMotionChange={onMotionChange} />}
-        >
-          <Suspense fallback={<LoadingSignal onChange={setLoading} />}>
-            <Avatar emotion={emotion} activity={activity} pointer={pointer} pokes={pokes} reducedMotion={reducedMotion} onMotionChange={onMotionChange} modelUrl={modelUrl} />
-          </Suspense>
+      <div className="absolute inset-0" role="img" aria-label={`HANNAH avatar showing ${emotion} expression, ${STATE_LABELS[activity] ?? activity}`}>
+        {/* A WebGL context that can't be created throws during render; the outer boundary turns that into the 2D portrait too. */}
+        <AvatarLoadBoundary fallback={null} onError={onModelFailed}>
+          <Canvas
+            camera={{ position: [0, 1.1, 5.4], fov: 35 }}
+            dpr={[1, 2]}
+            gl={{ alpha: true, antialias: true }}
+            onCreated={({ gl, camera }) => {
+              gl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+              gl.setClearColor("#000000", 0);
+              camera.position.set(0, 1.1, 5.4);
+              camera.lookAt(0, 1.1, 0);
+              camera.updateProjectionMatrix();
+              // A GPU reset or driver crash: show the 2D portrait instead of a frozen frame.
+              gl.domElement.addEventListener("webglcontextlost", onModelFailed, { once: true });
+            }}
+          >
+            <ambientLight intensity={1.8} />
+            <directionalLight position={[3, 5, 4]} intensity={3.1} color="#fff2df" />
+            <directionalLight position={[-4, 2, -3]} intensity={2.2} color="#a6a5ff" />
+            <pointLight position={[0, 1.8, 2.5]} intensity={0.95} color={emotionLight[emotion]} />
+            <AvatarLoadBoundary
+              key={modelUrl}
+              onError={canFallback && !useUncompressedModel ? () => setUseUncompressedModel(true) : undefined}
+              fallback={<ErrorSignal onFailed={markFailed} onMotionChange={onMotionChange} />}
+            >
+              <Suspense fallback={<LoadingSignal onChange={setLoading} />}>
+                <Avatar emotion={emotion} activity={activity} pointer={pointer} pokes={pokes} reducedMotion={reducedMotion} onMotionChange={onMotionChange} modelUrl={modelUrl} />
+              </Suspense>
+            </AvatarLoadBoundary>
+          </Canvas>
         </AvatarLoadBoundary>
-      </Canvas>
+      </div>
+      {usingTemporaryModel ? <TemporaryModelBadge compact={compact} /> : null}
       {failed && !retrying ? <ErrorOverlay /> : loading ? <LoadingOverlay /> : null}
     </div>
   );
 }
 
-useGLTF.preload(avatarModelUrl, false, false, (loader) => loader.setDRACOLoader(dracoLoader));
+// Fetch the model early only when the 3D character will be shown.
+if (readCompanionPrefs().display !== "hidden" && decideCompanionMode(cachedGpuProbe(), readCompanionPrefs()).mode === "3d") {
+  useGLTF.preload(avatarModelUrl, false, false, (loader) => loader.setDRACOLoader(dracoLoader));
+}

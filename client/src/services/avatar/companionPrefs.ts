@@ -1,0 +1,111 @@
+/**
+ * The user's companion preferences, kept in this browser's localStorage.
+ *
+ *   display  "3d" the three.js character (when the device can draw it),
+ *            "2d" the SVG portrait, "hidden" no companion at all
+ *   motion   "system" follows prefers-reduced-motion, "reduced" or "full" override it
+ *
+ * Storage can be missing or throw (private windows, blocked site data); reads
+ * then return the defaults and saves still apply for this page through the
+ * COMPANION_PREFS_EVENT window event.
+ *
+ * A build can make the 2D portrait the default with VITE_COMPANION_DISPLAY=2d
+ * (or "hidden"); a saved choice still wins.
+ */
+import { useEffect, useState } from "react";
+
+export type CompanionDisplay = "3d" | "2d" | "hidden";
+export type CompanionMotion = "system" | "reduced" | "full";
+export type CompanionPrefs = { display: CompanionDisplay; motion: CompanionMotion };
+
+export const COMPANION_PREFS_KEY = "hannah.companion.prefs";
+export const COMPANION_PREFS_EVENT = "hannah:companion-prefs";
+
+const DISPLAYS: readonly CompanionDisplay[] = ["3d", "2d", "hidden"];
+const MOTIONS: readonly CompanionMotion[] = ["system", "reduced", "full"];
+
+type StorageLike = Pick<Storage, "getItem" | "setItem">;
+
+function buildDefaultDisplay(): string | undefined {
+  try {
+    return (import.meta.env as Record<string, string | undefined>).VITE_COMPANION_DISPLAY;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The defaults, given the build's VITE_COMPANION_DISPLAY value. */
+export function defaultCompanionPrefs(buildDisplay: string | undefined = buildDefaultDisplay()): CompanionPrefs {
+  const display = buildDisplay?.trim().toLowerCase();
+  return { display: DISPLAYS.includes(display as CompanionDisplay) ? display as CompanionDisplay : "3d", motion: "system" };
+}
+
+function storage(): StorageLike | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Validate anything (parsed JSON, an event detail) into prefs, filling gaps from `fallback`. */
+export function normalizeCompanionPrefs(value: unknown, fallback: CompanionPrefs = defaultCompanionPrefs()): CompanionPrefs {
+  const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  return {
+    display: DISPLAYS.includes(input.display as CompanionDisplay) ? input.display as CompanionDisplay : fallback.display,
+    motion: MOTIONS.includes(input.motion as CompanionMotion) ? input.motion as CompanionMotion : fallback.motion,
+  };
+}
+
+export function readCompanionPrefs(store: StorageLike | null = storage(), fallback: CompanionPrefs = defaultCompanionPrefs()): CompanionPrefs {
+  try {
+    const raw = store?.getItem(COMPANION_PREFS_KEY);
+    return raw ? normalizeCompanionPrefs(JSON.parse(raw), fallback) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Prefs saved while storage was unavailable; they apply until the page closes. */
+let sessionPrefs: CompanionPrefs | null = null;
+
+/**
+ * Save a change and tell the page. Returns the prefs now in effect and whether
+ * they were stored (false when storage is unavailable: they last for this page only).
+ */
+export function saveCompanionPrefs(change: Partial<CompanionPrefs>, store: StorageLike | null = storage()): { prefs: CompanionPrefs; stored: boolean } {
+  const prefs = normalizeCompanionPrefs({ ...readCompanionPrefs(store, sessionPrefs ?? defaultCompanionPrefs()), ...change });
+  let stored = false;
+  try {
+    if (store) {
+      store.setItem(COMPANION_PREFS_KEY, JSON.stringify(prefs));
+      stored = true;
+    }
+  } catch {
+    stored = false;
+  }
+  sessionPrefs = stored ? null : prefs;
+  try { window.dispatchEvent(new CustomEvent(COMPANION_PREFS_EVENT, { detail: prefs })); } catch { /* no window here */ }
+  return { prefs, stored };
+}
+
+/** Current prefs, including ones that could not be stored. */
+export function currentCompanionPrefs() {
+  return sessionPrefs ?? readCompanionPrefs();
+}
+
+/** React: the prefs, updated when they change here, in another tab or in another window. */
+export function useCompanionPrefs(): CompanionPrefs {
+  const [prefs, setPrefs] = useState<CompanionPrefs>(currentCompanionPrefs);
+  useEffect(() => {
+    const onChange = (event: Event) => setPrefs(normalizeCompanionPrefs((event as CustomEvent).detail, currentCompanionPrefs()));
+    const onStorage = (event: StorageEvent) => { if (event.key === COMPANION_PREFS_KEY) setPrefs(currentCompanionPrefs()); };
+    window.addEventListener(COMPANION_PREFS_EVENT, onChange);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(COMPANION_PREFS_EVENT, onChange);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+  return prefs;
+}
