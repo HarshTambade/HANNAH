@@ -7,11 +7,21 @@ key by key. Example:
     {"intelligence": {
         "privacy": "local",
         "local":   {"endpoint": "http://127.0.0.1:11434/v1", "model": "llama3.2:3b"},
-        "private": {"endpoint": "https://hannah.home.example/v1", "token": "...", "model": "hannah-auto"},
-        "cloud":   {"endpoint": "https://api.example.com/v1", "token": "...", "model": "some-model"},
+        "private": {"endpoint": "https://hannah.home.example/v1", "token": {"keyring": "hannah-private"}, "model": "hannah-auto"},
+        "cloud":   {"endpoint": "https://api.example.com/v1", "token": {"keyring": "cloud-model"}, "model": "some-model"},
         "timeout": 30,
         "retention": {"activity": 30}
     }}
+
+Tokens
+------
+A token is {"keyring": "<label>"}: the secret stored in the OS keyring under
+that label (`hannah-os secret set <label>`, vault.py), looked up when the
+configuration is loaded. Nothing secret is in the file. When the keyring
+can't give it (no secret stored, secret-tool missing, no Secret Service), the
+endpoint isn't used and the reason is reported (endpoint() raises ConfigError,
+memory sync refuses with it). A plain string still works for now, but every
+load logs that it is deprecated and how to move it into the keyring.
 
 Privacy modes
 -------------
@@ -44,10 +54,11 @@ from __future__ import annotations
 import copy
 import ipaddress
 import json
+import logging
 import os
 import urllib.parse
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from .. import api
 
@@ -65,10 +76,58 @@ DEFAULTS: Dict[str, Any] = {
     "voice": {"whisper": {"binary": None, "model": None, "language": "auto"}, "piper": {"binary": None, "model": None}},
 }
 STORAGE_MODES = ("local", "private", "cloud", "hybrid")
+log = logging.getLogger("hannah_os.intelligence.config")
 
 
 class ConfigError(ValueError):
     pass
+
+
+def resolve_token(value: Any, where: str, vault=None) -> Tuple[Optional[str], Optional[str]]:
+    """(token, problem) for a configured token: a plain string, None, or {"keyring": "<label>"} looked up in the OS keyring."""
+    if value is None or value == "":
+        return None, None
+    if isinstance(value, str):
+        log.warning("%s is a plaintext token in a configuration file; this is deprecated. Store it in the OS keyring with "
+                    "`hannah-os secret set <label>` and set the token to {\"keyring\": \"<label>\"}.", where)
+        return value, None
+    if not isinstance(value, dict) or set(value) != {"keyring"}:
+        return None, f"{where} must be {{\"keyring\": \"<label>\"}} (or a plain string, deprecated)."
+    from ..vault import KeyringUnavailable, Vault, VaultError
+    label = value["keyring"]
+    try:
+        secret = (vault or Vault()).lookup(label)
+    except KeyringUnavailable as error:
+        return None, f"{where} is kept in the OS keyring as {label!r}, but {error}"
+    except VaultError as error:
+        return None, f"{where} ({label!r}) couldn't be read from the OS keyring: {error}"
+    if secret is None:
+        return None, (f"{where} is kept in the OS keyring as {label!r}, but nothing is stored under that label; "
+                      f"run `hannah-os secret set {label}`.")
+    return secret, None
+
+
+def resolve_tokens(config: dict, vault=None) -> dict:
+    """Replace each configured token with its secret (keyring or plain string), noting where it came from and any problem."""
+    sections = [(config.get(role), f"intelligence.{role}.token") for role in ("private", "cloud")]
+    memory = config.get("memory")
+    if isinstance(memory, dict):
+        sections.append((memory.get("server"), "intelligence.memory.server.token"))
+    for section, where in sections:
+        if not isinstance(section, dict):
+            continue
+        raw = section.get("token")
+        section.pop("tokenProblem", None)
+        if isinstance(raw, dict):
+            section["tokenSource"] = f"keyring:{raw.get('keyring')}"
+        elif isinstance(raw, str) and raw:
+            section["tokenSource"] = "plaintext (deprecated)"
+        token, problem = resolve_token(raw, where, vault)
+        section["token"] = token
+        if problem:
+            section["tokenProblem"] = problem
+            log.warning("%s", problem)
+    return config
 
 
 def user_config_path() -> str:
@@ -98,14 +157,14 @@ def _load(path: str) -> dict:
     return section if isinstance(section, dict) else {}
 
 
-def load(system_path: Optional[str] = None, user_path: Optional[str] = None) -> dict:
+def load(system_path: Optional[str] = None, user_path: Optional[str] = None, vault=None) -> dict:
     config = _merge(DEFAULTS, _load(system_path or api.config_path()))
     config = _merge(config, _load(user_path or user_config_path()))
     if config.get("privacy") not in MODES:
         raise ConfigError(f"intelligence.privacy must be one of {', '.join(MODES)}")
     if not isinstance(config.get("memory"), dict) or config["memory"].get("storage") not in STORAGE_MODES:
         raise ConfigError(f"intelligence.memory.storage must be one of {', '.join(STORAGE_MODES)}")
-    return config
+    return resolve_tokens(config, vault)
 
 
 def is_local_endpoint(endpoint: str) -> bool:
@@ -159,7 +218,14 @@ def endpoint(config: dict, role: str) -> Optional[Endpoint]:
         raise ConfigError(f"Local mode only uses a model on this computer; {url} isn't a loopback address or a unix socket, so it won't be used.")
     if role != "local" and not url.startswith(("https://", "http://")):
         raise ConfigError(f"intelligence.{role}.endpoint must be an http(s) URL.")
-    return Endpoint(role, url.rstrip("/"), model, section.get("token"), float(config.get("timeout") or 30))
+    if section.get("tokenProblem"):
+        raise ConfigError(f"The {role} model isn't used: {section['tokenProblem']}")
+    token = section.get("token")
+    if isinstance(token, dict):   # a config dict that didn't come through load(); resolve it now
+        token, problem = resolve_token(token, f"intelligence.{role}.token")
+        if problem:
+            raise ConfigError(f"The {role} model isn't used: {problem}")
+    return Endpoint(role, url.rstrip("/"), model, token, float(config.get("timeout") or 30))
 
 
 def public_view(config: dict) -> dict:

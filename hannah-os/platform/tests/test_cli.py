@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from fakes import Env
 from hannah_os import cli
@@ -15,6 +16,10 @@ from hannah_os.models import GB, Resources
 
 class CliTest(unittest.TestCase):
     def setUp(self):
+        # The CLI refuses requests while the user's assistant is paused; keep a real pause on this machine out of it.
+        patcher = mock.patch.dict(os.environ, {"HANNAH_OS_PAUSE_FILE": os.path.join(tempfile.gettempdir(), f"hannah-no-pause-{os.getpid()}.json")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.env = Env({"thermal.status": {"sensors": [{"label": "cpu", "celsius": 95, "critical": 100}]},
                         "system.summary": {"cpu": {"percent": 88}}})
         self.env.intelligence._resources = Resources(ram_total=8 * GB, ram_available=6 * GB, cpu_count=4, disk_free=80 * GB, network=True)
@@ -155,3 +160,60 @@ class GuiHandOffTest(unittest.TestCase):
             opened.clear()
             main(["ask", "--gui", "--intent", "about-files", "--", *files], opener=lambda argv: opened.append(argv) or 0)
             self.assertIn("b & c.png", parse_qs(urlparse(opened[0][1]).query)["q"][0])
+
+
+class SecretCliTest(unittest.TestCase):
+    """hannah-os secret set|delete: the secret is read from the terminal or stdin, and goes to secret-tool's stdin."""
+
+    SECRET = "acct-key-0123456789"
+
+    class Pipe(io.StringIO):
+        def isatty(self):
+            return False
+
+    class Tty(io.StringIO):
+        def isatty(self):
+            return True
+
+    def run_cli(self, argv, stdin, recorder, prompt=None):
+        from unittest import mock
+        from hannah_os.vault import Vault
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "Backend", side_effect=AssertionError("no service needed")), mock.patch("sys.stderr", err):
+            code = cli.main(argv, out=out, vault=Vault(recorder), stdin=stdin, secret_prompt=prompt)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_set_from_stdin_never_puts_the_secret_in_argv_or_output(self):
+        from hannah_os import syscmd
+        recorder = syscmd.Recorder()
+        code, out, err = self.run_cli(["secret", "set", "hannah-account"], self.Pipe(self.SECRET + "\n"), recorder)
+        self.assertEqual(code, 0)
+        self.assertEqual(recorder.calls, [["secret-tool", "store", "--label", "HANNAH OS: hannah-account", "service", "hannah-os",
+                                           "label", "hannah-account"]])
+        self.assertEqual(recorder.inputs, [self.SECRET])
+        self.assertIn('{"keyring": "hannah-account"}', out)
+        self.assertNotIn(self.SECRET, out + err + json.dumps(recorder.calls))
+
+    def test_set_from_a_terminal_prompts_without_echo(self):
+        from hannah_os import syscmd
+        recorder = syscmd.Recorder()
+        prompts = []
+        code, out, _ = self.run_cli(["secret", "set", "cloud-model", "--json"], self.Tty(""), recorder,
+                                    prompt=lambda text: prompts.append(text) or self.SECRET)
+        self.assertEqual(code, 0)
+        self.assertEqual(prompts, ["Secret for cloud-model (not shown): "])
+        self.assertEqual(json.loads(out), {"label": "cloud-model", "stored": True, "config": {"keyring": "cloud-model"}})
+        self.assertEqual(recorder.inputs, [self.SECRET])
+
+    def test_delete_empty_input_and_keyring_missing(self):
+        from hannah_os import syscmd
+        recorder = syscmd.Recorder({("secret-tool", "lookup"): (0, "x")})
+        code, out, _ = self.run_cli(["secret", "delete", "cloud-model"], self.Pipe(""), recorder)
+        self.assertEqual((code, out), (0, "Deleted cloud-model from the OS keyring.\n"))
+        code, _, err = self.run_cli(["secret", "set", "cloud-model"], self.Pipe(""), syscmd.Recorder())
+        self.assertEqual(code, 1)
+        self.assertIn("nothing was stored", err)
+        code, _, err = self.run_cli(["secret", "set", "cloud-model"], self.Pipe(self.SECRET), syscmd.Recorder(tools=[]))
+        self.assertEqual(code, 2)
+        self.assertIn("keyring isn't available", err)
+        self.assertNotIn(self.SECRET, err)

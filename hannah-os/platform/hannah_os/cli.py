@@ -6,6 +6,13 @@
     hannah-os voice transcribe FILE | speak TEXT --output FILE
     hannah-os ask --scheduled NAME                what a scheduled request's timer runs
     hannah-os audit [--verify]
+    hannah-os assistant pause [--reason TEXT] | resume | status [--json]
+                                                  the global pause (intelligence/pause.py); this
+                                                  command refuses ask, approve and scheduled runs
+                                                  while paused. The Intelligence Service itself
+                                                  doesn't check it yet, so the app still can.
+    hannah-os secret set LABEL | delete LABEL     a token in the OS keyring (vault.py);
+                                                  set reads it from the terminal or stdin
 
 Talks to the user's Intelligence Service when it's running. When it isn't,
 the same pipeline runs in this process, connected to the broker's socket, so
@@ -102,8 +109,28 @@ def render_plan(plan: dict) -> str:
     return "\n".join(lines)
 
 
-def cmd_scheduled(backend: Backend, args, out) -> int:
+PAUSED_NOTE = ("hannah-os won't plan or run anything until you resume it (hannah-os assistant resume). "
+               "The HANNAH app and other clients of the Intelligence Service don't check the pause yet.")
+
+
+def refuse_if_paused(pause_path: Optional[str], args, out) -> Optional[int]:
+    """Exit status 3, with why, while the assistant is paused; None when it isn't. Read from disk on every call."""
+    from .intelligence import pause
+    state = pause.status(pause_path)
+    if not state["paused"]:
+        return None
+    reason = f" ({state['reason']})" if state.get("reason") else ""
+    if getattr(args, "json", False):
+        _print_json({"status": "paused", "pause": state}, out)
+    sys.stderr.write(f"hannah-os: HANNAH is paused{reason}. {PAUSED_NOTE}\n")
+    return 3
+
+
+def cmd_scheduled(backend: Backend, args, out, pause_path: Optional[str] = None) -> int:
     """What a scheduled request's systemd user timer runs (intelligence/schedule.py); never asks anything."""
+    paused = refuse_if_paused(pause_path, args, out)
+    if paused is not None:
+        return paused
     final = backend.call("intelligence.run_scheduled", {"name": args.scheduled})
     if args.json:
         _print_json(final, out)
@@ -112,7 +139,10 @@ def cmd_scheduled(backend: Backend, args, out) -> int:
     return 0 if final.get("status") == "done" else 1
 
 
-def cmd_ask(backend: Backend, args, out, ask: Callable[[str], str]) -> int:
+def cmd_ask(backend: Backend, args, out, ask: Callable[[str], str], pause_path: Optional[str] = None) -> int:
+    paused = refuse_if_paused(pause_path, args, out)
+    if paused is not None:
+        return paused
     params = {"text": " ".join(args.text), "cwd": os.getcwd()}
     if args.workspace:
         params["workspace"] = args.workspace
@@ -140,6 +170,10 @@ def cmd_ask(backend: Backend, args, out, ask: Callable[[str], str]) -> int:
         backend.call("intelligence.cancel", {"plan_id": plan["id"]})
         out.write("Cancelled; nothing was run.\n")
         return 0
+    if refuse_if_paused(pause_path, argparse.Namespace(json=False), out) is not None:   # paused while we waited
+        backend.call("intelligence.cancel", {"plan_id": plan["id"]})
+        out.write("Cancelled because HANNAH was paused; nothing was run.\n")
+        return 3
     final = backend.call("intelligence.approve", {"plan_id": plan["id"], "plan_hash": plan["hash"]})
     if args.json:
         _print_json(final, out)
@@ -190,8 +224,68 @@ def open_in_app(text: str, opener: Optional[Callable[[List[str]], int]] = None) 
         return 1
 
 
+def cmd_assistant(args, out, pause_path: Optional[str]) -> int:
+    """The global pause: a per-user state file. This CLI checks it before ask, approve and scheduled runs;
+    the Intelligence Service (server.py, pipeline.py) doesn't check it yet."""
+    from .intelligence import pause
+    try:
+        if args.assistant_command == "pause":
+            state = pause.pause(args.reason, pause_path)
+        elif args.assistant_command == "resume":
+            state = pause.resume(pause_path)
+        else:
+            state = pause.status(pause_path)
+    except OSError as error:
+        sys.stderr.write(f"hannah-os: the pause state couldn't be changed ({error.strerror or error}).\n")
+        return 2
+    if args.json:
+        _print_json(state, out)
+    elif state["paused"]:
+        reason = f" ({state['reason']})" if state.get("reason") else ""
+        out.write(f"HANNAH is paused{reason}. {PAUSED_NOTE}\n")
+    else:
+        out.write("HANNAH is running.\n")
+    return 0
+
+
+def read_secret(label: str, stdin, prompt: Callable[[str], str]) -> str:
+    """The secret from the terminal (not echoed) or, when stdin isn't a terminal, its first line."""
+    if stdin.isatty():
+        return prompt(f"Secret for {label} (not shown): ")
+    return stdin.readline(16385).rstrip("\r\n")
+
+
+def cmd_secret(args, out, vault, stdin, prompt: Callable[[str], str]) -> int:
+    from .vault import Vault, VaultError
+    vault = vault or Vault()
+    try:
+        if args.secret_command == "set":
+            secret = read_secret(args.label, stdin, prompt)
+            if not secret:
+                sys.stderr.write("hannah-os: no secret was given; nothing was stored.\n")
+                return 1
+            vault.store(args.label, secret)
+            del secret
+            value = {"label": args.label, "stored": True, "config": {"keyring": args.label}}
+            text = (f"Stored {args.label} in the OS keyring. In ~/.config/hannah/os.json use "
+                    f"\"token\": {{\"keyring\": \"{args.label}\"}}.")
+        else:
+            deleted = vault.delete(args.label)
+            value = {"label": args.label, "deleted": deleted}
+            text = f"Deleted {args.label} from the OS keyring." if deleted else f"There was no {args.label} in the OS keyring."
+    except VaultError as error:
+        sys.stderr.write(f"hannah-os: {error}\n")
+        return 2
+    if args.json:
+        _print_json(value, out)
+    else:
+        out.write(text + "\n")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] = input, backend: Optional[Backend] = None,
-         broker=None, opener: Optional[Callable[[List[str]], int]] = None) -> int:
+         broker=None, opener: Optional[Callable[[List[str]], int]] = None, vault=None, stdin=None,
+         secret_prompt: Optional[Callable[[str], str]] = None, pause_path: Optional[str] = None) -> int:
     out = out or sys.stdout
     parser = argparse.ArgumentParser(prog="hannah-os", description="HANNAH OS from the terminal.")
     parser.add_argument("--json", action="store_true", help="print JSON")
@@ -235,11 +329,32 @@ def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] =
     p_forget.add_argument("id", type=int)
     msub.add_parser("export")
     msub.add_parser("sync", help="update the private copy or the encrypted server copy (memory.storage)")
+    p_assistant = sub.add_parser("assistant", help="pause or resume HANNAH (hannah-os refuses requests while paused; the app doesn't check it yet)")
+    asub = p_assistant.add_subparsers(dest="assistant_command", required=True)
+    for name, text in (("pause", "stop hannah-os planning or running anything until resumed"), ("resume", "lift the pause"),
+                       ("status", "whether HANNAH is paused")):
+        p_a = asub.add_parser(name, help=text)
+        p_a.add_argument("--json", action="store_true", dest="assistant_json")
+        if name == "pause":
+            p_a.add_argument("--reason", help="shown while paused")
+    p_secret = sub.add_parser("secret", help="tokens in the OS keyring, for {\"keyring\": LABEL} in the configuration")
+    ssub = p_secret.add_subparsers(dest="secret_command", required=True)
+    for name, text in (("set", "store a secret (read from the terminal, or from stdin; never an argument)"),
+                       ("delete", "remove a stored secret")):
+        p_s = ssub.add_parser(name, help=text)
+        p_s.add_argument("label", help="letters, digits, dots, dashes, underscores")
+        p_s.add_argument("--json", action="store_true", dest="secret_json")
     p_audit = sub.add_parser("audit", help="the broker's audit log")
     p_audit.add_argument("--verify", action="store_true")
     p_audit.add_argument("--limit", type=int, default=30)
     args = parser.parse_args(argv)
-    as_json = args.json = bool(args.json or getattr(args, "ask_json", False))
+    as_json = args.json = bool(args.json or getattr(args, "ask_json", False) or getattr(args, "assistant_json", False)
+                               or getattr(args, "secret_json", False))
+    if args.command == "assistant":   # a local state file: works whether or not the service is running
+        return cmd_assistant(args, out, pause_path)
+    if args.command == "secret":
+        import getpass
+        return cmd_secret(args, out, vault, stdin or sys.stdin, secret_prompt or getpass.getpass)
     try:
         if args.command in ("audit", "catalog"):
             link = broker or _broker()
@@ -267,7 +382,7 @@ def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] =
             return open_in_app(request_text(args.text, args.intent), opener)
         backend = backend or Backend()
         if args.command == "ask" and args.scheduled:
-            return cmd_scheduled(backend, args, out)
+            return cmd_scheduled(backend, args, out, pause_path)
         if args.command == "voice":
             if args.voice_command == "transcribe":
                 params = {"path": os.path.abspath(args.file)}
@@ -284,7 +399,7 @@ def main(argv: Optional[List[str]] = None, out=None, ask: Callable[[str], str] =
             if not text:
                 parser.error("ask needs a request")
             args.text = [text]
-            return cmd_ask(backend, args, out, ask)
+            return cmd_ask(backend, args, out, ask, pause_path)
         if args.command == "plans":
             plans = backend.call("intelligence.plans", {"limit": args.limit})["plans"]
             if as_json:
