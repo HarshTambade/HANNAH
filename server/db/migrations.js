@@ -2222,6 +2222,20 @@ const MIGRATIONS = [
       )`,
     ],
   },
+  {
+    version: 41,
+    name: "Workforce run ownership token",
+    // Each runner claim writes a fresh run_token, and the runner refreshes
+    // run_seen_at at every checkpoint. A second runner can't claim a task while
+    // another run still holds a live token, so pausing and resuming inside one
+    // step never starts two runners on the same task. The token is cleared when
+    // the run returns; a token not seen for the stale-run interval is treated as
+    // a run that died. Additive; existing rows get NULL (no run in progress).
+    statements: [
+      "ALTER TABLE hannah_workforce_tasks ADD COLUMN run_token TEXT",
+      "ALTER TABLE hannah_workforce_tasks ADD COLUMN run_seen_at BIGINT",
+    ],
+  },
 ];
 
 module.exports = { MIGRATIONS };

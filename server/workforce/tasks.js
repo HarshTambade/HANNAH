@@ -102,10 +102,16 @@ async function releaseTask(db, userId, taskId, at) {
   return { localJobsCancelled: jobs.rowCount || 0, approvalsClosed: approvals.rowCount || 0, sessionsEnded: sessions.rowCount || 0 };
 }
 
-function statusNote(from, to) {
+/** A runner still holds this task (it is inside a step). Mirrors the runner's stale-run interval. */
+function runLive(row) {
+  return Boolean(row?.run_token) && Number(row.run_seen_at) >= Date.now() - 15 * 60_000;
+}
+
+function statusNote(from, to, { live = false } = {}) {
   if (from === "running" && to === "paused") return "Pausing. The step in progress finishes, then the run stops and keeps its place. Resume to continue from there.";
   if (from === "running" && to === "cancelled") return "Stopping. The step in progress finishes, then the run stops; nothing after it runs.";
   if (to === "paused") return "Paused. It won't run until you resume it.";
+  if (to === "queued" && from === "paused" && live) return "Resumed. The step that was in progress is still finishing; the same run carries on after it, and no step runs twice.";
   if (to === "queued" && from === "paused") return "Resumed. It continues from its last completed step; finished steps aren't run again.";
   if (to === "cancelled") return "Stopped. Nothing more runs for this task.";
   return null;
@@ -302,7 +308,7 @@ function createTasksRouter() {
     if (status === "cancelled") await releaseTask(db, account.id, row.id, at);
     const shown = result || parse(row.result, null);
     await recordEvent(db, account.id, `task.${status}`, { botId: row.bot_id, taskId: row.id, detail: { title: row.title, from: row.status, summary: shown?.summary ? clean(shown.summary, 300) : null } });
-    res.json({ task: publicTask(await reloadTask(db, account.id, row.id)), note: statusNote(row.status, status) });
+    res.json({ task: publicTask(await reloadTask(db, account.id, row.id)), note: statusNote(row.status, status, { live: runLive(row) }) });
   }));
 
   /** Stop a task: cancel it with a reason. A running task stops at its next checkpoint. */
@@ -393,6 +399,10 @@ function createTasksRouter() {
     const { runTask } = require("./runner");
     const outcome = await runTask(db, account.id, row.id);
     const status = outcome.task?.status;
+    if (outcome.skipped === "run-active") {
+      res.json({ task: publicTask(outcome.task), outcome: { skipped: "run-active" }, note: "The previous run is still finishing its current step. It carries on from there; no second run was started." });
+      return;
+    }
     res.json({
       task: publicTask(outcome.task),
       outcome: outcome.outcome || (outcome.skipped ? { skipped: outcome.skipped } : null),

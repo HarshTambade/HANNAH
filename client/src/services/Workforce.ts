@@ -186,7 +186,7 @@ export interface TaskDetail {
 }
 
 /** The account-level "Pause all assistants" switch, stored on the server. */
-export interface AssistantPause { paused: boolean; reason: string; since: number | null; updatedAt: number | null; heldTasks?: number; tasksPaused?: number; note?: string }
+export interface AssistantPause { paused: boolean; reason: string; since: number | null; updatedAt: number | null; heldTasks?: number; tasksPaused?: number; tasksWaitingApproval?: number; note?: string }
 
 export interface TaskInspectStep { index: number; id: string; title: string; action: string; irreversible: boolean; state: "completed" | "in-flight" | "next" | "pending" }
 

@@ -102,14 +102,14 @@ export default function WorkforceAlerts() {
         <div className="fixed inset-x-0 top-0 z-50 flex justify-center px-3 pt-2" role="status" data-testid="assistants-paused-banner">
           <div className="flex max-w-xl flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 shadow">
             <Pause size={14} className="shrink-0" />
-            <span className="min-w-0 flex-1">All assistants are paused{pause.reason ? ` (${pause.reason})` : ""}. No task, routine, suggestion or desktop job runs until you resume.</span>
+            <span className="min-w-0 flex-1">All assistants are paused{pause.reason ? ` (${pause.reason})` : ""}. No task, routine, suggestion or desktop job runs until you resume; tasks waiting for your approval stay waiting.</span>
             <button type="button" onClick={() => void togglePause(false)} disabled={pauseBusy} className="inline-flex items-center gap-1 rounded-lg bg-amber-900 px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50" data-testid="assistants-resume"><Play size={12} /> {pauseBusy ? "Resuming…" : "Resume"}</button>
           </div>
         </div>
       )}
     <div className="pointer-events-none fixed bottom-24 left-3 z-50 flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 md:bottom-4" aria-live="polite" data-testid="workforce-alerts">
       {pause && !pause.paused && (
-        <button type="button" onClick={() => void togglePause(true)} disabled={pauseBusy} className="pointer-events-auto inline-flex w-fit items-center gap-1.5 rounded-full border border-slate-300 bg-white/95 px-3 py-1 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50" title="Stops every assistant on every device: running tasks pause at their next step; routines, suggestions and desktop jobs wait until you resume." data-testid="assistants-pause">
+        <button type="button" onClick={() => void togglePause(true)} disabled={pauseBusy} className="pointer-events-auto inline-flex w-fit items-center gap-1.5 rounded-full border border-slate-300 bg-white/95 px-3 py-1 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50" title="Stops every assistant on every device: running tasks pause at their next step, tasks waiting for an approval stay waiting; routines, suggestions and desktop jobs wait until you resume." data-testid="assistants-pause">
           <Pause size={12} /> {pauseBusy ? "Pausing…" : "Pause all assistants"}
         </button>
       )}

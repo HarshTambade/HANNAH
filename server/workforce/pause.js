@@ -38,7 +38,12 @@ async function isPaused(db, userId) {
   return (await pauseState(db, userId)).paused;
 }
 
-/** Turn the pause on or off. Returns the new state and how many running tasks were stopped. */
+/**
+ * Turn the pause on or off. Returns the new state, how many running tasks were
+ * paused, and how many tasks were left waiting for an approval: those keep
+ * that status (the person still decides them), and approving one doesn't run
+ * it while the pause is on, because the runner holds every run.
+ */
 async function setPause(db, userId, { paused, reason = "" }) {
   const at = Date.now();
   const before = await pauseState(db, userId);
@@ -56,8 +61,9 @@ async function setPause(db, userId, { paused, reason = "" }) {
       "UPDATE hannah_workforce_tasks SET status = 'paused', error = $1, updated_at = $2 WHERE user_id = $3 AND status = 'running'",
       [HELD_NOTE, at, userId],
     );
-    if (!before.paused) await recordEvent(db, userId, "assistant.paused", { severity: "medium", detail: { reason: note || null, runningTasksPaused: stopped.rowCount || 0 } });
-    return { state: await pauseState(db, userId), tasksPaused: stopped.rowCount || 0 };
+    const waiting = Number((await db.query("SELECT COUNT(*) AS count FROM hannah_workforce_tasks WHERE user_id = $1 AND status = 'waiting-approval'", [userId])).rows[0]?.count || 0);
+    if (!before.paused) await recordEvent(db, userId, "assistant.paused", { severity: "medium", detail: { reason: note || null, runningTasksPaused: stopped.rowCount || 0, waitingApprovalHeld: waiting } });
+    return { state: await pauseState(db, userId), tasksPaused: stopped.rowCount || 0, tasksWaitingApproval: waiting };
   }
   await db.query(
     `INSERT INTO hannah_assistant_pause (user_id, paused, reason, since, updated_at) VALUES ($1, 0, NULL, NULL, $2)
@@ -65,7 +71,7 @@ async function setPause(db, userId, { paused, reason = "" }) {
     [userId, at],
   );
   if (before.paused) await recordEvent(db, userId, "assistant.resumed", { detail: { pausedSince: before.since, reason: note || null } });
-  return { state: await pauseState(db, userId), tasksPaused: 0 };
+  return { state: await pauseState(db, userId), tasksPaused: 0, tasksWaitingApproval: 0 };
 }
 
 function createPauseRouter() {
@@ -73,8 +79,10 @@ function createPauseRouter() {
 
   router.get("/workforce/pause", withAccount(async (_req, res, db, account) => {
     const state = await pauseState(db, account.id);
+    // Held work: queued and paused tasks, and tasks waiting for an approval (they
+    // stay waiting, and don't run after approval until the pause is off).
     const held = state.paused
-      ? Number((await db.query("SELECT COUNT(*) AS count FROM hannah_workforce_tasks WHERE user_id = $1 AND status IN ('queued', 'paused')", [account.id])).rows[0]?.count || 0)
+      ? Number((await db.query("SELECT COUNT(*) AS count FROM hannah_workforce_tasks WHERE user_id = $1 AND status IN ('queued', 'paused', 'waiting-approval')", [account.id])).rows[0]?.count || 0)
       : 0;
     res.json({ ...state, heldTasks: held });
   }));
@@ -85,12 +93,16 @@ function createPauseRouter() {
     // Anyone signed in to the account can stop the assistants; only a person in a
     // signed-in session can let them start again.
     if (!body.paused && account.via !== "session") throw fail(403, "Only a signed-in person can resume the assistants.", "person-required");
-    const { state, tasksPaused } = await setPause(db, account.id, { paused: body.paused, reason: body.reason });
+    const { state, tasksPaused, tasksWaitingApproval } = await setPause(db, account.id, { paused: body.paused, reason: body.reason });
+    const waitingNote = tasksWaitingApproval
+      ? ` ${tasksWaitingApproval} task${tasksWaitingApproval === 1 ? " is" : "s are"} waiting for your approval and stay${tasksWaitingApproval === 1 ? "s" : ""} that way; approving won't run ${tasksWaitingApproval === 1 ? "it" : "them"} until you resume.`
+      : "";
     res.json({
       ...state,
       tasksPaused,
+      tasksWaitingApproval,
       note: state.paused
-        ? `Every assistant is paused.${tasksPaused ? ` ${tasksPaused} running task${tasksPaused === 1 ? " was" : "s were"} paused.` : ""} Queued work, routines, suggestions and desktop jobs wait until you resume.`
+        ? `Every assistant is paused.${tasksPaused ? ` ${tasksPaused} running task${tasksPaused === 1 ? " was" : "s were"} paused.` : ""}${waitingNote} Queued work, routines, suggestions and desktop jobs wait until you resume.`
         : "Assistants resumed. Paused tasks stay paused until you resume each one.",
     });
   }));

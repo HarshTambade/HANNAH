@@ -203,12 +203,29 @@ async function saveMemory(db, userId, bot, task, items, at) {
   return written;
 }
 
+/**
+ * Claim a task for one run. The claim writes a fresh run token; every later
+ * write that depends on owning the run checks it. A task whose previous run
+ * still holds a live token (seen within STALE_TASK_MS) can't be claimed, so a
+ * pause and resume inside one step never starts a second runner: the first
+ * one picks the resume up at its next checkpoint. Returns the token, or null.
+ * A running task with no token (set to running by hand) can be adopted.
+ */
 async function claimTask(db, userId, taskId, at) {
+  const token = id("run");
   const result = await db.query(
-    "UPDATE hannah_workforce_tasks SET status = 'running', started_at = COALESCE(started_at, $1), updated_at = $1 WHERE user_id = $2 AND id = $3 AND status = 'queued'",
-    [at, userId, taskId],
+    `UPDATE hannah_workforce_tasks SET status = 'running', run_token = $1, run_seen_at = $2, started_at = COALESCE(started_at, $2), updated_at = $2
+     WHERE user_id = $3 AND id = $4 AND status IN ('queued', 'running') AND (run_token IS NULL OR run_seen_at IS NULL OR run_seen_at < $5)
+       AND (status = 'queued' OR run_token IS NULL)`,
+    [token, at, userId, taskId, at - STALE_TASK_MS],
   );
-  return result.rowCount > 0;
+  return result.rowCount > 0 ? token : null;
+}
+
+/** Give up the run token when a run returns, unless a later claim already replaced it. */
+async function releaseRun(db, userId, taskId, token) {
+  if (!token) return;
+  await db.query("UPDATE hannah_workforce_tasks SET run_token = NULL, run_seen_at = NULL WHERE user_id = $1 AND id = $2 AND run_token = $3", [userId, taskId, token]);
 }
 
 /**
@@ -218,10 +235,12 @@ async function claimTask(db, userId, taskId, at) {
  * what was produced is still visible. Returns false when the task wasn't
  * running or paused (cancelled, or changed by hand).
  */
-async function finishTask(db, userId, taskId, result, at) {
+async function finishTask(db, userId, taskId, result, at, token = null) {
   const text = JSON.stringify(result).slice(0, 200_000);
-  const done = await db.query("UPDATE hannah_workforce_tasks SET status = 'completed', result = $1, error = NULL, updated_at = $2, finished_at = $2 WHERE user_id = $3 AND id = $4 AND status IN ('running', 'paused')",
-    [text, at, userId, taskId]);
+  // A task resumed (queued again) while this run was in its last step is still
+  // this run's to finish: no other runner can claim it while the token is held.
+  const done = await db.query("UPDATE hannah_workforce_tasks SET status = 'completed', result = $1, error = NULL, updated_at = $2, finished_at = $2 WHERE user_id = $3 AND id = $4 AND (status IN ('running', 'paused') OR (status = 'queued' AND run_token IS NOT NULL AND run_token = $5))",
+    [text, at, userId, taskId, token]);
   if (!done.rowCount) {
     const kept = await db.query("UPDATE hannah_workforce_tasks SET result = $1, updated_at = $2 WHERE user_id = $3 AND id = $4 AND status = 'cancelled'", [text, at, userId, taskId]);
     if (kept.rowCount) await recordEvent(db, userId, "task.cancelled_after_result", { botId: result.botId || null, taskId, severity: "medium", detail: { summary: clean(result.summary, 300), artifacts: result.artifacts?.length || 0 } });
@@ -241,28 +260,53 @@ async function blockTask(db, userId, taskId, reason, { status = "blocked", botId
 }
 
 /** Move a running task to waiting-approval, unless the person paused or cancelled it meanwhile. */
-async function waitForApproval(db, userId, taskId) {
-  await db.query("UPDATE hannah_workforce_tasks SET status = 'waiting-approval', updated_at = $1 WHERE user_id = $2 AND id = $3 AND status = 'running'", [Date.now(), userId, taskId]);
+async function waitForApproval(db, userId, taskId, token = null) {
+  await db.query("UPDATE hannah_workforce_tasks SET status = 'waiting-approval', updated_at = $1 WHERE user_id = $2 AND id = $3 AND (status = 'running' OR (status = 'queued' AND run_token IS NOT NULL AND run_token = $4))", [Date.now(), userId, taskId, token]);
 }
 
 /**
- * A cooperative checkpoint between steps: re-read the task's status and the
- * account's assistant pause. Returns null to carry on, "paused", "cancelled",
- * or "changed" (someone set another status by hand; the runner leaves it).
- * When the account is paused, a running task is moved to paused here, so it
- * stops at this step boundary.
+ * A cooperative checkpoint between steps: re-read the task's status, its run
+ * token and the account's assistant pause. Returns null to carry on, "paused",
+ * "cancelled", or "changed" (someone set another status by hand, or another
+ * run owns the task; the runner leaves it). When the account is paused, a
+ * running task is moved to paused here, so it stops at this step boundary.
+ *
+ * With a token (every run the runner starts has one), the checkpoint only
+ * carries on for the run that holds it, and refreshes run_seen_at so the claim
+ * stays live. A task paused and then resumed (queued again) while this run was
+ * inside a step is taken back here, so the run continues after the step it
+ * just finished instead of a second runner repeating that step.
  */
-async function checkpoint(db, userId, taskId) {
+async function checkpoint(db, userId, taskId, token = null) {
   const row = (await db.query(
-    "SELECT t.status AS status, p.paused AS account_paused FROM hannah_workforce_tasks t LEFT JOIN hannah_assistant_pause p ON p.user_id = t.user_id WHERE t.user_id = $1 AND t.id = $2",
+    "SELECT t.status AS status, t.run_token AS run_token, p.paused AS account_paused FROM hannah_workforce_tasks t LEFT JOIN hannah_assistant_pause p ON p.user_id = t.user_id WHERE t.user_id = $1 AND t.id = $2",
     [userId, taskId],
   )).rows[0];
   if (!row) return "changed";
-  if (row.status === "running" && Number(row.account_paused) === 1) {
-    await db.query("UPDATE hannah_workforce_tasks SET status = 'paused', error = $1, updated_at = $2 WHERE user_id = $3 AND id = $4 AND status = 'running'", [HELD_NOTE, Date.now(), userId, taskId]);
+  const accountPaused = Number(row.account_paused) === 1;
+  if (token && row.run_token !== token) {
+    // Another claim replaced this run (it was presumed dead): stop without touching the task.
+    return row.status === "cancelled" ? "cancelled" : "changed";
+  }
+  const at = Date.now();
+  if (row.status === "running" && accountPaused) {
+    await db.query(`UPDATE hannah_workforce_tasks SET status = 'paused', error = $1, updated_at = $2 WHERE user_id = $3 AND id = $4 AND status = 'running'${token ? " AND run_token = $5" : ""}`,
+      token ? [HELD_NOTE, at, userId, taskId, token] : [HELD_NOTE, at, userId, taskId]);
     return "paused";
   }
-  if (row.status === "running") return null;
+  if (row.status === "queued" && token && !accountPaused) {
+    const taken = await db.query("UPDATE hannah_workforce_tasks SET status = 'running', error = NULL, run_seen_at = $1, updated_at = $1 WHERE user_id = $2 AND id = $3 AND status = 'queued' AND run_token = $4",
+      [at, userId, taskId, token]);
+    if (taken.rowCount) {
+      await recordEvent(db, userId, "task.resumed_in_place", { taskId, detail: { note: "Resumed while a step was finishing; the same run carried on." } });
+      return null;
+    }
+    return "changed";
+  }
+  if (row.status === "running") {
+    if (token) await db.query("UPDATE hannah_workforce_tasks SET run_seen_at = $1 WHERE user_id = $2 AND id = $3 AND run_token = $4", [at, userId, taskId, token]);
+    return null;
+  }
   if (row.status === "paused" || row.status === "cancelled") return row.status;
   return "changed";
 }
@@ -431,7 +475,7 @@ async function runSkillTask(db, userId, task, bot, skill) {
     // A completed step is never run again, whatever stopped the previous run.
     if (progress.completed.includes(step.id)) continue;
     // Checkpoint: the person may have paused or stopped the task since the last step.
-    const stop = await checkpoint(db, userId, task.id);
+    const stop = await checkpoint(db, userId, task.id, task.run_token);
     if (stop) {
       if (stop === "cancelled") await endRunSession(db, userId, session.id);
       await stoppedAtCheckpoint(db, userId, task, bot, stop, { skillId: skill.id, nextStep: index + 1, completed: progress.completed.length, of: definition.steps.length });
@@ -460,7 +504,7 @@ async function runSkillTask(db, userId, task, bot, skill) {
         });
         await recordEvent(db, userId, "task.irreversible_step_held", { botId: bot.id, taskId: task.id, severity: "medium", detail: { skillId: skill.id, step: index + 1, action: step.action } });
         if (decision.outcome === "ask") {
-          await waitForApproval(db, userId, task.id);
+          await waitForApproval(db, userId, task.id, task.run_token);
           return { status: "waiting-approval", approval: decision.approval, resumeCheck: true };
         }
         if (decision.outcome !== "allow") {
@@ -480,7 +524,7 @@ async function runSkillTask(db, userId, task, bot, skill) {
       if (!approval) {
         await saveProgress();
         await askForStep(db, userId, bot, task, { ...step, action: "browser.takeover" }, index, target, askDetail("browser.takeover"));
-        await waitForApproval(db, userId, task.id);
+        await waitForApproval(db, userId, task.id, task.run_token);
         return { status: "waiting-approval" };
       }
       progress.completed.push(step.id);
@@ -498,7 +542,7 @@ async function runSkillTask(db, userId, task, bot, skill) {
       const decision = await askForStep(db, userId, bot, task, step, index, target, askDetail(step.action));
       if (decision.waiting) {
         await saveProgress();
-        await waitForApproval(db, userId, task.id);
+        await waitForApproval(db, userId, task.id, task.run_token);
         return { status: "waiting-approval", approval: decision.approval };
       }
     }
@@ -538,7 +582,7 @@ async function runSkillTask(db, userId, task, bot, skill) {
           progress.inFlight = null;
           await saveProgress();
           await askForStep(db, userId, bot, task, { ...step, action: "browser.takeover" }, index, target, askDetail("browser.takeover"));
-          await waitForApproval(db, userId, task.id);
+          await waitForApproval(db, userId, task.id, task.run_token);
           return { status: "waiting-approval", human: true };
         }
         if (result.text) progress.extracts.push({ step: index + 1, url: result.url, text: result.text.slice(0, 20_000) });
@@ -577,7 +621,7 @@ async function runSkillTask(db, userId, task, bot, skill) {
     // Which steps ran, for the inspect view. Not stored as `progress`, so a deliberate
     // re-run (after a failed verification) does the whole skill again.
     completedSteps: progress.completed.slice(),
-  }, finishedAt);
+  }, finishedAt, task.run_token);
   return finished ? { status: "completed", artifacts } : { status: "stopped", artifacts };
 }
 
@@ -591,6 +635,15 @@ async function runTask(db, userId, taskId) {
   const task = (await db.query("SELECT * FROM hannah_workforce_tasks WHERE user_id = $1 AND id = $2", [userId, taskId])).rows[0];
   if (!task) throw fail(404, "That task doesn't exist.", "not-found");
   if (["completed", "cancelled"].includes(task.status)) return { task, skipped: "finished" };
+  let token = null;
+  try {
+    return await runClaimedTask(db, userId, task, (value) => { token = value; });
+  } finally {
+    await releaseRun(db, userId, task.id, token);
+  }
+}
+
+async function runClaimedTask(db, userId, task, holdToken) {
   // The account's assistant pause holds every run: the task stays queued with a note.
   if (await isPaused(db, userId)) {
     if (task.status === "queued" && task.error !== HELD_NOTE) {
@@ -612,13 +665,18 @@ async function runTask(db, userId, taskId) {
     await blockTask(db, userId, task.id, `${bot.name} is ${bot.status}. Activate the teammate before running work.`, { botId: bot.id });
     return { task: (await db.query("SELECT * FROM hannah_workforce_tasks WHERE user_id = $1 AND id = $2", [userId, task.id])).rows[0] };
   }
-  if (task.status !== "running") {
-    const at = Date.now();
-    const claimed = await claimTask(db, userId, task.id, at);
-    if (!claimed) return { task, skipped: "not-queued" };
+  const token = await claimTask(db, userId, task.id, Date.now());
+  if (!token) {
+    const now = await reload(db, userId, task.id);
+    // The previous run still holds the task (it is finishing its current step); it
+    // carries on from there, so no second run is started.
+    const live = now && ["queued", "running"].includes(now.status) && now.run_token && Number(now.run_seen_at) >= Date.now() - STALE_TASK_MS;
+    return { task: now || task, skipped: live ? "run-active" : "not-queued" };
   }
+  holdToken(token);
+  task.run_token = token;
   const at = Date.now();
-  await db.query("UPDATE hannah_workforce_tasks SET status = 'running', error = NULL, updated_at = $1 WHERE user_id = $2 AND id = $3 AND status = 'running'", [at, userId, task.id]);
+  await db.query("UPDATE hannah_workforce_tasks SET status = 'running', error = NULL, updated_at = $1 WHERE user_id = $2 AND id = $3 AND status = 'running' AND run_token = $4", [at, userId, task.id, token]);
 
   const dependencies = parse(task.depends_on, []);
   if (dependencies.length) {
@@ -646,7 +704,7 @@ async function runTask(db, userId, taskId) {
   // applies it instead of asking (and paying for) the model again.
   const prior = parse(task.result, {}) || {};
   const saved = prior.progress?.stage === "answered" && typeof prior.progress.answer?.text === "string" ? prior.progress.answer : null;
-  const before = await checkpoint(db, userId, task.id);
+  const before = await checkpoint(db, userId, task.id, token);
   if (before) {
     await stoppedAtCheckpoint(db, userId, task, bot, before, { stage: "before-model" });
     return { task: await reload(db, userId, task.id), outcome: { stopped: before } };
@@ -674,7 +732,7 @@ async function runTask(db, userId, taskId) {
 
   // Checkpoint before applying the answer: nothing is saved from a cancelled run,
   // and a paused run keeps the answer for its resume.
-  const after = await checkpoint(db, userId, task.id);
+  const after = await checkpoint(db, userId, task.id, token);
   if (after) {
     if (after === "paused") {
       const checkpointResult = {
@@ -732,14 +790,14 @@ async function runTask(db, userId, taskId) {
     model: answer.model, provider: answer.provider, keySource: answer.keySource,
     unparsed: Boolean(output.unparsed), finishedAt,
   };
-  const finished = await finishTask(db, userId, task.id, { ...result, botId: bot.id }, finishedAt);
+  const finished = await finishTask(db, userId, task.id, { ...result, botId: bot.id }, finishedAt, token);
   return { task: await reload(db, userId, task.id), result, ...(finished ? {} : { outcome: { stopped: "cancelled" } }) };
 }
 
 /** Reset tasks abandoned mid-run by a restart, then run a few queued tasks. */
 async function runQueuedTasks(db, { limit = Number(process.env.WORKFORCE_TICK_TASKS) || 2, userId = null, budgetMs = 45_000 } = {}) {
   const at = Date.now();
-  await db.query("UPDATE hannah_workforce_tasks SET status = 'queued', updated_at = $1, error = COALESCE(error, 'The previous run stopped unexpectedly; it was queued again.') WHERE status = 'running' AND updated_at < $2" + (userId ? " AND user_id = $3" : ""),
+  await db.query("UPDATE hannah_workforce_tasks SET status = 'queued', updated_at = $1, error = COALESCE(error, 'The previous run stopped unexpectedly; it was queued again.') WHERE status = 'running' AND updated_at < $2 AND (run_seen_at IS NULL OR run_seen_at < $2)" + (userId ? " AND user_id = $3" : ""),
     userId ? [at, at - STALE_TASK_MS, userId] : [at, at - STALE_TASK_MS]);
   const { rows } = await db.query(
     `SELECT * FROM hannah_workforce_tasks WHERE status = 'queued'${userId ? " AND user_id = $1" : ""}

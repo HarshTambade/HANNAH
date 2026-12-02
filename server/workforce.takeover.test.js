@@ -310,6 +310,96 @@ test("an irreversible step that was in progress when a run died is never run aga
   assert.ok(!ranSteps.includes(2), "the irreversible step never ran");
 });
 
+test("pause then resume inside one model step: no second runner starts and the model is asked once", async () => {
+  const task = await newTask("Pause and resume mid-step");
+  const model = holdModel();
+  const running = state.alice.post(`/workforce/tasks/${task.id}/run`);
+  await model.entered;
+  assert.ok((await taskRow(task.id)).run_token, "the run holds a token");
+  assert.equal((await state.alice.post(`/workforce/tasks/${task.id}/status`, { status: "paused" })).status, 200);
+  const resumed = await state.alice.post(`/workforce/tasks/${task.id}/status`, { status: "queued" });
+  assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
+  assert.match(resumed.body.note, /still finishing/);
+  // A runner tick and a manual run both find the first run still holding the task.
+  const tick = await runner.runQueuedTasks(db, { userId: state.aliceId });
+  const mine = tick.find((item) => item.id === task.id);
+  assert.ok(mine, "the tick saw the queued task");
+  assert.equal(mine.status, "queued", "the tick didn't start a second run");
+  const manual = await state.alice.post(`/workforce/tasks/${task.id}/run`);
+  assert.equal(manual.status, 200, JSON.stringify(manual.body));
+  assert.equal(manual.body.outcome.skipped, "run-active");
+  assert.equal(model.counter.calls, 1, "the model was asked once");
+  model.release();
+  const ran = await running;
+  assert.equal(ran.body.task.status, "completed", JSON.stringify(ran.body));
+  assert.equal(model.counter.calls, 1, "still once after the first run carried on");
+  assert.equal((await artifactsOf(task.id)).length, 1, "the deliverable was saved once");
+  assert.equal((await eventsOf(task.id, "task.resumed_in_place")).length, 1);
+  assert.equal((await eventsOf(task.id, "task.completed")).length, 1);
+  const row = await taskRow(task.id);
+  assert.equal(row.run_token, null, "the token is released when the run returns");
+});
+
+test("pause then resume inside one skill step: the step runs once and the first run carries on", async () => {
+  const skillId = await makeSkill("Race notes", [
+    { id: "r1", action: "file.write", title: "Race one", params: { path: "takeover/race-one.txt", content: "one" } },
+    { id: "r2", action: "file.write", title: "Race two", params: { path: "takeover/race-two.txt", content: "two" } },
+  ], ["file.write"]);
+  const task = await newTask("Race two notes", { inputs: { skillId } });
+  // Hold the first run just before it records step 1 as completed: the step's
+  // effect has happened but no checkpoint has seen it yet ("inside the step").
+  let release;
+  let entered;
+  const inside = new Promise((resolve) => { entered = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  let held = false;
+  const wrapped = Object.create(db);
+  wrapped.query = async (sql, params) => {
+    if (!held && String(sql).startsWith("UPDATE hannah_workforce_tasks SET result = $1") && String(params?.[0] || "").includes('"completed":["r1"]')) {
+      held = true;
+      entered();
+      await gate;
+    }
+    return db.query(sql, params);
+  };
+  const first = runner.runTask(wrapped, state.aliceId, task.id);
+  await inside;
+  assert.equal((await state.alice.post(`/workforce/tasks/${task.id}/status`, { status: "paused" })).status, 200);
+  assert.equal((await state.alice.post(`/workforce/tasks/${task.id}/status`, { status: "queued" })).status, 200);
+  // A tick while the first run is inside step 1: it must not start a second run.
+  const tick = await runner.runQueuedTasks(db, { userId: state.aliceId });
+  assert.equal(tick.find((item) => item.id === task.id)?.status, "queued");
+  // The person overwrites step 1's file; a second run of step 1 would put "one" back.
+  await fsp.writeFile(await workspaceFile("takeover/race-one.txt"), "kept by the person", "utf8");
+  release();
+  const outcome = await first;
+  assert.equal(outcome.task.status, "completed", JSON.stringify(outcome.task));
+  assert.equal(await fsp.readFile(await workspaceFile("takeover/race-one.txt"), "utf8"), "kept by the person");
+  assert.equal(await fsp.readFile(await workspaceFile("takeover/race-two.txt"), "utf8"), "two");
+  const ran = (await eventsOf(task.id, "skill.step_ran")).map((row) => JSON.parse(row.detail).step).sort();
+  assert.deepEqual(ran, [1, 2], "each step ran exactly once");
+  // A later tick finds nothing to do for it.
+  await runner.runQueuedTasks(db, { userId: state.aliceId });
+  assert.deepEqual((await eventsOf(task.id, "skill.step_ran")).length, 2);
+});
+
+test("a run token not seen for the stale interval no longer blocks a new claim", async () => {
+  const task = await newTask("Claimed by a run that died");
+  // What a crashed server leaves: queued again, an old token, last seen long ago.
+  await db.query("UPDATE hannah_workforce_tasks SET run_token = 'run_dead', run_seen_at = $1 WHERE id = $2", [Date.now() - 60 * 60_000, task.id]);
+  const counter = instantModel();
+  const done = await state.alice.post(`/workforce/tasks/${task.id}/run`);
+  assert.equal(done.body.task.status, "completed", JSON.stringify(done.body));
+  assert.equal(counter.calls, 1);
+  // And a fresh token does block it.
+  const other = await newTask("Claimed by a live run");
+  await db.query("UPDATE hannah_workforce_tasks SET run_token = 'run_live', run_seen_at = $1 WHERE id = $2", [Date.now(), other.id]);
+  const blocked = await state.alice.post(`/workforce/tasks/${other.id}/run`);
+  assert.equal(blocked.body.outcome.skipped, "run-active");
+  assert.equal(counter.calls, 1);
+  await db.query("UPDATE hannah_workforce_tasks SET run_token = NULL, run_seen_at = NULL, status = 'cancelled' WHERE id = $1", [other.id]);
+});
+
 test("inspect shows steps, checkpoint, approvals, artifacts and events, and only to the owner", async () => {
   const task = await newTask("Inspect me");
   instantModel();
@@ -350,6 +440,7 @@ test("the account pause holds the runner, routines, suggestions and desktop jobs
   assert.equal(paused.body.reason, "Reviewing what they do");
   assert.ok(paused.body.since > 0);
   assert.equal(paused.body.tasksPaused, 1);
+  assert.equal(typeof paused.body.tasksWaitingApproval, "number", "tasks left waiting for an approval are counted");
   model.release();
   const stoppedRun = await running;
   assert.equal(stoppedRun.body.task.status, "paused");
