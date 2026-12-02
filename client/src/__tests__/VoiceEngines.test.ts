@@ -42,7 +42,7 @@ describe("voice settings and engines", () => {
   });
 
   it("defaults to automatic speaking, device listening and barge-in on", () => {
-    expect(readVoiceSettings()).toEqual({ tts: "auto", openaiVoice: "coral", systemVoice: "", stt: "system", bargeIn: true });
+    expect(readVoiceSettings()).toEqual({ tts: "auto", openaiVoice: "coral", systemVoice: "", stt: "system", bargeIn: true, speed: 1, emotion: "warm" });
     expect(saveVoiceSettings({ tts: "openai", openaiVoice: "nova" }).tts).toBe("openai");
     expect(readVoiceSettings().openaiVoice).toBe("nova");
   });
@@ -50,6 +50,19 @@ describe("voice settings and engines", () => {
   it("uses only the device voice when chosen", async () => {
     saveVoiceSettings({ tts: "system", systemVoice: "Samantha" });
     await expect(VoiceOut.speak("hi", "en-US")).resolves.toBe("Device voice");
-    expect(SpeechService.speak).toHaveBeenCalledWith("hi", "en-US", { systemOnly: true, voiceName: "Samantha" });
+    expect(SpeechService.speak).toHaveBeenCalledWith("hi", "en-US", { systemOnly: true, voiceName: "Samantha", style: { speed: 1, emotion: "warm" } });
+  });
+
+  it("keeps settings saved before speed and emotion, and clamps what's stored", () => {
+    window.localStorage.setItem("hannah.voice.settings.v1", JSON.stringify({ tts: "system", openaiVoice: "nova", systemVoice: "", stt: "groq-whisper", bargeIn: false }));
+    expect(readVoiceSettings()).toMatchObject({ tts: "system", stt: "groq-whisper", bargeIn: false, speed: 1, emotion: "warm" });
+    window.localStorage.setItem("hannah.voice.settings.v1", JSON.stringify({ speed: 7, emotion: "furious" }));
+    expect(readVoiceSettings()).toMatchObject({ speed: 1.5, emotion: "warm" });
+  });
+
+  it("passes speed and emotion to the device voice, in Hinglish too", async () => {
+    saveVoiceSettings({ tts: "auto", speed: 1.2, emotion: "cheerful" });
+    await VoiceOut.speak("kal milte hain", "hi-Latn");
+    expect(SpeechService.speak).toHaveBeenCalledWith("kal milte hain", "hi-Latn", { systemOnly: false, voiceName: "", style: { speed: 1.2, emotion: "cheerful" } });
   });
 });
