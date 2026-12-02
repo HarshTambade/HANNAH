@@ -36,6 +36,9 @@ export default function RoutingSettings({ providers, disabled }: { providers: Ar
         ))}
       </div>
       <p className="mt-1.5 text-xs leading-relaxed text-slate-500">{current.description}</p>
+      <p className="mt-1 text-xs leading-relaxed text-slate-400">
+        These modes apply when the chat model is Auto. Choosing a model yourself overrides Auto and its mode, privacy limits included: HANNAH sends to the model you picked even if it lacks something a message needs, such as reading images or a long enough context.
+      </p>
 
       {preferences.mode === "custom" && (
         <div className="mt-2 space-y-2 rounded-lg border border-slate-200 bg-white/70 p-2.5">
@@ -89,7 +92,7 @@ export default function RoutingSettings({ providers, disabled }: { providers: Ar
         </span>
       </label>
       <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-        Estimates appear only for prices an operator has checked and dated. For fully offline use, pick the browser or on-device mode above: they never use the network.
+        Estimates appear only for prices an operator has checked and dated. Offline keeps requests on the HANNAH server's machine; for a model inside the app itself, pick the browser or on-device mode: they never use the network.
       </p>
     </fieldset>
   );

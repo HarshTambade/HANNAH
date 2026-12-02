@@ -100,6 +100,33 @@ function promptToolInstruction(tools) {
   ].join("\n");
 }
 
+/**
+ * The instruction that asks for a structured reply. The provider adapters
+ * (providers/runtime.js) don't forward response_format yet, so the format is
+ * requested in the system prompt and the reply is checked afterwards; the
+ * response says so (structuredOutput.mode "prompt").
+ */
+function structuredOutputInstruction(responseFormat) {
+  if (!responseFormat) return "";
+  if (responseFormat.type === "json_schema") {
+    return `Reply with ONLY one JSON value that matches this JSON Schema (named "${responseFormat.name}"), with no prose and no code fences:\n${JSON.stringify(responseFormat.schema)}`;
+  }
+  return "Reply with ONLY one valid JSON object, with no prose and no code fences.";
+}
+
+/** Whether a reply is the JSON that was asked for. Only parsing is checked; the schema itself isn't validated. */
+function checkStructuredReply(content, responseFormat) {
+  if (!responseFormat) return null;
+  const text = String(content || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  try {
+    const parsed = JSON.parse(text);
+    const ok = responseFormat.type === "json_object" ? Boolean(parsed) && typeof parsed === "object" && !Array.isArray(parsed) : true;
+    return { mode: "prompt", parsed: ok, schemaValidated: false };
+  } catch {
+    return { mode: "prompt", parsed: false, schemaValidated: false };
+  }
+}
+
 /** Rewrite native tool turns as plain text for models that can't accept them. */
 function toPromptToolMessages(messages) {
   return messages.map((message) => {
@@ -332,8 +359,9 @@ function providerFallbacks(primaryId, { byok = false, allowed = null } = {}) {
  * One gateway completion with capability negotiation. Returns the normalized
  * message plus how it was produced (model, tool mode).
  */
-async function complete({ provider, apiKey, model, messages, tools = [], systemPrompt = "", timeoutMs, maxTokens, temperature, singleModel = false }) {
+async function complete({ provider, apiKey, model, messages, tools = [], systemPrompt = "", timeoutMs, maxTokens, temperature, singleModel = false, responseFormat = null }) {
   const usePromptTools = tools.length > 0 && !modelSupportsTools(provider.id, model);
+  const formatInstruction = structuredOutputInstruction(responseFormat);
   const run = async (promptMode) => {
     const message = await requestWithProviderFallback({
       provider,
@@ -341,7 +369,7 @@ async function complete({ provider, apiKey, model, messages, tools = [], systemP
       requestedModel: model,
       messages: promptMode ? toPromptToolMessages(messages) : messages,
       tools: promptMode ? [] : tools,
-      systemPrompt: promptMode ? [systemPrompt, promptToolInstruction(tools)].filter(Boolean).join("\n\n") : systemPrompt,
+      systemPrompt: [systemPrompt, promptMode ? promptToolInstruction(tools) : "", formatInstruction].filter(Boolean).join("\n\n"),
       timeoutMs,
       maxTokens,
       temperature,
@@ -357,6 +385,7 @@ async function complete({ provider, apiKey, model, messages, tools = [], systemP
     } else {
       message.toolMode = tools.length ? "native" : "none";
     }
+    if (responseFormat && !(message.tool_calls || []).length) message.structuredOutput = checkStructuredReply(message.content, responseFormat);
     return message;
   };
   if (usePromptTools) return run(true);
@@ -412,8 +441,10 @@ module.exports = {
   modelSupportsTools,
   normalizeProviderError,
   parsePromptToolCall,
+  checkStructuredReply,
   pickAutoModel,
   promptToolInstruction,
+  structuredOutputInstruction,
   providerFallbacks,
   recordSpend,
   recordSpendUsd,
