@@ -76,4 +76,51 @@ describe("ModelRouting", () => {
     await expect(previewRoute([{ role: "user", content: "hi" }])).rejects.toMatchObject({ code: "no_private_route" });
     expect(RoutePreviewError).toBeDefined();
   });
+
+  it("offers the server's eight modes, in order, with what each permits", async () => {
+    const { ROUTING_MODES } = await routing();
+    expect(ROUTING_MODES.map((mode) => mode.id)).toEqual(["balanced", "quality", "budget", "fastest", "local", "private", "offline", "custom"]);
+    // Kept in step with server/router.js MODES (order aside).
+    const { MODES } = (await import("../../../server/router.js")) as unknown as { MODES: string[] };
+    expect([...ROUTING_MODES.map((mode) => mode.id)].sort()).toEqual([...MODES].sort());
+    const byId = Object.fromEntries(ROUTING_MODES.map((mode) => [mode.id, mode]));
+    expect(byId.local.label).toBe("Local only");
+    expect(byId.local.description).toMatch(/not even to your local network/);
+    expect(byId.private.description).toMatch(/your local network or a server you declared/);
+    expect(byId.offline.description).toMatch(/nothing that needs the internet/);
+  });
+
+  it("saves and restores Local only and Offline, and sends them as the routing mode", async () => {
+    const { saveRoutingPreferences, routingRequest } = await routing();
+    const store = (window as unknown as { localStorage: Storage }).localStorage;
+    saveRoutingPreferences({ mode: "local" });
+    expect(JSON.parse(store.getItem("hannah.routing.v1")!).mode).toBe("local");
+    expect(routingRequest()).toEqual({ mode: "local" });
+    saveRoutingPreferences({ mode: "offline", confirmAboveUsd: 0.2 });
+    // A fresh module (a reload) reads the same preference back.
+    vi.resetModules();
+    const reloaded = await routing();
+    expect(reloaded.readRoutingPreferences()).toMatchObject({ mode: "offline", confirmAboveUsd: 0.2 });
+    expect(reloaded.routingRequest()).toEqual({ mode: "offline" });
+  });
+
+  it("loads the capability matrix and shows unknown as unknown", async () => {
+    const { loadCapabilityMatrix, capabilityText } = await routing();
+    const matrix = [{ providerId: "ollama", providerLabel: "Ollama (local)", privacy: "this-device", healthy: null, latencyMs: null, samples: 0, models: [] }];
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ matrix }), { status: 200 }));
+    expect(await loadCapabilityMatrix()).toEqual(matrix);
+    expect((fetchMock.mock.calls[0] as [string])[0]).toBe("https://hannah.test/api/models?view=capabilities");
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: "nope" }), { status: 500 }));
+    await expect(loadCapabilityMatrix()).rejects.toThrow("nope");
+
+    expect(capabilityText(null)).toBe("unknown");
+    expect(capabilityText(undefined)).toBe("unknown");
+    expect(capabilityText(true)).toBe("yes");
+    expect(capabilityText(false)).toBe("no");
+    expect(capabilityText("json_schema")).toBe("JSON schema");
+    expect(capabilityText("json_object")).toBe("JSON mode");
+    expect(capabilityText(131072)).toBe("131,072");
+    expect(capabilityText(128000)).toBe("128,000");
+    expect(capabilityText(1048576)).toBe("1,048,576");
+  });
 });

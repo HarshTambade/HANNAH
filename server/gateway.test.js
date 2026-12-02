@@ -168,6 +168,35 @@ test("/v1/models lists the auto router and configured providers", async () => {
   assert.equal(body.object, "list");
   assert.equal(body.data[0].id, "hannah-auto");
   assert.ok(body.data.some((model) => model.id.startsWith("groq/")));
+  // Each model carries its capability descriptor; undocumented values are null, not guessed.
+  const vision = body.data.find((model) => model.id === "groq/meta-llama/llama-4-scout-17b-16e-instruct");
+  assert.equal(vision.hannah.capabilities.vision, true);
+  assert.equal(vision.hannah.capabilities.privacy, "cloud");
+  const instant = body.data.find((model) => model.id === "groq/llama-3.1-8b-instant");
+  assert.equal(instant.hannah.capabilities.vision, null);
+  assert.equal(instant.hannah.capabilities.fieldSources.vision, "unknown");
+  assert.ok(body.data[0].hannah.modes.includes("local"));
+});
+
+test("structured output is asked for in the prompt and the reply is checked, and says so", async () => {
+  const schema = { type: "object", properties: { city: { type: "string" } } };
+  assert.match(gateway.structuredOutputInstruction({ type: "json_schema", name: "place", schema }), /JSON Schema \(named "place"\)/);
+  assert.equal(gateway.structuredOutputInstruction(null), "");
+  assert.deepEqual(gateway.checkStructuredReply('```json\n{"city":"Pune"}\n```', { type: "json_object" }), { mode: "prompt", parsed: true, schemaValidated: false });
+  assert.equal(gateway.checkStructuredReply("Pune!", { type: "json_object" }).parsed, false);
+
+  const response = await fetch(`${baseUrl}/v1/chat/completions`, { method: "POST", headers: auth, body: JSON.stringify({ model: "custom/test-model", response_format: { type: "json_schema", json_schema: { name: "place", schema } }, messages: [{ role: "user", content: "ping" }] }) });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.match(requests.at(-1).messages[0].content, /Reply with ONLY one JSON value/);
+  // The fake answers "echo:ping": not JSON, and HANNAH says so rather than claiming it matched.
+  assert.deepEqual(body.hannah.structuredOutput, { mode: "prompt", parsed: false, schemaValidated: false });
+  // A pinned model keeps the user's choice; the custom gateway documents no structured output, so that's listed.
+  assert.ok(body.hannah.limitations.some((line) => /no documented JSON-schema output/.test(line)));
+
+  const invalid = await fetch(`${baseUrl}/v1/chat/completions`, { method: "POST", headers: auth, body: JSON.stringify({ model: "custom/test-model", response_format: { type: "xml" }, messages: [{ role: "user", content: "ping" }] }) });
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).error.code, "invalid_response_format");
 });
 
 test("the Azure OpenAI provider is a first-class OpenAI-compatible provider", async () => {
