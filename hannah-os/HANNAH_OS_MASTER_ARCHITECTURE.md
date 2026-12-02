@@ -2,16 +2,19 @@
 
 HANNAH OS is the part of HANNAH that reaches hardware: robots, and the lights, plugs, sensors and meters around them. A person adds a device without writing code, says what HANNAH may change, and then asks in plain words or sets up an automation.
 
-This page says how it is built and why. What works today, item by item, is in [HANNAH_OS_IMPLEMENTATION_TRACKER.md](./HANNAH_OS_IMPLEMENTATION_TRACKER.md). **Nothing here has been tested with a physical device, and no HANNAH OS image has been built.**
+This page says how it is built and why. What works today, item by item, is in [HANNAH_OS_IMPLEMENTATION_TRACKER.md](./HANNAH_OS_IMPLEMENTATION_TRACKER.md). **Nothing here has been tested with a physical device.** HANNAH OS images are built and boot-checked only in CI (`.github/workflows/hannah-os-images.yml`, QEMU, x86-64, up to the multi-user target); none has been booted on a real machine and no graphical login has been checked. The Desktop Alpha, the first release, is section 8.
 
 | Document | What it covers |
 |---|---|
 | [HANNAH_OS_IMPLEMENTATION_TRACKER.md](./HANNAH_OS_IMPLEMENTATION_TRACKER.md) | Every requirement with its real state and its tests |
+| [HANNAH_IMPLEMENTATION_STATUS.md](./HANNAH_IMPLEMENTATION_STATUS.md) | The Desktop Alpha acceptance items (stage DA), generated from `PROGRESS.json` |
+| [HANNAH_OS_ARCHITECTURE.md](./HANNAH_OS_ARCHITECTURE.md) | The Desktop Alpha layer by layer, and where each existing component goes |
+| [HANNAH_IMPLEMENTATION_ROADMAP.md](./HANNAH_IMPLEMENTATION_ROADMAP.md) | Desktop Alpha phases and the packages P01–P14 |
 | [HANNAH_OS_DEVICE_COMPATIBILITY.md](./HANNAH_OS_DEVICE_COMPATIBILITY.md) | Protocols, compatibility levels, the device profile format |
 | [HANNAH_OS_SECURITY_ARCHITECTURE.md](./HANNAH_OS_SECURITY_ARCHITECTURE.md) | Keys, signatures, checks, untrusted input, privacy |
 | [HANNAH_OS_TEST_REPORT.md](./HANNAH_OS_TEST_REPORT.md) | What was tested, at which level, and what was not |
 | [HANNAH_OS_BLOCKERS.md](./HANNAH_OS_BLOCKERS.md) | What can't go further without the owner |
-| [HANNAH_OS_DEPLOYMENT_GUIDE.md](./HANNAH_OS_DEPLOYMENT_GUIDE.md) | Trying it with simulated devices; putting a hub on a computer |
+| [HANNAH_OS_DEPLOYMENT_GUIDE.md](./HANNAH_OS_DEPLOYMENT_GUIDE.md) | Installing the Desktop Alpha, first boot, the VM check, updates and recovery; trying the hub with simulated devices |
 | [docs/robotics/ROBOTICS_ARCHITECTURE.md](../docs/robotics/ROBOTICS_ARCHITECTURE.md) | The robot side, which this builds on |
 
 ## 1. Three parts
@@ -90,7 +93,7 @@ Two older pieces are left as they are: `client/src/services/HardwareAdapter.ts` 
 
 ## 5. The operating-system foundation
 
-HANNAH does not write a kernel. A HANNAH OS image is an established Linux system with HANNAH installed, enabled and locked down. Three foundations were evaluated, and the decisions are recorded in [`adr/`](./adr/) (0001 foundation, 0002 image builder, 0003 Ubuntu Core 26, 0004 Yocto, 0005 Robot OS, 0009 editions). The images are defined in [`images/`](./images/); **none has been built or booted**.
+HANNAH does not write a kernel. A HANNAH OS image is an established Linux system with HANNAH installed, enabled and locked down. Three foundations were evaluated, and the decisions are recorded in [`adr/`](./adr/) (0001 foundation, 0002 image builder, 0003 Ubuntu Core 26, 0004 Yocto, 0005 Robot OS, 0009 editions). The images are defined in [`images/`](./images/); they are built only in CI, the x86-64 ones are boot-checked there in QEMU, and **none has been booted on physical hardware**.
 
 | | Ubuntu Server LTS | Ubuntu Core | Yocto / OpenEmbedded |
 |---|---|---|---|
@@ -164,3 +167,175 @@ Where each existing component runs and how it reaches the broker and the Intelli
 ```
 
 No model and no agent gets a shell or root. A model can only propose allowlisted actions; the broker checks every one again, and robot or machine motion is never run by it at all: that goes through the robot's own safety chain.
+
+## 8. Desktop Alpha: the service map
+
+The first HANNAH OS release is the **Desktop** edition on x86-64 (ARM64 later). Robot, IoT and Industrial stay extension points and do not hold it back. The Desktop Alpha is not a new project: it is the existing `client/` app, the existing `server/`, and `hannah-os/` (decision D-1 in [HANNAH_TECHNICAL_DECISIONS.md](./HANNAH_TECHNICAL_DECISIONS.md)). There is one Model Gateway, one memory format, one agent orchestrator and one set of accounts; the OS adds services where the code has to run on the machine, and nothing that duplicates the server.
+
+How to read the status column, as of the commit that last changed this section:
+
+- **built**: the code is merged and its tests pass; where it is Linux-only, the tests use fakes and fixtures (`hannah-os/platform/tests/fakes.py`) and it **has not run as root on a real Ubuntu 26.04 system** (blocker L1).
+- **in progress (Pnn)**: a Desktop Alpha package is building it in its own worktree and it is **not merged**; until it merges, treat it as **planned**. Packages: [HANNAH_IMPLEMENTATION_ROADMAP.md](./HANNAH_IMPLEMENTATION_ROADMAP.md).
+- **not started**: nothing in the repository yet.
+
+Nothing in this table is *validated*: no component has been checked on physical hardware or in a real GNOME session. The per-requirement truth is the DA stage of `PROGRESS.json`, rendered in [HANNAH_IMPLEMENTATION_STATUS.md](./HANNAH_IMPLEMENTATION_STATUS.md).
+
+### 8.1 Modules and the code that implements them
+
+| Module (spec §2) | Code | Runs as | Status |
+|---|---|---|---|
+| **Linux foundation** | `images/build.sh`, `images/mkosi/common`, `images/mkosi/editions/desktop` (GNOME 50 on Wayland, gdm3, PipeWire, BlueZ, NetworkManager, gnome-initial-setup, gnome-keyring, Flatpak + Flathub, snapd), `images/mkosi/boards/uefi-*` (ESP, root A, root B, `/var`) | image | **built**; built and QEMU boot-checked to multi-user in CI only; the graphical session is unchecked (DA.3). GNOME session wiring and first-run handoff: **in progress (P09)** |
+| **System services** | `hannah-os/platform/hannah_os`: `broker.py`, `policy.py`, `audit.py`, `rpc.py`, `catalog/` (83 allowlisted actions), `state/`, `notify.py`, `bootcheck.py`; units in `platform/data/systemd` | root (broker), the user | **built** (fixture-tested, L1). GPU/VRAM, per-app, boot and service-health metrics: **in progress (P10)** |
+| **Intelligence runtime** | Model Gateway `server/gateway.js`, `server/router.js` (modes quality, balanced, budget, fastest, private, offline, custom), `server/providers/`, the OpenAI-compatible `server/v1.js`; on the OS the per-user Intelligence Service `hannah_os/intelligence/` (intent, inspection, plan, approval, verified report) and local-model discovery `hannah_os/models.py` | server; the user (`hannah-intelligence.service`, a user unit) | **built**; no live model run (H5). Local Only/Offline in the app and capability negotiation: **in progress (P01)** |
+| **Agent runtime** | `server/workforce/` (bots, teams, tasks, runner, approvals, routines, proactive, browser computers, secrets vault) | server | **built**. Pause, resume, inspect, take over, global pause and the ten named agents: **in progress (P03)** (DA.28) |
+| **Memory** | Server: `server/cloud-sync.js` (stores the encrypted envelope); app: `client/src/services/SyncService.ts`; OS: `hannah_os/memory.py`, `memory_sync.py` (per-user SQLite, the same AES-256-GCM envelope; credentials refused) | the user | **built**. Category controls, "continue my X", OS keyring vault, OS-side pause: **in progress (P07)** |
+| **Voice** | `client/src/services/{VoiceEngines,SpeechService,VoiceService,WakeWord}.ts`, `server/voice.js`, `hannah_os/intelligence/voice.py` (whisper.cpp, Piper) | the app; the user | **built** (en, hi, mr). Hinglish, voice style, and tests that voice takes the same authorization path: **in progress (P13)** |
+| **Desktop experience** | The React app `client/src` in Electron, shipped as a `.deb` (`client/electron-main.ts`: tray, `--hidden`, `hannah://` links; `client/electron-hannah-os.ts`: IPC bridge); `SystemPage.tsx`; dconf Super+Space → `hannah-os ask --gui`; autostart; Nautilus scripts | the user | **built** for those pieces. Settings map and first run: **in progress (P04)**; universal search: **in progress (P05 app/server, P08 OS index)**; desktop home: **in progress (P12)** |
+| **GNOME Shell search provider and extension** | none yet | the user | **not started**; assigned to **P08/P09**, so **planned** |
+| **3D companion** | `client/src/components/AvatarScene.tsx`, `client/src/services/avatar/` | the app | **built** for four states with reduced motion. Ten states, labelled temporary asset, no-GPU fallback, companion window: **in progress (P02)**; an original rigged model is **blocked (A1)** |
+| **Application manager** | `hannah_os/catalog/apps.py`, `hannah_os/apps/` (deb, snap, Flatpak, desktop entries; sources and protection) | broker (root) for installs, the user for listing | **built** in the services; the app's UI and bridge: **in progress (P06)** |
+| **Device manager** | `hannah_os/state/` (procfs, sysfs, systemd, nmcli, wpctl, bluez, disk), `hannah_os/hal/`, `catalog/devices.py`; IoT and industrial through `server/devices` and the hub `hannah-os/runtime` | the user (reads), broker (changes) | **built** for the listed subsystems. Printers, input devices and device classes: **in progress (P10)** |
+| **Security and permissions** | Broker risk classes and polkit (`policy.py`, `platform/data/polkit/org.hannah.os.policy`), hash-chained audit (`audit.py`), Action Engine levels, grants and emergency stop (`server/actions/permissions.js`), workforce approvals (`server/workforce/approvals.js`), server vault (`server/vault.js`, `server/workforce/secrets.js`) | root, server | **built**. OS keyring vault and OS-side pause: **in progress (P07)**. Independent review: **not started** (H6). Details: [HANNAH_OS_SECURITY_ARCHITECTURE.md](./HANNAH_OS_SECURITY_ARCHITECTURE.md) §"Desktop Alpha" |
+| **Update and recovery** | `hannah_os/updates.py`, `recovery.py`, `bootcheck.py`, `installer.py`, `firstboot.py`; `images/mkosi/sysupdate/*.transfer.in` | root, through the broker | **built**, unit-tested. Signing keys **missing (L2)**; an A/B switch on a real disk **not done (H2)**. Details: [HANNAH_OS_DEPLOYMENT_GUIDE.md](./HANNAH_OS_DEPLOYMENT_GUIDE.md) §1 |
+| **Existing web, mobile and cloud** | `client/` as web/PWA (Vercel), Android and iOS (Capacitor), Electron on Windows, macOS and Linux; `server/` | cloud | **built**, unchanged. OS-only screens check `HannahOS.available()` and show "unavailable" elsewhere |
+
+### 8.2 Dependencies
+
+An arrow means "needs". A dashed arrow is optional at run time: the component keeps working, with less, when the target is missing (spec §23).
+
+```mermaid
+flowchart TD
+  App["Desktop experience<br/>client/ in Electron (built)"]
+  Companion["3D companion<br/>AvatarScene (built; P02)"]
+  Voice["Voice<br/>app engines + hannah_os voice (built; P13)"]
+  Shell["GNOME Shell extension + search provider<br/>(not started; P08/P09)"]
+  Intel["Intelligence Service<br/>hannah_os/intelligence (built)"]
+  Mem["OS memory<br/>hannah_os/memory.py (built; P07)"]
+  Models["Local models<br/>hannah_os/models.py + Ollama / LM Studio / llama.cpp (built)"]
+  Broker["hannah-broker<br/>broker.py, policy.py, audit.py (built)"]
+  Apps["App manager<br/>hannah_os/apps (built; UI P06)"]
+  Devices["Device manager<br/>hannah_os/state, hal (built; P10)"]
+  Upd["Update and recovery<br/>updates.py, recovery.py, installer.py (built)"]
+  Server["HANNAH server<br/>gateway, router, workforce, accounts, sync (built)"]
+  Linux["Linux foundation<br/>Ubuntu 26.04, systemd, polkit, GNOME 50,<br/>NetworkManager, PipeWire, BlueZ (image built in CI)"]
+
+  App --> Intel
+  App -.-> Server
+  App -.-> Companion
+  App -.-> Voice
+  Shell -.-> Intel
+  Voice --> Intel
+  Intel --> Broker
+  Intel --> Mem
+  Intel -.-> Models
+  Intel -.-> Server
+  Mem -.-> Server
+  Broker --> Apps
+  Broker --> Devices
+  Broker --> Upd
+  Apps --> Linux
+  Devices --> Linux
+  Upd --> Linux
+  Broker --> Linux
+```
+
+The same graph as text, for readers without a mermaid renderer:
+
+```
+──► needs        ┄┄► optional at run time
+
+Desktop app ──► Intelligence Service ──► hannah-broker ──► apps, devices, updates ──► Linux (systemd, polkit, NM, PipeWire, BlueZ)
+Desktop app ┄┄► HANNAH server (accounts, workforce, chat)
+Desktop app ┄┄► 3D companion, voice          (hidden or "unavailable" when they can't run)
+Voice ──► Intelligence Service, or the app's chat   (as text, through the same plan and approval)
+Intelligence Service ──► OS memory ┄┄► server sync
+Intelligence Service ┄┄► local model server
+Intelligence Service ┄┄► HANNAH server gateway   (private, cloud, hybrid modes only)
+GNOME Shell extension, search provider ┄┄► Intelligence Service   (not started; P08/P09)
+```
+
+What the dashed lines mean in practice:
+
+- Without the server or the network, the Intelligence Service still plans with a local model and runs actions; a cloud mode reports that it can't reach its endpoint. The app still opens and its OS screens still work.
+- Without a local model, local mode reports that no model is reachable (`intelligence.hello`); nothing is sent to the cloud instead.
+- Without 3D or audio, the companion and voice are hidden or marked unavailable; text keeps working.
+- The broker depends on nothing above it. It is the only component that changes the system, and it decides every request again by itself.
+
+### 8.3 Service communication
+
+Each edge carries its transport and its status.
+
+```mermaid
+flowchart LR
+  subgraph Renderer["App page (renderer, no Node)"]
+    UI["React app"]
+  end
+  subgraph Main["Electron main process (the user)"]
+    Pre["preload<br/>contextBridge: available, call"]
+    IPC["ipcMain hannah-os:call<br/>own page only, method allowlist"]
+    Links["hannah:// handler"]
+  end
+  subgraph User["User session services (the user)"]
+    Intel["hannah-intelligence<br/>$XDG_RUNTIME_DIR/hannah/intelligence.sock (0600)"]
+    Timers["systemd user timers<br/>hannah-schedule-*"]
+    Notif["org.freedesktop.Notifications"]
+  end
+  subgraph Sys["System (root)"]
+    Broker["hannah-broker<br/>/run/hannah/broker.sock"]
+    Polkit["polkit + GNOME polkit agent"]
+    Audit[("audit chain")]
+    Helpers["argv helpers, shell=False<br/>systemctl, nmcli, wpctl, flatpak, apt, bootctl, systemd-sysupdate"]
+  end
+  GNOME["GNOME: Super+Space (dconf),<br/>Nautilus scripts"]
+  SP["GNOME Shell search provider<br/>D-Bus SearchProvider2 (planned, P08/P09)"]
+  Server["HANNAH server<br/>/api/*, /v1/chat/completions, /api/sync/memory"]
+  Local["Local model server<br/>127.0.0.1 HTTP"]
+
+  UI -- "contextBridge (built)" --> Pre
+  Pre -- "Electron IPC invoke (built)" --> IPC
+  IPC -- "Unix socket, JSON lines (built)" --> Intel
+  UI -- "HTTPS, session or key (built)" --> Server
+  GNOME -- "hannah-os ask --gui → xdg-open hannah://ask (built)" --> Links
+  Links -- "fills the ask box, never sends (built)" --> UI
+  SP -. "D-Bus (planned)" .-> Intel
+  Timers -- "intelligence.run_scheduled (built)" --> Intel
+  Intel -- "Unix socket, JSON lines, SO_PEERCRED (built)" --> Broker
+  Intel -- "gdbus Notify (built)" --> Notif
+  Intel -- "loopback HTTP, local mode (built)" --> Local
+  Intel -- "HTTPS, private/cloud/hybrid only, redacted (built)" --> Server
+  Broker -- "pkcheck (built; real prompt unverified, L1)" --> Polkit
+  Broker -- "append (built)" --> Audit
+  Broker -- "exec with timeout, then verify (built)" --> Helpers
+```
+
+| From → to | Transport | Status |
+|---|---|---|
+| App page → Electron main | `contextBridge` preload, then `ipcMain.handle("hannah-os:call")`; only HANNAH's own top frame | built (`client/electron-hannah-os.ts`) |
+| Electron main → Intelligence Service | Unix socket, one JSON object per line, `api.INTELLIGENCE_METHODS` only | built (`client/electron-hannah-os-client.ts`) |
+| App → server | HTTPS REST `/api/*`, OpenAI-compatible `/v1/*`; account session or `hk_` key | built |
+| GNOME → app | dconf keybinding runs `hannah-os ask --gui`, which runs `xdg-open hannah://ask`; Nautilus scripts open `hannah://ask?q=…` | built; not run in a real session (L1) |
+| GNOME Shell search provider → Intelligence Service | D-Bus `org.gnome.Shell.SearchProvider2` | **not started** (P08/P09, planned) |
+| GNOME Shell extension → Intelligence Service | D-Bus or the socket | **not started** (P09, planned) |
+| Intelligence Service → broker | Unix socket `/run/hannah/broker.sock`, JSON lines, `api.BROKER_METHODS`, SO_PEERCRED | built |
+| Broker → polkit | `pkcheck --allow-user-interaction` for the caller's process | built; the real password dialog is unverified (L1) |
+| Intelligence Service → desktop notifications | `gdbus` to `org.freedesktop.Notifications`, else `notify-send`; text redacted | built |
+| systemd user timer → Intelligence Service | `intelligence.run_scheduled` for an approved recurring request | built |
+| Intelligence Service → local model | HTTP on loopback or a Unix socket (`intelligence/config.py` refuses anything else in local mode) | built |
+| Intelligence Service → server | HTTPS `/v1/chat/completions` (private mode with routing `private`; cloud and hybrid redacted), `/api/sync/memory` (encrypted envelope) | built; no live run (H5) |
+
+The rules the edges carry:
+
+1. **Identity comes from the kernel.** Both sockets identify the caller with SO_PEERCRED. The Intelligence Service refuses any uid but its owner; the broker decides every call from the caller's uid, groups and polkit (`hannah_os/rpc.py`, `api.py`).
+2. **Fixed method lists.** The app may call only `api.INTELLIGENCE_METHODS`, and the IPC handler validates parameters (`client/src/services/hannahOSProtocol.ts`). The broker answers only `api.BROKER_METHODS`.
+3. **Models produce plans, not commands.** A plan is a list of catalog action ids with parameters. The broker validates each against its schema and risk class, asks polkit when the class needs it, runs argument vectors with no shell, reads the system back, and writes the audit record.
+4. **Privacy is enforced in code, not by the model.** In local mode the Intelligence Service refuses any non-loopback endpoint; the server router never sends `private` or `offline` routing to a hosted provider, fallbacks included (`server/router.js`).
+5. **Links fill, never send.** `hannah://ask?q=…` from Super+Space or Nautilus fills the ask box; a person sends it.
+
+### 8.4 What the Desktop Alpha does not claim
+
+- No component has run on physical hardware. The GNOME session, the polkit password dialog, AT-SPI, PipeWire, NetworkManager and real package installs are tested with fakes only (L1).
+- The CI boot check proves services and the firewall at multi-user, not a desktop (decision D-7).
+- No model output has been produced live in the development environment (H5).
+- No update has been signed (L2), and no A/B switch has happened on a real disk (H2).
+- The 3D model is a third-party asset and is temporary (A1).
+- Nobody independent has reviewed the security design (H6).
