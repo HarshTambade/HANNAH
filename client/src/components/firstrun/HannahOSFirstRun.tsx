@@ -229,7 +229,13 @@ export default function HannahOSFirstRun(props: HannahOSFirstRunProps) {
       {...props}
       step={step}
       onStep={(next) => { setStep(next); saveStep(next); }}
-      onDone={() => { markFirstRunDone(); setOpen(false); props.onFinish?.(); }}
+      onDone={() => {
+        markFirstRunDone();
+        // The desktop session keeps the app's window open at login until the service records this ($XDG_STATE_HOME/hannah/firstrun.done).
+        void HannahOS.completeFirstRun().catch(() => undefined);
+        setOpen(false);
+        props.onFinish?.();
+      }}
       onLeave={(href) => { saveStep(step); setOpen(false); openInApp(href); }}
     />
   );

@@ -30,6 +30,8 @@ export const INTELLIGENCE_METHOD_NAMES = [
   "memory.forget",
   "memory.export",
   "models.recommend",
+  "models.measure_latency",
+  "firstrun.complete",
   // Reserved for other HANNAH OS parts (hannah_os/intelligence/server.py RESERVED): until that part is
   // installed the service answers "not-available".
   "search.query",
@@ -82,6 +84,9 @@ export const METHOD_TIMEOUT_MS: Record<IntelligenceMethod, number> = {
   "memory.forget": 15_000,
   "memory.export": 30_000,
   "models.recommend": 30_000,
+  // One tiny completion on a local model server, including loading the model if it wasn't loaded (the service allows 120 s).
+  "models.measure_latency": 130_000,
+  "firstrun.complete": 10_000,
   "search.query": 15_000,
   "memory.update": 15_000,
   "memory.kinds": 15_000,
@@ -148,11 +153,16 @@ const PARAMS: Record<IntelligenceMethod, Record<string, Field>> = {
     id: { ...PACKAGE, optional: true },
     workspace: WORKSPACE,
   },
-  "memory.list": { workspace: WORKSPACE },
+  "memory.list": { workspace: WORKSPACE, search: { type: "string", max: 200, min: 1, optional: true } },
   "memory.remember": { text: { type: "string", max: MAX_TEXT, min: 1 }, kind: { type: "string", max: 32, min: 1, pattern: /^[a-z][a-z-]*$/ }, workspace: WORKSPACE },
   "memory.forget": { id: { type: "id" } },
   "memory.export": {},
   "models.recommend": {},
+  "models.measure_latency": {
+    endpoint: { type: "string", max: 200, min: 8, pattern: /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?(\/[A-Za-z0-9._/-]*)?$/ },
+    model: { type: "string", max: 200, min: 1 },
+  },
+  "firstrun.complete": {},
   "search.query": { text: { type: "string", max: 200, min: 1 }, kinds: { type: "strings", maxItems: 16, pattern: KIND, optional: true }, limit: { type: "count", max: 200, optional: true } },
   "memory.update": { id: { type: "count", max: Number.MAX_SAFE_INTEGER }, text: { type: "string", max: MAX_TEXT, min: 1, optional: true }, kind: { type: "string", max: 32, min: 1, pattern: KIND, optional: true } },
   "memory.kinds": {},

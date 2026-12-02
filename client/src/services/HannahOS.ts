@@ -453,7 +453,11 @@ export const HannahOS = {
   /** A plan to open, install, remove or update; it runs only after approve() with its hash. */
   planApp: async (request: AppPlanRequest, workspace?: string) => normalizePlan(await call("apps.plan", { ...request, ...(workspace ? { workspace } : {}) })),
   recommend: () => call("models.recommend"),
-  memories: (workspace?: string) => call("memory.list", workspace ? { workspace } : {}),
+  /** Time one tiny completion on a local model server on this computer (loopback endpoints only). */
+  measureLatency: (endpoint: string, model: string) => call<Record<string, unknown>>("models.measure_latency", { endpoint, model }),
+  /** Tell the desktop session the first run is finished, so the app starts in the tray at the next login. */
+  completeFirstRun: () => call<{ done: boolean }>("firstrun.complete"),
+  memories: (workspace?: string, search?: string) => call("memory.list", { ...(workspace ? { workspace } : {}), ...(search ? { search } : {}) }),
   remember: (text: string, kind = "note", workspace?: string) => call("memory.remember", workspace ? { text, kind, workspace } : { text, kind }),
   forget: (id: string | number) => call("memory.forget", { id }),
   exportMemory: () => call("memory.export"),

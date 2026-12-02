@@ -50,6 +50,11 @@ import CompanionWindow from "./components/CompanionWindow";
 import { CompanionSettingsSection } from "./components/CompanionSettings";
 import { signalsFromActivity, useCompanionState, useLastInteraction, usePageHidden, useReportedSignals } from "./services/avatar/companionState";
 import { useShareCompanionSignals } from "./services/companionWindow";
+import { HannahOSFirstRun, type CharacterChoice } from "./components/firstrun";
+import { hideCompanion, showCompanion } from "./services/avatar/companionPrefs";
+import { threeDAvailableHere } from "./services/avatar/gpuSupport";
+import { ApprovalCenter } from "./services/ApprovalCenter";
+import { reportCompanionSignals } from "./services/avatar/companionState";
 
 const appSections = new Set<Screen>(["conversation", "companion", "agents", "models", "accountability", "automations", "actions", "robotics", "robot-os", "devices", "settings", "workforce", "computers", "routines", "skills", "vault", "teams", "artifacts", "activity"]);
 const base = import.meta.env.BASE_URL;
@@ -61,7 +66,20 @@ function currentScreen(): Screen {
 export default function App() {
   // The companion window is a page of its own: none of the app's background work (reminders, sync, wake word) runs in it.
   const [companionOnly] = useState(() => screenForLocation(window.location, base) === "companion-window");
-  return companionOnly ? <CompanionWindow /> : <MainApp />;
+  if (companionOnly) return <CompanionWindow />;
+  return (
+    <>
+      <MainApp />
+      {/* Opens only on HANNAH OS, once, when the Intelligence Service answers (components/firstrun). */}
+      <HannahOSFirstRun onCharacterChoice={applyCharacterChoice} />
+    </>
+  );
+}
+
+/** The first run's companion step: show HANNAH (3D where this computer can draw it, 2D otherwise) or hide her. */
+function applyCharacterChoice(choice: CharacterChoice) {
+  if (choice.show) showCompanion(threeDAvailableHere());
+  else hideCompanion();
 }
 
 function MainApp() {
@@ -111,6 +129,8 @@ function MainApp() {
   };
   const companionState = useCompanionState(companionSignals, lastInteractionAt);
   useShareCompanionSignals(companionSignals, lastInteractionAt);
+  // An action waiting for the user's approval: the companion shows it (watching never declines anything).
+  useEffect(() => ApprovalCenter.watch((requests) => reportCompanionSignals({ waitingApproval: requests.length > 0 })), []);
   const preferredMode: InferenceMode = "cloud";
 
   const navigate = useCallback((next: AppScreen) => {
