@@ -1,0 +1,13 @@
+[Context]
+shared=network;ipc;
+sockets=x11;wayland;fallback-x11;pulseaudio;
+devices=dri;
+filesystems=xdg-config/GIMP;xdg-config/gtk-3.0;/tmp;xdg-documents;host;xdg-pictures:ro;
+persistent=.gimp-2.8;
+
+[Session Bus Policy]
+org.gtk.vfs.*=talk
+org.freedesktop.FileManager1=talk
+
+[Environment]
+GIMP3_SYSCONFDIR=/app/etc/gimp/3.0

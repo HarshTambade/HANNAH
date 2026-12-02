@@ -1,0 +1,4 @@
+nosuchpackage:
+  Installed: (none)
+  Candidate: (none)
+  Version table:

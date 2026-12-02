@@ -98,5 +98,49 @@ class MoreRulesTest(unittest.TestCase):
         self.assertIn("Which connection", " ".join(plan["notes"]))
 
 
+# apps.list as apps/__main__.py really answers it: packages by source, plus desktop entries linked to them.
+APPS = {"deb": [{"source": "deb", "id": "vlc", "version": "3.0.21-8build1"}, {"source": "deb", "id": "vlc-bin", "version": "3.0.21-8build1"}],
+        "snap": [{"source": "snap", "id": "firefox", "title": "firefox"}, {"source": "snap", "id": "core24", "kind": "base"}],
+        "flatpak": [{"source": "flatpak", "id": "org.gimp.GIMP", "name": "GNU Image Manipulation Program"}],
+        "desktop": [{"id": "vlc.desktop", "name": "VLC media player", "source": "deb", "package": "vlc"},
+                    {"id": "firefox_firefox.desktop", "name": "Firefox Web Browser", "source": "snap", "package": "firefox"},
+                    {"id": "org.gimp.GIMP.desktop", "name": "GNU Image Manipulation Program", "source": "flatpak", "package": "org.gimp.GIMP"},
+                    {"id": "nm-applet.desktop", "name": "Network", "source": "deb", "package": "network-manager-gnome", "no_display": True}],
+        "unavailable": {}}
+
+
+class AppRulesTest(unittest.TestCase):
+    def setUp(self):
+        self.env = Env({"apps.list": APPS, "apps.info": {"source": "snap", "id": "firefox", "name": "firefox", "origin": "Snap Store",
+                                                          "verified": True, "permissions": {"summary": ["camera (not connected)"]}}})
+
+    def tearDown(self):
+        self.env.close()
+
+    def step(self, text):
+        plan = self.env.intelligence.ask(text)
+        self.assertEqual(len(plan["steps"]), 1, (text, plan.get("notes"), plan.get("answer")))
+        return plan["steps"][0]["action"], plan["steps"][0]["params"], plan["steps"][0]["risk"]
+
+    def test_open(self):
+        self.assertEqual(self.step("open firefox"), ("apps.launch", {"desktop_id": "firefox_firefox.desktop"}, "user"))
+        self.assertEqual(self.step("launch the VLC media player app")[1], {"desktop_id": "vlc.desktop"})
+        self.assertEqual(self.step("Open GIMP.")[1], {"desktop_id": "org.gimp.GIMP.desktop"})
+        self.assertEqual(self.env.intelligence.ask("open network")["steps"], [])     # NoDisplay entries aren't offered
+
+    def test_uninstall_maps_deb_to_apt_and_skips_bases(self):
+        self.assertEqual(self.step("uninstall vlc"), ("apps.remove", {"source": "apt", "id": "vlc"}, "privileged"))
+        self.assertEqual(self.step("remove firefox")[1], {"source": "snap", "id": "firefox"})
+        self.assertEqual(self.env.intelligence.ask("uninstall core24")["steps"], [])
+
+    def test_permissions(self):
+        plan = self.env.intelligence.ask("what permissions does firefox have")
+        self.assertEqual([i["action"] for i in plan["inspected"]], ["apps.list", "apps.info"])
+        self.assertEqual(plan["inspected"][1]["params"], {"source": "snap", "id": "firefox"})
+        self.assertIn("camera (not connected)", plan["answer"])
+        self.assertEqual(plan["steps"], [])
+        self.assertEqual(self.env.intelligence.ask("show me firefox's permissions")["inspected"][1]["action"], "apps.info")
+
+
 if __name__ == "__main__":
     unittest.main()

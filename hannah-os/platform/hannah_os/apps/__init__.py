@@ -12,8 +12,11 @@ each linked to the package that ships it where that can be told: a snap's
 entries carry its name, a Flatpak's carry X-Flatpak, and a deb's are listed in
 /var/lib/dpkg/info/<package>.list.
 
-protect.py holds what may never be removed. The actions themselves are in
-catalog/apps.py and catalog/devenv.py.
+protect.py holds what may never be removed. info.py describes one package
+(version, origin and whether that source is verified, size, licence, Flatpak
+permissions); sources.py says which sources are verified. launch.py opens an
+installed app in the person's session, for the Intelligence Service. The
+actions themselves are in catalog/apps.py and catalog/devenv.py.
 """
 from __future__ import annotations
 

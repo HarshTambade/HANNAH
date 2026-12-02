@@ -53,7 +53,7 @@ _IDS = [
     "sessions.terminate", "users.set_groups", "containers.remove",
     "bluetooth.power", "bluetooth.pair", "bluetooth.remove", "display.brightness",
     "timers.list", "timers.create", "timers.remove", "skills.run", "skills.update", "skills.assign", "skills.unassign",
-    "skills.allow_unattended",
+    "skills.allow_unattended", "apps.info", "apps.launch",
 ]
 
 
@@ -197,6 +197,31 @@ class FakeModel:
         self.httpd.server_close()
 
 
+DESKTOP_FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "desktop-entries")
+
+
+def desktop_fixture_dirs() -> List[str]:
+    """The XDG data directories of tests/fixtures/desktop-entries, in the spec's search order."""
+    return [os.path.join(DESKTOP_FIXTURES, "home", ".local", "share"), os.path.join(DESKTOP_FIXTURES, "usr", "share"),
+            os.path.join(DESKTOP_FIXTURES, "flatpak", "exports", "share")]
+
+
+def FakeLauncher(tmp: str, home: str, code: Optional[int] = 0, stderr: str = ""):
+    """The real apps/launch.py Launcher over the fixture desktop entries, with a spawn that only records."""
+    from hannah_os.apps.launch import Launcher
+    spawned: List[dict] = []
+
+    def spawn(argv, env, wait):
+        spawned.append({"argv": list(argv), "env": dict(env), "wait": wait})
+        return code, stderr
+
+    launcher = Launcher(audit_path=os.path.join(tmp, "state", "audit", "session-actions.jsonl"), spawn=spawn,
+                        which=lambda tool: None, dirs=desktop_fixture_dirs(), home=home,
+                        environment={"HOME": home, "WAYLAND_DISPLAY": "wayland-0"}, wait=0.01)
+    launcher.spawned = spawned
+    return launcher
+
+
 class Env:
     """A temporary HOME, state and config, plus a fake broker, and an Intelligence wired to them."""
 
@@ -215,9 +240,10 @@ class Env:
         self.redactor = Redactor(usernames=["alice"], hostnames=["alice-laptop"], homes=[self.home], serials=["PF2XK9ZQ"])
         from hannah_os.notify import RecordingNotifier
         self.notifier = RecordingNotifier(self.redactor)  # never pops a real notification from a test
+        self.launcher = FakeLauncher(self.tmp, self.home)   # never opens a real app from a test
         self.intelligence = Intelligence(BrokerLink(self.broker.path), self.config, self.memory, self.redactor,
                                          history_path=os.path.join(self.tmp, "state", "plans.json"), home=self.home,
-                                         notifier=self.notifier)
+                                         notifier=self.notifier, launcher=self.launcher)
 
     def close(self):
         self.broker.close()

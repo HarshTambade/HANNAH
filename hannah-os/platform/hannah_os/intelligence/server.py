@@ -4,15 +4,27 @@ Listens on api.intelligence_socket() (mode 0600, directory 0700) and answers
 exactly api.INTELLIGENCE_METHODS. Only the user who owns the service may call
 it; the kernel says who's calling (rpc.PeerCredentials), and any other uid is
 refused even if the socket's permissions were loosened.
+
+The apps methods are reads through the broker (apps.info, apps.search) and
+apps.plan, which only makes a plan: launching, installing, removing and
+updating still need intelligence.approve with the plan's hash.
+
+RESERVED lists methods other HANNAH OS parts implement (search, memory kinds,
+the assistant pause, context). Each is a thin, schema-checked call into its
+module, imported only when the method is first used, so this service starts
+and answers "not-available" until that part is installed.
 """
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 import threading
 from typing import Any, Callable, Dict, Optional
 
 from .. import api, rpc, service
+from ..apps import sources as app_sources
+from ..schema import obj, validate
 from ..memory import KINDS, Memory, SecretRejected
 from ..memory_sync import SyncError
 from . import config as configuration
@@ -30,6 +42,71 @@ def _string(params: dict, key: str, required: bool = True, default: Optional[str
     if not isinstance(value, str) or (required and not value.strip()):
         raise rpc.RpcError("bad-request", f"{key} must be a non-empty string.")
     return value
+
+
+PACKAGE_SOURCES = ["apt", "deb", "snap", "flatpak"]
+KIND = {"type": "string", "pattern": r"[a-z][a-z-]{0,31}"}
+WORKSPACE = {"type": "string", "pattern": r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"}
+SCHEMAS = {
+    "apps.info": obj({"source": {"type": "string", "enum": PACKAGE_SOURCES}, "id": {"type": "string", "minLength": 2, "maxLength": 255}},
+                     ("source", "id")),
+    "apps.search": obj({"query": {"type": "string", "pattern": app_sources.SEARCH_QUERY},
+                        "source": {"type": "string", "enum": ["apt", "snap", "flatpak"]}}, ("query",)),
+    "apps.plan": obj({"op": {"type": "string", "enum": ["launch", "install", "remove", "update"]},
+                      "desktop_id": {"type": "string", "maxLength": 210}, "source": {"type": "string", "enum": PACKAGE_SOURCES},
+                      "id": {"type": "string", "minLength": 2, "maxLength": 255}, "workspace": WORKSPACE}, ("op",)),
+    "search.query": obj({"text": {"type": "string", "minLength": 1, "maxLength": 200},
+                         "kinds": {"type": "array", "items": KIND, "maxItems": 16},
+                         "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, ("text",)),
+    "memory.update": obj({"id": {"type": "integer", "minimum": 1}, "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+                          "kind": KIND}, ("id",)),
+    "memory.kinds": obj({}),
+    "memory.set_kind_enabled": obj({"kind": KIND, "enabled": {"type": "boolean"}}, ("kind", "enabled")),
+    "assistant.pause": obj({"paused": {"type": "boolean"}, "reason": {"type": "string", "maxLength": 200}}, ("paused",)),
+    "assistant.status": obj({}),
+    "context.status": obj({}),
+    "context.set": obj({"enabled": {"type": "boolean"}, "sources": {"type": "array", "items": KIND, "maxItems": 16}}, ("enabled",)),
+}
+# method -> (module, function, passes the caller's uid). Memory methods call the Memory object instead.
+RESERVED = {
+    "search.query": ("hannah_os.search", "query", True),
+    "assistant.pause": ("hannah_os.assistant", "pause", False),
+    "assistant.status": ("hannah_os.assistant", "status", False),
+    "context.status": ("hannah_os.context", "status", True),
+    "context.set": ("hannah_os.context", "set", True),
+}
+RESERVED_MEMORY = {"memory.update": "update", "memory.kinds": "kinds", "memory.set_kind_enabled": "set_kind_enabled"}
+
+
+def checked(method: str, params: dict) -> dict:
+    errors = validate(SCHEMAS[method], params)
+    if errors:
+        raise rpc.RpcError("invalid-params", "; ".join(errors), {"errors": errors})
+    return params
+
+
+def not_available(what: str) -> rpc.RpcError:
+    return rpc.RpcError("not-available", f"{what} isn't installed on this computer yet.")
+
+
+def reserved_call(method: str, params: dict, uid: int, importer=importlib.import_module) -> Any:
+    """One of RESERVED: import the module when first asked; "not-available" when it (or its function) isn't there."""
+    module_name, function, with_uid = RESERVED[method]
+    try:
+        module = importer(module_name)
+    except ModuleNotFoundError as error:
+        if error.name and (module_name == error.name or module_name.startswith(error.name + ".")):
+            raise not_available(module_name)
+        raise
+    fn = getattr(module, function, None)
+    if not callable(fn):
+        raise not_available(f"{module_name}.{function}")
+    kwargs = dict(checked(method, params))
+    if method == "search.query":
+        return fn(kwargs["text"], kwargs.get("kinds"), kwargs.get("limit", 20), uid)
+    if with_uid:
+        kwargs["uid"] = uid
+    return fn(**kwargs)
 
 
 def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, Callable[[rpc.Context, dict], Any]]:
@@ -91,6 +168,38 @@ def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, 
                                 agent=_string(p, "agent", required=False), workflow=_string(p, "workflow", required=False),
                                 notify=notify)
 
+    def package_info(p):
+        params = checked("apps.info", p)
+        source = "apt" if params["source"] == "deb" else params["source"]
+        problem = app_sources.id_problem(source, params["id"])
+        if problem:
+            raise rpc.RpcError("invalid-params", problem)
+        return intelligence.read("apps.info", {"source": source, "id": params["id"]})
+
+    def search_apps(p):
+        params = checked("apps.search", p)
+        return intelligence.read("apps.search", params)
+
+    def plan_app(p):
+        params = dict(checked("apps.plan", p))
+        op, workspace = params.pop("op"), params.pop("workspace", "default")
+        return intelligence.plan_app(op, params, workspace)
+
+    def reserved(method):
+        return lambda p: reserved_call(method, p, owner)
+
+    def reserved_memory(method):
+        def call(p):
+            params = dict(checked(method, p))
+            fn = getattr(memory, RESERVED_MEMORY[method], None) if memory is not None else None
+            if not callable(fn):
+                raise not_available(f"Memory.{RESERVED_MEMORY[method]}")
+            answer = fn(**params)
+            if method != "memory.kinds":
+                intelligence.memory_changed()
+            return answer
+        return call
+
     def voice(fn):
         def call(p):
             try:
@@ -113,6 +222,11 @@ def handlers(intelligence: Intelligence, memory: Optional[Memory]) -> Dict[str, 
         "system.summary": lambda p: intelligence.read("system.summary"),
         "devices.list": lambda p: intelligence.read("devices.list"),
         "apps.list": lambda p: intelligence.apps(),
+        "apps.info": package_info,
+        "apps.search": search_apps,
+        "apps.plan": plan_app,
+        **{method: reserved(method) for method in RESERVED},
+        **{method: reserved_memory(method) for method in RESERVED_MEMORY},
         "memory.list": lambda p: {"memories": need_memory().list(p.get("workspace") or "default", p.get("kind"), int(p.get("limit") or 200))},
         "memory.remember": remember,
         "memory.forget": forget,

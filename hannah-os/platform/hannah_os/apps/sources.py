@@ -260,3 +260,315 @@ def discover(runner: Optional[syscmd.Runner] = None, snapd_socket: str = SNAPD_S
         owners = deb_desktop_owners(dpkg_info)
         out["desktop"] = [entry.to_json() for entry in desktop_entries(desktop_dirs, owners, home=home)]
     return out
+
+
+# ---------------------------------------------------------------- where a package comes from
+
+# The sources HANNAH installs from without question. Anything else (a PPA, a third-party apt
+# repository, a Flatpak remote other than Flathub, or a "flathub" remote that points somewhere
+# else) is unverified: apps.install refuses it, and apps.info says so.
+FLATHUB_URL = "https://dl.flathub.org/repo/"
+VERIFIED_FLATPAK_REMOTES = {"flathub": FLATHUB_URL}
+OFFICIAL_APT_HOSTS = ("archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "snapshot.ubuntu.com",
+                      "deb.debian.org", "security.debian.org", "packages.ros.org")
+FLATPAK_REMOTES = ["flatpak", "remotes", "--system", "--columns=name,url"]
+
+
+def apt_policy_argv(package: str) -> List[str]:
+    return ["apt-cache", "policy", "--", package]
+
+
+def apt_show_argv(package: str) -> List[str]:
+    return ["apt-cache", "show", "--no-all-versions", "--", package]
+
+
+def _host(url: str) -> str:
+    match = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)", url or "", re.IGNORECASE)
+    return match.group(1).lower() if match else ""
+
+
+def apt_origin_verified(url: str) -> bool:
+    """An official archive (Ubuntu, Debian, or the ROS archive the robot edition adds). A PPA never is."""
+    host = _host(url)
+    if not host or host.endswith("launchpadcontent.net") or host.endswith("launchpad.net"):
+        return False
+    return any(host == official or host.endswith("." + official) for official in OFFICIAL_APT_HOSTS)
+
+
+def parse_apt_policy(text: str) -> dict:
+    """`apt-cache policy -- NAME`: the installed and candidate versions and where each version comes from."""
+    out: dict = {"installed": None, "candidate": None, "versions": []}
+    current: Optional[dict] = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        for label in ("Installed", "Candidate"):
+            if stripped.startswith(label + ":"):
+                value = stripped.split(":", 1)[1].strip()
+                out[label.lower()] = None if value in ("(none)", "") else value
+                break
+        else:
+            if not stripped or stripped.endswith(":") or stripped.startswith("Version table"):
+                continue
+            tokens = stripped.split()
+            marker = tokens[0] == "***"
+            if marker:
+                tokens = tokens[1:]
+            if len(tokens) >= 2 and (tokens[1].startswith("/") or "://" in tokens[1]) and re.fullmatch(r"-?\d+", tokens[0]):
+                if current is None:
+                    continue
+                url = tokens[1]
+                local = url.startswith("/")
+                current["origins"].append({"priority": int(tokens[0]), "url": url, "suite": tokens[2] if len(tokens) > 2 else None,
+                                           "local": local, "verified": local or apt_origin_verified(url),
+                                           "ppa": "launchpad" in _host(url)})
+            elif len(tokens) == 2 and re.fullmatch(r"-?\d+", tokens[1]):
+                current = {"version": tokens[0], "priority": int(tokens[1]), "installed": marker, "origins": []}
+                out["versions"].append(current)
+    return out
+
+
+def apt_candidate_origins(policy: dict) -> List[dict]:
+    """Where the version apt would install comes from (the local dpkg status line left out)."""
+    for version in policy.get("versions") or []:
+        if version["version"] == policy.get("candidate"):
+            return [origin for origin in version["origins"] if not origin["local"]]
+    return []
+
+
+def apt_source_problem(package: str, policy: dict) -> Optional[str]:
+    """Why installing this deb would use an unverified source, or None when it comes from an official archive."""
+    if policy.get("candidate") is None:
+        return f"apt has no installable version of {package}."
+    origins = apt_candidate_origins(policy)
+    if not origins:
+        if policy.get("installed") == policy.get("candidate"):
+            return None
+        return f"apt can't say where {package} {policy['candidate']} would come from."
+    if any(origin["verified"] for origin in origins):
+        return None
+    bad = origins[0]["url"]
+    kind = "a PPA" if any(origin["ppa"] for origin in origins) else "a repository that isn't an official archive"
+    return f"{package} {policy['candidate']} would come from {kind} ({bad}); HANNAH only installs from verified sources."
+
+
+def parse_deb822(text: str) -> Dict[str, str]:
+    """The first stanza of `apt-cache show` (deb822); continuation lines are joined with newlines."""
+    fields: Dict[str, str] = {}
+    key = None
+    for line in text.splitlines():
+        if not line.strip():
+            if fields:
+                break
+            continue
+        if line[:1] in (" ", "\t") and key:
+            fields[key] += "\n" + ("" if line.strip() == "." else line.strip())
+            continue
+        name, sep, value = line.partition(":")
+        if not sep or not re.fullmatch(r"[A-Za-z0-9-]+", name):
+            key = None
+            continue
+        key = name
+        fields[key] = value.strip()
+    return fields
+
+
+def _int(value: Optional[str]) -> Optional[int]:
+    return int(value) if value and value.strip().isdigit() else None
+
+
+def parse_apt_show(text: str) -> Optional[dict]:
+    fields = parse_deb822(text)
+    if not fields.get("Package"):
+        return None
+    summary, _, body = fields.get("Description", "").partition("\n")
+    installed_kib = _int(fields.get("Installed-Size"))
+    return {"id": fields["Package"], "version": fields.get("Version"), "architecture": fields.get("Architecture"),
+            "section": fields.get("Section"), "priority": fields.get("Priority"), "origin": fields.get("Origin"),
+            "maintainer": fields.get("Maintainer"), "homepage": fields.get("Homepage"), "summary": summary.strip(),
+            "description": body.strip() or None,
+            "installedSizeBytes": installed_kib * 1024 if installed_kib is not None else None,
+            "downloadSizeBytes": _int(fields.get("Size")),
+            "depends": [item.strip() for item in fields.get("Depends", "").split(",") if item.strip()]}
+
+
+def parse_copyright_licences(text: str) -> List[str]:
+    """The License: names of a machine-readable debian/copyright file (DEP-5), once each; [] for free-form files."""
+    if not re.match(r"^Format:", text.lstrip()):
+        return []
+    found: List[str] = []
+    for line in text.splitlines():
+        if line.startswith("License:"):
+            name = line.split(":", 1)[1].strip()
+            if name and name not in found:
+                found.append(name)
+    return found
+
+
+_SIZE_UNITS = {"bytes": 1, "b": 1, "kb": 1000, "mb": 1000 ** 2, "gb": 1000 ** 3, "kib": 1024, "mib": 1024 ** 2, "gib": 1024 ** 3,
+               "k": 1000, "m": 1000 ** 2, "g": 1000 ** 3}
+
+
+def parse_human_size(value: Optional[str]) -> Optional[int]:
+    """"412.3 MB", "412,3 MB" or "330MB" -> bytes (flatpak and snap print decimal units)."""
+    match = re.fullmatch(r"\s*([\d.,]+)\s*([A-Za-z]+)\s*", value or "")
+    if not match or match.group(2).lower() not in _SIZE_UNITS:
+        return None
+    try:
+        number = float(match.group(1).replace(" ", "").replace(",", "."))
+    except ValueError:
+        return None
+    return int(number * _SIZE_UNITS[match.group(2).lower()])
+
+
+_FLATPAK_INFO_KEYS = ("ID", "Ref", "Arch", "Branch", "Version", "License", "Origin", "Collection", "Installation", "Installed",
+                      "Download", "Runtime", "Sdk", "Commit", "Date", "Subject", "Parent", "Alt-id", "End-of-life",
+                      "End-of-life-rebase")
+
+
+def parse_flatpak_info(text: str) -> Optional[dict]:
+    """`flatpak info` and `flatpak remote-info`: a "Name - summary" line, then "Key: value" lines."""
+    fields: Dict[str, str] = {}
+    title = None
+    for line in text.splitlines():
+        match = re.match(r"^\s*([A-Za-z][A-Za-z-]*):\s+(.*)$", line)
+        if match and match.group(1) in _FLATPAK_INFO_KEYS:
+            fields.setdefault(match.group(1), match.group(2).strip())
+        elif line.strip() and title is None and not fields:
+            title = line.strip()
+    if not fields.get("ID") and not fields.get("Ref"):
+        return None
+    ref = fields.get("Ref", "")
+    app_id = fields.get("ID") or (ref.split("/")[1] if ref.count("/") >= 3 else None)
+    name, _, summary = (title or "").partition(" - ")
+    return {"id": app_id, "ref": ref or None, "name": name.strip() or None, "summary": summary.strip() or None,
+            "version": fields.get("Version"), "branch": fields.get("Branch"), "arch": fields.get("Arch"),
+            "license": fields.get("License"), "origin": fields.get("Origin"), "collection": fields.get("Collection"),
+            "installation": fields.get("Installation"), "runtime": fields.get("Runtime"), "sdk": fields.get("Sdk"),
+            "installedSizeBytes": parse_human_size(fields.get("Installed")),
+            "downloadSizeBytes": parse_human_size(fields.get("Download")),
+            "date": fields.get("Date"), "endOfLife": fields.get("End-of-life")}
+
+
+_BROAD_FILESYSTEMS = ("host", "host-os", "host-etc", "home", "~")
+
+
+def parse_flatpak_permissions(text: str) -> dict:
+    """`flatpak info --show-permissions`, or the metadata `flatpak remote-info --show-metadata` prints (a GKeyFile)."""
+    out: dict = {"shared": [], "sockets": [], "devices": [], "features": [], "filesystems": [], "persistent": [],
+                 "sessionBus": {}, "systemBus": {}, "environment": {}}
+    group = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            group = line[1:-1]
+            continue
+        key, sep, value = line.partition("=")
+        if not sep:
+            continue
+        key, value = key.strip(), value.strip()
+        if group == "Context" and key in ("shared", "sockets", "devices", "features", "filesystems", "persistent"):
+            out[key] = [item for item in value.split(";") if item]
+        elif group == "Session Bus Policy":
+            out["sessionBus"][key] = value
+        elif group == "System Bus Policy":
+            out["systemBus"][key] = value
+        elif group == "Environment":
+            out["environment"][key] = value
+    out["broad"] = flatpak_permissions_broad(out)
+    out["summary"] = flatpak_permission_words(out)
+    return out
+
+
+def flatpak_permissions_broad(perms: dict) -> bool:
+    """More than the app's own sandbox: host or home files, every device, a whole bus, or a way out of the sandbox."""
+    files = [item.partition(":")[0] for item in perms.get("filesystems", [])]
+    return any(name in _BROAD_FILESYSTEMS for name in files) or "all" in perms.get("devices", []) \
+        or any(item in ("session-bus", "system-bus") for item in perms.get("sockets", [])) \
+        or perms.get("sessionBus", {}).get("org.freedesktop.Flatpak") == "talk"
+
+
+_SOCKET_WORDS = {"x11": "Shows windows through X11, where it can see other X11 apps' input.", "fallback-x11": "Uses X11 when Wayland isn't there.",
+                 "wayland": "Shows windows through Wayland.", "pulseaudio": "Plays and records sound.", "cups": "Prints.",
+                 "pcsc": "Uses smart cards.", "gpg-agent": "Uses your GnuPG agent."}
+_DEVICE_WORDS = {"dri": "Uses the graphics card.", "kvm": "Can run virtual machines (KVM).", "shm": "Uses shared memory.",
+                 "input": "Reads input devices directly."}
+_FILE_WORDS = {"host": "all your files and most of the system", "host-os": "the system's programs and libraries",
+               "host-etc": "the system's configuration (/etc)", "home": "your whole home folder", "~": "your whole home folder"}
+
+
+def flatpak_permission_words(perms: dict) -> List[str]:
+    """Each permission in plain words, the ones that reach furthest first."""
+    broad: List[str] = []
+    words: List[str] = []
+    for item in perms.get("filesystems", []):
+        name, _, mode = item.partition(":")
+        verb = "read" if mode == "ro" else "read and change"
+        if name in _FILE_WORDS:
+            broad.append(f"Can {verb} {_FILE_WORDS[name]}.")
+        elif not name.startswith("!"):
+            words.append(f"Can {verb} {name}.")
+    for device in perms.get("devices", []):
+        if device == "all":
+            broad.append("Can use every device (cameras, USB, game controllers and more).")
+        else:
+            words.append(_DEVICE_WORDS.get(device, f"Uses the device {device}."))
+    for name in perms.get("sockets", []):
+        if name in ("session-bus", "system-bus"):
+            broad.append(f"Can talk to every service on the {name.split('-')[0]} bus.")
+        elif name == "ssh-auth":
+            broad.append("Can use your SSH keys through ssh-agent.")
+        else:
+            words.append(_SOCKET_WORDS.get(name, f"Uses {name}."))
+    if "network" in perms.get("shared", []):
+        words.append("Uses the network.")
+    if perms.get("sessionBus", {}).get("org.freedesktop.Flatpak") == "talk":
+        broad.append("Can start commands outside its sandbox (org.freedesktop.Flatpak).")
+    for name, policy in sorted(perms.get("systemBus", {}).items()):
+        if policy in ("talk", "own"):
+            broad.append(f"Can {policy} to {name} on the system bus.")
+    return broad + words
+
+
+def parse_flatpak_remotes(text: str) -> Dict[str, str]:
+    """`flatpak remotes --columns=name,url`: remote name -> URL."""
+    out: Dict[str, str] = {}
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and re.fullmatch(r"[A-Za-z0-9._-]+", parts[0].strip()):
+            out[parts[0].strip()] = parts[1].strip()
+    return out
+
+
+def flatpak_remote_problem(remote: str, remotes: Dict[str, str]) -> Optional[str]:
+    """Why this remote isn't a verified source, or None. `remotes` is what the system has configured (name -> URL)."""
+    expected = VERIFIED_FLATPAK_REMOTES.get(remote)
+    if expected is None:
+        return f"The Flatpak remote {remote!r} isn't a verified source (only Flathub is)."
+    configured = remotes.get(remote)
+    if configured is not None and configured.rstrip("/") != expected.rstrip("/"):
+        return f"The Flatpak remote {remote!r} on this computer points to {configured}, not {expected}; HANNAH won't install from it."
+    return None
+
+
+def parse_snap_info(text: str) -> Optional[dict]:
+    """`snap info NAME`: its top-level "key: value" lines (the channel and description blocks are skipped)."""
+    fields: Dict[str, str] = {}
+    for line in text.splitlines():
+        if not line or line[0] in (" ", "\t"):
+            continue
+        key, sep, value = line.partition(":")
+        if sep and re.fullmatch(r"[a-z-]+", key):
+            fields.setdefault(key, value.strip())
+    if not fields.get("name"):
+        return None
+    raw_publisher = re.sub(r"\s*\(.*\)$", "", fields.get("publisher", "")).replace("✓", "**").replace("✪", "*")
+    publisher, validation = _publisher(raw_publisher)
+    match = re.match(r"^(\S+)\s+\((\d+)\)\s+(\S+)", fields.get("installed", ""))
+    return {"id": fields["name"], "summary": fields.get("summary"), "publisher": publisher or None,
+            "publisherValidation": validation, "license": None if fields.get("license") in (None, "", "unset") else fields["license"],
+            "storeUrl": fields.get("store-url"), "contact": fields.get("contact"),
+            "version": match.group(1) if match else None, "revision": match.group(2) if match else None,
+            "installedSizeBytes": parse_human_size(match.group(3)) if match else None,
+            "tracking": fields.get("tracking"), "installed": bool(match)}

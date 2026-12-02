@@ -198,6 +198,198 @@ class ServiceTest(unittest.TestCase):
             table["memory.export"](ctx, {})
         self.assertEqual(caught.exception.code, "not-authorized")
 
+    def test_apps_methods_over_the_socket(self):
+        with rpc.Client(self.path) as client:
+            with self.assertRaises(rpc.RpcError) as caught:
+                client.call("apps.info", {"source": "apt", "id": "vlc; reboot"})
+            self.assertEqual(caught.exception.code, "invalid-params")
+            with self.assertRaises(rpc.RpcError) as caught:
+                client.call("apps.search", {"query": "-o APT::x"})
+            self.assertEqual(caught.exception.code, "invalid-params")
+            with self.assertRaises(rpc.RpcError) as caught:
+                client.call("apps.plan", {"op": "launch", "desktop_id": "vlc.desktop", "exec": "/bin/sh"})
+            self.assertEqual(caught.exception.code, "invalid-params")
+            self.assertEqual(client.call("apps.info", {"source": "deb", "id": "vlc"}), {"ok": True})   # the fake broker's answer
+            self.assertEqual(self.env.broker.runs[-1]["params"], {"source": "apt", "id": "vlc"})
+            plan = client.call("apps.plan", {"op": "launch", "desktop_id": "vlc.desktop"})
+            self.assertEqual(plan["status"], "proposed")
+            self.assertEqual(self.env.launcher.spawned, [])
+
+
+def _info(source, package_id, responses, tools):
+    from _util import recording
+    from hannah_os.apps.info import package_info
+    with recording(responses, tools=tools):
+        return package_info(source, package_id, desktop_dirs=[], home="/nonexistent", dpkg_info="/nonexistent")
+
+
+def _fixture(name):
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+class AppsPlanTest(unittest.TestCase):
+    """Install, remove and open: the plan shows the source and permissions, and nothing runs before approval."""
+
+    def setUp(self):
+        from hannah_os.apps import sources
+        gimp = _info("flatpak", "org.gimp.GIMP", {tuple(sources.FLATPAK_REMOTES): (0, _fixture("flatpak-info-remotes.txt")),
+                                                  ("flatpak", "info", "org.gimp.GIMP"): (0, _fixture("flatpak-info-gimp.txt")),
+                                                  ("flatpak", "info", "--show-permissions"): (0, _fixture("flatpak-info-permissions-gimp.txt"))},
+                     {"flatpak"})
+        obs = _info("apt", "obs-studio", {("apt-cache", "policy"): (0, _fixture("apt-cache-show-policy-ppa.txt")),
+                                          ("apt-cache", "show"): (100, "", "E: none")}, {"apt-cache"})
+        self.infos = {"org.gimp.GIMP": gimp, "obs-studio": obs}
+        self.env = Env({"apps.info": lambda p: self.infos.get(p["id"], {"error": "unknown"}),
+                        "apps.list": {"deb": [], "snap": [], "flatpak": [{"source": "flatpak", "id": "org.gimp.GIMP", "name": "GIMP"}],
+                                      "desktop": [{"id": "org.gimp.GIMP.desktop", "name": "GNU Image Manipulation Program",
+                                                   "source": "flatpak", "package": "org.gimp.GIMP"},
+                                                  {"id": "vlc.desktop", "name": "VLC media player", "source": "deb", "package": "vlc"}]}})
+        self.ai = self.env.intelligence
+
+    def tearDown(self):
+        self.env.close()
+
+    def test_install_step_carries_source_and_flatpak_permissions(self):
+        plan = self.ai.ask("install org.gimp.GIMP from flatpak")
+        step = plan["steps"][0]
+        self.assertEqual((step["action"], step["params"]), ("apps.install", {"source": "flatpak", "id": "org.gimp.GIMP"}))
+        self.assertEqual(step["status"], "proposed")
+        self.assertTrue(step["needsApproval"])
+        package = step["package"]
+        self.assertEqual((package["source"], package["origin"], package["verified"]), ("flatpak", "flathub", True))
+        self.assertTrue(package["broadPermissions"])
+        self.assertIn("Can read and change all your files and most of the system.", package["permissions"])
+        self.assertIn("Source: flatpak, flathub (verified).", step["why"])
+        self.assertIn("Permissions: Can read and change all your files", step["why"])
+        self.assertEqual(self.env.broker.ran(), ["apps.info"])            # looked, changed nothing
+        self.assertEqual([i["action"] for i in plan["inspected"]], ["apps.info"])
+
+    def test_install_from_an_unverified_source_is_refused_before_approval(self):
+        plan = self.ai.plan_app("install", {"source": "apt", "id": "obs-studio"})
+        step = plan["steps"][0]
+        self.assertEqual(step["status"], "refused")
+        self.assertIn("PPA", step["error"]["message"])
+        self.assertFalse(step["package"]["verified"])
+        self.assertFalse(plan["approvable"])
+        self.assertNotIn("apps.install", self.env.broker.ran())
+
+    def test_remove_from_the_apps_screen_and_from_words(self):
+        plan = self.ai.plan_app("remove", {"source": "flatpak", "id": "org.gimp.GIMP"})
+        self.assertEqual(plan["steps"][0]["package"]["origin"], "flathub")
+        self.assertEqual(plan["source"], "app")
+        final = self.ai.approve(plan["id"], plan["hash"])
+        self.assertEqual(final["steps"][0]["status"], "done")
+        self.assertIn("apps.remove", self.env.broker.ran())
+        worded = self.ai.ask("uninstall the GNU Image Manipulation Program")
+        self.assertEqual(worded["steps"][0]["params"], {"source": "flatpak", "id": "org.gimp.GIMP"})
+
+    def test_plan_app_rejects_injected_parameters(self):
+        for op, params in (("install", {"source": "apt", "id": "vlc; reboot"}), ("install", {"source": "pip", "id": "x"}),
+                           ("install", {"source": "apt", "id": "vlc", "remote": "ppa"}), ("launch", {"desktop_id": "../x.desktop"}),
+                           ("launch", {"desktop_id": "vlc.desktop", "exec": "sh"}), ("update", {"source": "pip"}), ("shell", {})):
+            with self.assertRaises(rpc.RpcError, msg=(op, params)):
+                self.ai.plan_app(op, params)
+        self.assertEqual(self.env.broker.runs, [])
+
+    def test_launch_is_approved_then_run_in_the_session_not_by_the_broker(self):
+        plan = self.ai.plan_app("launch", {"desktop_id": "org.gimp.GIMP.desktop"})
+        step = plan["steps"][0]
+        self.assertEqual((step["risk"], step["status"]), ("user", "proposed"))
+        self.assertTrue(step["decision"]["needsConfirmation"])
+        self.assertIn("not the broker", step["decision"]["reason"])
+        self.assertEqual(self.env.launcher.spawned, [])                   # nothing before approval
+        final = self.ai.approve(plan["id"], plan["hash"])
+        self.assertEqual(final["steps"][0]["status"], "done")
+        self.assertEqual([s["argv"] for s in self.env.launcher.spawned], [["flatpak", "run", "org.gimp.GIMP"]])
+        self.assertNotIn("apps.launch", self.env.broker.ran())
+        from hannah_os.audit import AuditLog
+        records = AuditLog(self.env.launcher.audit_path, recover=False).tail()
+        self.assertEqual(records[-1]["plan_hash"], plan["hash"])
+        self.assertEqual(records[-1]["request_id"], f"{plan['id']}:0")
+
+    def test_launch_refuses_an_unknown_id(self):
+        plan = self.ai.plan_app("launch", {"desktop_id": "not-installed.desktop"})
+        self.assertEqual(plan["steps"][0]["status"], "refused")
+        self.assertIn("No installed application", plan["steps"][0]["error"]["message"])
+        self.assertFalse(plan["approvable"])
+        with self.assertRaises(rpc.RpcError):
+            self.ai.approve(plan["id"], plan["hash"])
+        self.assertEqual(self.env.launcher.spawned, [])
+
+    def test_open_app_in_words(self):
+        plan = self.ai.ask("open vlc")
+        self.assertEqual((plan["steps"][0]["action"], plan["steps"][0]["params"]), ("apps.launch", {"desktop_id": "vlc.desktop"}))
+        nothing = self.ai.ask("open photoshop")
+        self.assertEqual(nothing["steps"], [])
+        self.assertIn("No app you can open", " ".join(nothing["notes"]))
+
+    def test_permissions_question_is_answered_from_apps_info(self):
+        plan = self.ai.ask("what permissions does gimp have?")
+        self.assertEqual(plan["status"], "done")
+        self.assertEqual([i["action"] for i in plan["inspected"]], ["apps.list", "apps.info"])
+        self.assertIn("all your files", plan["answer"])
+        self.assertIn("flathub (verified)", plan["answer"])
+        self.assertEqual(plan["steps"], [])
+
+
+class ReservedMethodsTest(unittest.TestCase):
+    def setUp(self):
+        self.env = Env({})
+        self.ctx = rpc.Context(peer=rpc.PeerCredentials(os.getuid(), os.getgid(), os.getpid()), server=None)
+
+    def tearDown(self):
+        self.env.close()
+
+    def test_absent_modules_answer_not_available(self):
+        from hannah_os.intelligence import server
+        missing = lambda name: (_ for _ in ()).throw(ModuleNotFoundError(f"No module named {name!r}", name=name))
+        for method in server.RESERVED:
+            params = {"search.query": {"text": "notes"}, "assistant.pause": {"paused": True},
+                      "context.set": {"enabled": False}}.get(method, {})
+            with self.assertRaises(rpc.RpcError) as caught:
+                server.reserved_call(method, params, os.getuid(), importer=missing)
+            self.assertEqual(caught.exception.code, "not-available", method)
+        self.assertIn("not-available", api.ERROR_CODES)
+
+    def test_thin_calls_check_params_and_pass_the_uid(self):
+        import types
+        from hannah_os.intelligence import server
+        seen = []
+        module = types.SimpleNamespace(query=lambda text, kinds, limit, uid: seen.append((text, kinds, limit, uid)) or {"results": []},
+                                       set=lambda **kw: seen.append(kw) or kw)
+        self.assertEqual(server.reserved_call("search.query", {"text": "rover", "kinds": ["files"]}, 1000, importer=lambda n: module),
+                         {"results": []})
+        self.assertEqual(seen[0], ("rover", ["files"], 20, 1000))
+        server.reserved_call("context.set", {"enabled": True}, 1000, importer=lambda n: module)
+        self.assertEqual(seen[1], {"enabled": True, "uid": 1000})
+        for method, params in (("search.query", {"text": ""}), ("search.query", {"text": "x", "uid": 0}),
+                               ("context.set", {"enabled": "yes"}), ("search.query", {"text": "x", "kinds": ["../etc"]})):
+            with self.assertRaises(rpc.RpcError) as caught:
+                server.reserved_call(method, params, 1000, importer=lambda n: module)
+            self.assertEqual(caught.exception.code, "invalid-params", (method, params))
+
+    def test_memory_methods_need_the_memory_to_have_them(self):
+        class Plain:   # a memory store without the P07 methods
+            pass
+        table = handlers(self.env.intelligence, Plain())
+        for method, params in (("memory.kinds", {}), ("memory.update", {"id": 3, "text": "x"}),
+                               ("memory.set_kind_enabled", {"kind": "activity", "enabled": False})):
+            with self.assertRaises(rpc.RpcError) as caught:
+                table[method](self.ctx, params)
+            self.assertEqual(caught.exception.code, "not-available", method)
+        calls = []
+
+        class WithKinds:
+            def set_kind_enabled(self, kind, enabled):
+                calls.append((kind, enabled))
+                return {"kind": kind, "enabled": enabled}
+        table = handlers(self.env.intelligence, WithKinds())
+        self.assertEqual(table["memory.set_kind_enabled"](self.ctx, {"kind": "activity", "enabled": False}), {"kind": "activity", "enabled": False})
+        with self.assertRaises(rpc.RpcError):
+            table["memory.set_kind_enabled"](self.ctx, {"kind": "activity"})
+        self.assertEqual(calls, [("activity", False)])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,20 @@
+
+GNU Image Manipulation Program - Create images and edit photographs
+
+          ID: org.gimp.GIMP
+         Ref: app/org.gimp.GIMP/x86_64/stable
+        Arch: x86_64
+      Branch: stable
+     Version: 3.0.6
+     License: GPL-3.0+ AND LGPL-3.0+
+      Origin: flathub
+  Collection: org.flathub.Stable
+Installation: system
+   Installed: 412.3 MB
+     Runtime: org.gnome.Platform/x86_64/48
+         Sdk: org.gnome.Sdk/x86_64/48
+
+      Commit: 6c1d8d3f1e2a4b5c6d7e8f90a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0
+      Parent: 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b
+     Subject: Update GIMP to 3.0.6 (4d1e2a3b)
+        Date: 2025-10-07 09:12:44 +0000

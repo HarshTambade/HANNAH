@@ -1,0 +1,27 @@
+Package: vlc
+Architecture: amd64
+Version: 3.0.21-8build1
+Priority: optional
+Section: universe/video
+Origin: Ubuntu
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Original-Maintainer: Debian Multimedia Maintainers <debian-multimedia@lists.debian.org>
+Bugs: https://bugs.launchpad.net/ubuntu/+filebug
+Installed-Size: 160
+Depends: vlc-bin (= 3.0.21-8build1), vlc-plugin-base (= 3.0.21-8build1), vlc-plugin-qt (= 3.0.21-8build1), vlc-plugin-video-output (= 3.0.21-8build1)
+Recommends: vlc-l10n (= 3.0.21-8build1), vlc-plugin-access-extra (= 3.0.21-8build1), vlc-plugin-notify (= 3.0.21-8build1)
+Filename: pool/universe/v/vlc/vlc_3.0.21-8build1_amd64.deb
+Size: 15384
+MD5sum: 3a1f0b2c4d5e6f708192a3b4c5d6e7f8
+SHA1: 0a1b2c3d4e5f60718293a4b5c6d7e8f901234567
+SHA256: 1f2e3d4c5b6a79880f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a6978
+Homepage: https://www.videolan.org/vlc/
+Description: multimedia player and streamer
+ VLC is the VideoLAN project's media player. It plays MPEG, MPEG-2, MPEG-4,
+ DivX, MOV, WMV, QuickTime, WebM, FLAC, MP3, Ogg/Vorbis files, DVDs, VCDs,
+ podcasts, and multimedia streams from various network sources.
+ .
+ This package is a metapackage.
+Description-md5: 9b54e5c6b4c3fba1ad9e46ca1b0b3ba4
+Task: ubuntustudio-video
+
