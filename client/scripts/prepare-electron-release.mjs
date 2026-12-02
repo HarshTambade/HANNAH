@@ -27,11 +27,17 @@ electronPackage.devDependencies = {
 };
 // Build-tool security fixes the packager's own dependency ranges don't pick up yet.
 // minimatch < 11.0.1 (GHSA-g3hv-75wg-m249) comes in through @electron/universal and
-// app-builder-lib at 9.x and 10.x; 11.x keeps the same named `minimatch` export.
+// app-builder-lib at 9.x and 10.x; 11.x keeps the same named `minimatch` export, and
+// 11.0.10 fixes the 11.0.0-11.0.7 advisories. tar before 8.0.2 has high advisories with
+// no fixed 7.x (app-builder-lib and node-gyp still ask for ^7); 8.x keeps tar.extract.
 electronPackage.overrides = {
   ...electronPackage.overrides,
-  "minimatch@^9.0.0": "^11.0.9",
-  "minimatch@^10.0.0": "^11.0.9",
+  "minimatch@^9.0.0": "^11.0.10",
+  "minimatch@^10.0.0": "^11.0.10",
+  "minimatch@^11.0.0": "^11.0.10",
+  tar: "^8.0.5",
+  // cross-spawn before 7.1.0 (GHSA-ghv9-86vm-4v8m), as in the root and client manifests.
+  "cross-spawn@^7.0.0": "^7.1.0",
 };
 electronPackage.homepage = "https://hannah.app";
 electronPackage.author = "HANNAH contributors";
