@@ -146,7 +146,7 @@ const defaultReaders: Required<DeviceReaders> = {
   notes: () => MemoryService.list(),
 };
 
-/** Projects, saved chats, the open chat and notes (saved memories) already on this device. Sensitive notes are left out. */
+/** Projects, saved chats, the open chat and notes (saved memories) already on this device. Sensitive notes, and projects or chats whose name looks like a secret, are left out. */
 export function deviceSource(readers: DeviceReaders = {}): SearchSource {
   const read = { ...defaultReaders, ...readers };
   return {
@@ -157,11 +157,12 @@ export function deviceSource(readers: DeviceReaders = {}): SearchSource {
       // Matched on the full text; the excerpt shown is cut around the match.
       const has = (...texts: string[]) => matches({ title: texts.join(" ") }, query);
       for (const project of read.projects()) {
-        if (!has(project.name, project.instructions)) continue;
+        // A name that looks like a credential is never shown.
+        if (secretIn(project.name || "") || !has(project.name, project.instructions)) continue;
         hits.push({ kind: "project", id: project.id, title: project.name, snippet: excerpt(project.instructions, query), target: { type: "navigate", screen: "conversation", id: project.id } });
       }
       for (const chat of read.projectChats()) {
-        if (!has(chat.title || "")) continue;
+        if (secretIn(chat.title || "") || !has(chat.title || "")) continue;
         hits.push({ kind: "chat", id: chat.id, title: chat.title || "Saved chat", snippet: "Saved chat in a project", target: { type: "navigate", screen: "conversation", id: chat.id } });
       }
       read.chat().forEach((message, index) => {

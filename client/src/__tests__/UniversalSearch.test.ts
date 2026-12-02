@@ -7,7 +7,9 @@ vi.mock("../services/api", () => ({
 }));
 
 import { KIND_ORDER, UniversalSearch, excerpt, matches, runSearch, titleRank, type DeviceReaders, type SearchSource } from "../services/UniversalSearch";
-import { isPaletteShortcut } from "../components/SearchPalette";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SearchPaletteView, isPaletteShortcut, paletteKeyAction, paletteStatus, trapTabIndex } from "../components/SearchPalette";
 
 const emptyDevice: DeviceReaders = { projects: () => [], projectChats: () => [], chat: () => [], notes: () => [] };
 
@@ -139,6 +141,20 @@ describe("failure isolation", () => {
     expect(outcome.groups.map((group) => [group.kind, group.status])).toEqual([["setting", "ok"], ["action", "unavailable"], ["note", "unavailable"]]);
   });
 
+  it("leaves out projects and chats whose name looks like a secret", async () => {
+    const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const outcome = await UniversalSearch.search("ghp", {
+      isSignedIn: () => false,
+      readers: {
+        ...emptyDevice,
+        projects: () => [{ id: "p1", name: `Deploy ${token}`, instructions: "" }],
+        projectChats: () => [{ id: "c1", projectId: "p1", title: `Token ${token}` }],
+      },
+    });
+    expect(JSON.stringify(outcome)).not.toContain(token);
+    expect(outcome.groups.some((group) => group.kind === "project" || group.kind === "chat")).toBe(false);
+  });
+
   it("a device store that throws doesn't hide screens", async () => {
     const outcome = await UniversalSearch.search("skill", { isSignedIn: () => false, readers: { ...emptyDevice, notes: () => { throw new Error("blocked"); } } });
     expect(outcome.groups.find((group) => group.kind === "screen")?.status).toBe("ok");
@@ -176,5 +192,91 @@ describe("palette shortcut", () => {
     expect(isPaletteShortcut(key({}))).toBe(false);
     expect(isPaletteShortcut(key({ ctrlKey: true, shiftKey: true }))).toBe(false);
     expect(isPaletteShortcut(key({ ctrlKey: true, key: "j" }))).toBe(false);
+  });
+});
+
+describe("palette keyboard", () => {
+  const state = { activeIndex: 0, count: 4, query: "rep" };
+  it("arrows wrap, Page keys clamp, Enter chooses the active result, Escape closes", () => {
+    expect(paletteKeyAction({ ...state, key: "ArrowDown" })).toEqual({ type: "move", to: 1 });
+    expect(paletteKeyAction({ ...state, key: "ArrowUp" })).toEqual({ type: "move", to: 3 });
+    expect(paletteKeyAction({ ...state, activeIndex: 3, key: "ArrowDown" })).toEqual({ type: "move", to: 0 });
+    expect(paletteKeyAction({ ...state, key: "PageDown" })).toEqual({ type: "move", to: 3 });
+    expect(paletteKeyAction({ ...state, activeIndex: 2, key: "PageUp" })).toEqual({ type: "move", to: 0 });
+    expect(paletteKeyAction({ ...state, activeIndex: 2, key: "Enter" })).toEqual({ type: "choose", index: 2 });
+    expect(paletteKeyAction({ ...state, key: "Escape" })).toEqual({ type: "close" });
+  });
+
+  it("Home/End move the active result only with an empty box or Ctrl; otherwise the caret moves", () => {
+    expect(paletteKeyAction({ ...state, key: "Home" })).toBeNull();
+    expect(paletteKeyAction({ ...state, key: "End", ctrlKey: true })).toEqual({ type: "move", to: 3 });
+    expect(paletteKeyAction({ ...state, activeIndex: 2, query: "", key: "Home" })).toEqual({ type: "move", to: 0 });
+  });
+
+  it("with no results, Enter and arrows do nothing and other keys reach the input", () => {
+    const none = { activeIndex: -1, count: 0, query: "zz" };
+    expect(paletteKeyAction({ ...none, key: "Enter" })).toEqual({ type: "none" });
+    expect(paletteKeyAction({ ...none, key: "ArrowDown" })).toEqual({ type: "none" });
+    expect(paletteKeyAction({ ...none, key: "a" })).toBeNull();
+    expect(paletteKeyAction({ ...none, key: "Tab" })).toBeNull();
+  });
+
+  it("Tab and Shift+Tab cycle inside the dialog", () => {
+    // Order: [search box, Close].
+    expect(trapTabIndex(0, 2, false)).toBe(1);
+    expect(trapTabIndex(1, 2, false)).toBe(0);
+    expect(trapTabIndex(0, 2, true)).toBe(1);
+    expect(trapTabIndex(1, 2, true)).toBe(0);
+    expect(trapTabIndex(-1, 2, false)).toBe(0);
+    expect(trapTabIndex(-1, 2, true)).toBe(1);
+    expect(trapTabIndex(-1, 0, false)).toBe(-1);
+  });
+});
+
+describe("palette markup", () => {
+  const outcome = {
+    query: "report",
+    groups: [
+      { kind: "screen" as const, label: "Screens", status: "ok" as const, results: [
+        { kind: "screen" as const, id: "skills", title: "Skill Library", source: "screens", rank: 1, target: { type: "navigate" as const, screen: "skills" as const } },
+      ] },
+      { kind: "action" as const, label: "HANNAH actions", status: "ok" as const, results: [
+        { kind: "action" as const, id: "a1", title: "Generate a report", source: "hannah-os", rank: 1, target: { type: "ask" as const, prompt: "Generate a report" } },
+      ] },
+      { kind: "task" as const, label: "Tasks", status: "unavailable" as const, results: [] },
+    ],
+  };
+  const render = (activeIndex: number) => renderToStaticMarkup(createElement(SearchPaletteView, {
+    baseId: "p", query: "report", outcome, activeIndex, status: paletteStatus("report", false, outcome),
+    onQueryChange: () => {}, onActivate: () => {}, onChoose: () => {}, onClose: () => {},
+  }));
+
+  it("is a modal dialog with a combobox pointing at the active option", () => {
+    const html = render(1);
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toMatch(/role="combobox"[^>]*aria-expanded="true"[^>]*aria-controls="p-list"/);
+    expect(html).toContain('aria-activedescendant="p-opt-1"');
+    expect(html).toMatch(/id="p-opt-1" role="option" aria-selected="true"/);
+    expect(html).toMatch(/id="p-opt-0" role="option" aria-selected="false"/);
+    expect(html).toContain("nothing runs until you approve");
+  });
+
+  it("marks an unavailable group and announces it in the live region", () => {
+    const html = render(0);
+    expect(html).toMatch(/Tasks<\/span><span[^>]*>unavailable<\/span>/);
+    expect(html).toMatch(/aria-live="polite"[^>]*>2 results; Tasks unavailable\.</);
+    expect(paletteStatus("zz", false, { query: "zz", groups: [outcome.groups[2]] })).toBe("No results. Tasks unavailable.");
+    expect(paletteStatus("", false, outcome)).toMatch(/^Type to search/);
+    expect(paletteStatus("zz", true, outcome)).toBe("Searching…");
+  });
+
+  it("with no active option, the combobox names none", () => {
+    const html = renderToStaticMarkup(createElement(SearchPaletteView, {
+      baseId: "p", query: "", outcome: { query: "", groups: [] }, activeIndex: -1, status: "",
+      onQueryChange: () => {}, onActivate: () => {}, onChoose: () => {}, onClose: () => {},
+    }));
+    expect(html).not.toContain("aria-activedescendant");
+    expect(html).toContain('aria-expanded="false"');
   });
 });

@@ -3,14 +3,17 @@
  * app. One query searches screens, settings, this device and, when signed in,
  * the account (services/UniversalSearch.ts), with results grouped by kind.
  *
- * It's a combobox over a listbox: arrows, Home/End and Page keys move the
- * active result, Enter opens it, Escape closes and puts focus back. Opening a
+ * It's a combobox over a listbox: arrows and Page keys move the active result,
+ * Home/End do too when the box is empty or with Ctrl held (otherwise they move
+ * the text caret), Enter opens it, Escape closes and puts focus back. Tab and
+ * Shift+Tab cycle between the search box and the Close button and never leave
+ * the dialog. Opening a
  * result only navigates; a HANNAH action is handed to the Ask flow prefilled,
  * where its plan is shown and approved. The palette never runs anything.
  *
  * Mount it once (AppShell/App) with the navigation and Ask handlers.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { Search, X } from "lucide-react";
 import type { AppScreen } from "../routes";
 import { UniversalSearch, type HannahActionSearch, type SearchOutcome, type SearchResult, type SettingsEntry } from "../services/UniversalSearch";
@@ -37,6 +40,46 @@ export function isPaletteShortcut(event: Pick<KeyboardEvent, "key" | "ctrlKey" |
   return event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey;
 }
 
+export type PaletteKeyState = { key: string; ctrlKey?: boolean; activeIndex: number; count: number; query: string };
+/**
+ * What a key in the search box does: move the active result to an index,
+ * open the active result, close, or nothing (let the input handle it).
+ */
+export type PaletteKeyAction = { type: "move"; to: number } | { type: "choose"; index: number } | { type: "close" } | { type: "none" } | null;
+
+export function paletteKeyAction({ key, ctrlKey = false, activeIndex, count, query }: PaletteKeyState): PaletteKeyAction {
+  const last = count - 1;
+  const move = (to: number): PaletteKeyAction => (last >= 0 ? { type: "move", to: Math.max(0, Math.min(last, to)) } : { type: "none" });
+  switch (key) {
+    case "ArrowDown": return move(activeIndex >= last ? 0 : activeIndex + 1);
+    case "ArrowUp": return move(activeIndex <= 0 ? last : activeIndex - 1);
+    case "Home": return ctrlKey || !query ? move(0) : null;
+    case "End": return ctrlKey || !query ? move(last) : null;
+    case "PageDown": return move(activeIndex + 5);
+    case "PageUp": return move(activeIndex - 5);
+    case "Enter": return activeIndex >= 0 && activeIndex <= last ? { type: "choose", index: activeIndex } : { type: "none" };
+    case "Escape": return { type: "close" };
+    default: return null;
+  }
+}
+
+/** The focus trap: the next of `count` focusable controls for Tab (or Shift+Tab), wrapping; -1 (not inside) goes to the first or last. */
+export function trapTabIndex(current: number, count: number, shift: boolean) {
+  if (count <= 0) return -1;
+  if (current < 0) return shift ? count - 1 : 0;
+  return (current + (shift ? count - 1 : 1)) % count;
+}
+
+/** The live-region line under the results. */
+export function paletteStatus(text: string, searching: boolean, outcome: SearchOutcome) {
+  const count = UniversalSearch.flatten(outcome).length;
+  const unavailable = outcome.groups.filter((group) => group.status === "unavailable").map((group) => group.label).join(", ");
+  if (!text) return "Type to search. ↑↓ to move, Enter to open, Esc to close.";
+  if (searching) return "Searching…";
+  if (count) return `${count} result${count === 1 ? "" : "s"}${unavailable ? `; ${unavailable} unavailable` : ""}.`;
+  return unavailable ? `No results. ${unavailable} unavailable.` : "No results.";
+}
+
 export function SearchPalette({ onNavigate, onAsk, settings, hannahOS, open: controlledOpen, onOpenChange }: SearchPaletteProps) {
   const [ownOpen, setOwnOpen] = useState(false);
   const open = controlledOpen ?? ownOpen;
@@ -50,10 +93,9 @@ export function SearchPalette({ onNavigate, onAsk, settings, hannahOS, open: con
   const [searching, setSearching] = useState(false);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const baseId = useId();
-  const listId = `${baseId}-list`;
-  const optionId = (index: number) => `${baseId}-opt-${index}`;
 
   // Ctrl/Cmd+K toggles the palette from anywhere.
   useEffect(() => {
@@ -128,65 +170,97 @@ export function SearchPalette({ onNavigate, onAsk, settings, hannahOS, open: con
   }, [onAsk, onNavigate, setOpen]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    const last = flat.length - 1;
-    const move = (to: number) => {
+    const action = paletteKeyAction({ key: event.key, ctrlKey: event.ctrlKey, activeIndex, count: flat.length, query });
+    if (!action) return;
+    event.preventDefault();
+    if (action.type === "move") setActive(action.to);
+    else if (action.type === "choose") choose(flat[action.index]);
+    else if (action.type === "close") setOpen(false);
+  };
+
+  // Tab and Shift+Tab cycle between the box and Close; Escape closes from either.
+  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape" && event.target !== inputRef.current) {
       event.preventDefault();
-      if (last >= 0) setActive(Math.max(0, Math.min(last, to)));
-    };
-    switch (event.key) {
-      case "ArrowDown": return move(activeIndex >= last ? 0 : activeIndex + 1);
-      case "ArrowUp": return move(activeIndex <= 0 ? last : activeIndex - 1);
-      case "Home": if (event.ctrlKey || !query) return move(0); return undefined;
-      case "End": if (event.ctrlKey || !query) return move(last); return undefined;
-      case "PageDown": return move(activeIndex + 5);
-      case "PageUp": return move(activeIndex - 5);
-      case "Enter":
-        event.preventDefault();
-        if (activeIndex >= 0) choose(flat[activeIndex]);
-        return undefined;
-      case "Escape":
-        event.preventDefault();
-        setOpen(false);
-        return undefined;
-      case "Tab":
-        // Focus stays in the palette while it's open.
-        event.preventDefault();
-        return undefined;
-      default:
-        return undefined;
+      setOpen(false);
+      return;
     }
+    if (event.key !== "Tab") return;
+    const order = [inputRef.current, closeRef.current].filter((element): element is HTMLInputElement | HTMLButtonElement => !!element);
+    const next = trapTabIndex(order.indexOf(document.activeElement as HTMLInputElement | HTMLButtonElement), order.length, event.shiftKey);
+    event.preventDefault();
+    if (next >= 0) order[next].focus();
   };
 
   if (!open) return null;
 
   const text = query.trim();
-  let index = -1;
-  const unavailable = outcome.groups.filter((group) => group.status === "unavailable");
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-start justify-center bg-slate-900/40 px-4 pt-[12vh]" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
-      <div role="dialog" aria-modal="true" aria-label="Search HANNAH" className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+    <SearchPaletteView
+      baseId={baseId}
+      query={query}
+      outcome={outcome}
+      activeIndex={activeIndex}
+      status={paletteStatus(text, searching, outcome)}
+      inputRef={inputRef}
+      closeRef={closeRef}
+      onQueryChange={setQuery}
+      onInputKeyDown={onKeyDown}
+      onDialogKeyDown={onDialogKeyDown}
+      onActivate={(index) => { if (activeIndex !== index) setActive(index); }}
+      onChoose={choose}
+      onClose={() => setOpen(false)}
+    />
+  );
+}
+
+export type SearchPaletteViewProps = {
+  baseId: string;
+  query: string;
+  outcome: SearchOutcome;
+  activeIndex: number;
+  status: string;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  closeRef?: RefObject<HTMLButtonElement | null>;
+  onQueryChange: (query: string) => void;
+  onInputKeyDown?: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
+  onDialogKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+  onActivate: (index: number) => void;
+  onChoose: (result: SearchResult) => void;
+  onClose: () => void;
+};
+
+/** The open palette's markup: a modal dialog with a combobox and a grouped listbox. No state of its own. */
+export function SearchPaletteView({ baseId, query, outcome, activeIndex, status, inputRef, closeRef, onQueryChange, onInputKeyDown, onDialogKeyDown, onActivate, onChoose, onClose }: SearchPaletteViewProps) {
+  const listId = `${baseId}-list`;
+  const optionId = (index: number) => `${baseId}-opt-${index}`;
+  const count = UniversalSearch.flatten(outcome).length;
+  let index = -1;
+  return (
+    <div className="fixed inset-0 z-[80] flex items-start justify-center bg-slate-900/40 px-4 pt-[12vh]" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label="Search HANNAH" onKeyDown={onDialogKeyDown} className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
         <div className="flex items-center gap-2 border-b border-slate-200 px-4 dark:border-slate-700">
           <Search size={16} aria-hidden="true" className="shrink-0 text-slate-400" />
           <input
             ref={inputRef}
             type="text"
             role="combobox"
-            aria-expanded={flat.length > 0}
+            aria-expanded={count > 0}
             aria-controls={listId}
             aria-autocomplete="list"
             aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
             aria-label="Search screens, settings, projects, tasks, skills, devices and more"
             placeholder="Search HANNAH…"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={onKeyDown}
+            onChange={(event) => onQueryChange(event.target.value)}
+            onKeyDown={onInputKeyDown}
             autoComplete="off"
             spellCheck={false}
             maxLength={100}
             className="min-w-0 flex-1 bg-transparent py-3.5 text-[15px] outline-none placeholder:text-slate-400"
           />
-          <button type="button" onClick={() => setOpen(false)} aria-label="Close search" className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800">
+          <button ref={closeRef} type="button" onClick={onClose} aria-label="Close search" className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800">
             <X size={16} aria-hidden="true" />
           </button>
         </div>
@@ -211,9 +285,9 @@ export function SearchPalette({ onNavigate, onAsk, settings, hannahOS, open: con
                         id={optionId(mine)}
                         role="option"
                         aria-selected={selected}
-                        onMouseMove={() => { if (activeIndex !== mine) setActive(mine); }}
+                        onMouseMove={() => onActivate(mine)}
                         onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => choose(result)}
+                        onClick={() => onChoose(result)}
                         className={`mx-1 cursor-pointer rounded-lg px-3 py-2 ${selected ? "bg-indigo-50 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-100" : ""}`}
                       >
                         <div className="truncate text-[14px]">{result.title}</div>
@@ -229,15 +303,7 @@ export function SearchPalette({ onNavigate, onAsk, settings, hannahOS, open: con
         </ul>
 
         <div aria-live="polite" className="border-t border-slate-200 px-4 py-2 text-[12px] text-slate-500 dark:border-slate-700">
-          {!text
-            ? "Type to search. ↑↓ to move, Enter to open, Esc to close."
-            : searching
-              ? "Searching…"
-              : flat.length
-                ? `${flat.length} result${flat.length === 1 ? "" : "s"}${unavailable.length ? `; ${unavailable.map((group) => group.label).join(", ")} unavailable` : ""}.`
-                : unavailable.length
-                  ? `No results. ${unavailable.map((group) => group.label).join(", ")} unavailable.`
-                  : "No results."}
+          {status}
         </div>
       </div>
     </div>
