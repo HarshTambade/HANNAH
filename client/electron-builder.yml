@@ -72,4 +72,12 @@ linux:
     - AppImage
     - deb
   category: Utility
+  # Computer control on Linux: the AT-SPI helper is a Python script run by the system's python3, so it
+  # ships outside app.asar in the resources folder (plugin.mjs finds it at resources/linux-control/).
+  # Its runtime (python3-gi, gir1.2-atspi-2.0) comes from the system or the HANNAH OS image.
+  # UNVERIFIED: no Linux build (electron-builder --linux) has been run with this entry yet; control.test.mjs
+  # checks only that the path resolves from client/electron, where prepare-electron-release.mjs copies this file.
+  extraResources:
+    - from: ../native/linux-control/hannah_atspi_control.py
+      to: linux-control/hannah_atspi_control.py
   maintainer: "HANNAH contributors <support@hannah.app>"

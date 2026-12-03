@@ -15,6 +15,7 @@ import { VoiceService } from "../services/VoiceService";
 import { SpeechService } from "../services/SpeechService";
 import { startTeammateCall, type CallState } from "../services/TeammateCall";
 import type { SpeechLanguage } from "../types";
+import { SPEECH_LANGUAGES } from "../services/voiceStyle";
 
 const button = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50";
 const primary = "inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50";
@@ -242,7 +243,7 @@ export default function TeammateChat({ bot }: { bot: Bot }) {
             <button type="button" className={button} onClick={startCall} disabled={paused || listening || Boolean(callState && callState !== "ended")} data-testid="chat-talk"><Phone size={14} /> Talk</button>
             <button type="button" className={button} onClick={() => void toggleVoice()} disabled={paused || Boolean(callState && callState !== "ended")} aria-pressed={listening}>{listening ? <MicOff size={14} /> : <Mic size={14} />} {listening ? "Stop" : "Dictate"}</button>
             <select className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs" value={language} onChange={(event) => setLanguage(event.target.value as SpeechLanguage)} aria-label="Dictation language" disabled={listening}>
-              <option value="en-US">English</option><option value="hi-IN">हिन्दी</option><option value="mr-IN">मराठी</option>
+              {SPEECH_LANGUAGES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </div>
           <button type="submit" className={primary} disabled={sending || paused || !text.trim()} data-testid="chat-send"><Send size={14} /> {taskId ? "Send instruction" : "Send"}</button>

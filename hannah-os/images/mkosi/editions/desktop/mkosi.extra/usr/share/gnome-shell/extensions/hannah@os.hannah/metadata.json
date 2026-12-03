@@ -1,0 +1,8 @@
+{
+  "uuid": "hannah@os.hannah",
+  "name": "HANNAH",
+  "description": "HANNAH in the top bar: the assistant's state, Open HANNAH, Pause assistant, a microphone-listening indicator and an opt-in 'Share active app with HANNAH' switch (off by default). Part of HANNAH OS; see hannah-os/adr/0012-desktop-alpha-shell-layer.md. Not yet run in a GNOME session.",
+  "shell-version": ["50"],
+  "url": "https://github.com/HarshTambade/HANNAH",
+  "version": 1
+}

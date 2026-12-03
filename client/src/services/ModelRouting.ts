@@ -9,7 +9,7 @@
  */
 import { apiFetch, apiHeaders, apiUrl } from "./api";
 
-export type RoutingMode = "quality" | "balanced" | "budget" | "fastest" | "private" | "custom";
+export type RoutingMode = "quality" | "balanced" | "budget" | "fastest" | "local" | "private" | "offline" | "custom";
 export type RoutingTier = "small" | "efficient" | "strong" | "frontier";
 
 export type RoutingPreferences = {
@@ -29,7 +29,9 @@ export const ROUTING_MODES: Array<{ id: RoutingMode; label: string; description:
   { id: "quality", label: "Best quality", description: "The most capable model you can use, for every message." },
   { id: "budget", label: "Budget", description: "The lowest-cost model that can still handle the message." },
   { id: "fastest", label: "Fastest", description: "The quickest measured model, then models known to be fast." },
-  { id: "private", label: "Private", description: "Only models on your own hardware or this HANNAH server. Nothing goes to a cloud AI provider." },
+  { id: "local", label: "Local only", description: "Only models running on the same machine as the HANNAH server (in the desktop app, this computer). Nothing leaves that machine, not even to your local network." },
+  { id: "private", label: "Private", description: "Only models on hardware you control: this machine, your local network or a server you declared. Nothing goes to a cloud AI provider." },
+  { id: "offline", label: "Offline", description: "Only models on the HANNAH server's own machine, and nothing that needs the internet. For a model inside the app itself, pick the browser or on-device mode." },
   { id: "custom", label: "Custom", description: "Your own provider list and quality ceiling." },
 ];
 
@@ -97,7 +99,39 @@ export type RouteEstimate = {
   source?: string | null;
 };
 
-export type RouteChoice = { providerId: string; providerLabel: string; model: string; tier: string; local: boolean; estimate: RouteEstimate };
+export type PrivacyClass = "this-device" | "self-hosted" | "cloud";
+
+export type RouteChoice = { providerId: string; providerLabel: string; model: string; tier: string; local: boolean; privacyClass?: PrivacyClass; estimate: RouteEstimate };
+
+/** One provider+model's capabilities (server/capabilities.js). null means unknown: nobody documented it. */
+export type CapabilityDescriptor = {
+  providerId: string;
+  model: string;
+  context: number | null;
+  tools: boolean | null;
+  structuredOutput: "json_schema" | "json_object" | false | null;
+  streaming: boolean | null;
+  vision: boolean | null;
+  audioIn: boolean | null;
+  latencyMs: number | null;
+  costEstimate: { inputPerMTok: number; outputPerMTok: number; basis: "verified" | "self-hosted"; verified?: string } | null;
+  local: boolean;
+  healthy: boolean | null;
+  privacy: PrivacyClass;
+  tier: string;
+  source: "catalog" | "profile" | "measured" | "unknown";
+  fieldSources?: Record<string, "catalog" | "profile" | "measured" | "unknown">;
+};
+
+export type CapabilityRow = {
+  providerId: string;
+  providerLabel: string;
+  privacy: PrivacyClass;
+  healthy: boolean | null;
+  latencyMs: number | null;
+  samples: number;
+  models: CapabilityDescriptor[];
+};
 
 export type RoutePreview = RouteChoice & {
   mode: string;
@@ -108,6 +142,8 @@ export type RoutePreview = RouteChoice & {
   alternatives: RouteChoice[];
   limitations: string[];
   privacy: "local-only" | "any";
+  boundary?: "this-device" | "self-hosted" | "any";
+  capabilities?: CapabilityDescriptor;
 };
 
 export class RoutePreviewError extends Error {
@@ -132,6 +168,26 @@ export async function previewRoute(
   const body = await response.json().catch(() => ({})) as Partial<RoutePreview> & { error?: string; code?: string };
   if (!response.ok) throw new RoutePreviewError(typeof body.error === "string" ? body.error : `Route preview failed (HTTP ${response.status}).`, body.code);
   return body as RoutePreview;
+}
+
+/** The server's capability matrix for the providers this caller may use. No model is called. */
+export async function loadCapabilityMatrix(signal?: AbortSignal): Promise<CapabilityRow[]> {
+  const response = await apiFetch(apiUrl("/api/models?view=capabilities"), { headers: apiHeaders({ Accept: "application/json" }), signal });
+  const body = await response.json().catch(() => ({})) as { matrix?: CapabilityRow[]; error?: string };
+  if (!response.ok || !Array.isArray(body.matrix)) throw new Error(typeof body.error === "string" ? body.error : `Capability matrix failed (HTTP ${response.status}).`);
+  return body.matrix;
+}
+
+/** A capability cell as text: "unknown" when nobody documented it, never a guess. */
+export function capabilityText(value: boolean | number | string | null | undefined): string {
+  if (value === null || value === undefined) return "unknown";
+  if (value === true) return "yes";
+  if (value === false) return "no";
+  if (value === "json_schema") return "JSON schema";
+  if (value === "json_object") return "JSON mode";
+  // The documented number exactly (131,072, not a rounded "128K"), so the matrix matches the source.
+  if (typeof value === "number") return value.toLocaleString("en-US");
+  return String(value);
 }
 
 /** Whether to ask before sending: only for a verified estimate at or above the user's threshold. */

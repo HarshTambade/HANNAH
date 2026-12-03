@@ -90,3 +90,54 @@ test("speak returns OpenAI audio and validates the voice", async () => {
   const visitor = await fetch(`${baseUrl}/api/voice/speak`, { method: "POST", headers: { "X-Groq-API-Key": "gsk_visitorkey0123456789abcdefgh", "Content-Type": "application/json" }, body: JSON.stringify({ text: "Hi" }) });
   assert.equal(visitor.status, 403);
 });
+
+test("transcribe language: a language code or locale, auto, or Hinglish (auto-detect plus a prompt); malformed values are refused", async () => {
+  const { transcribeLanguage, HINGLISH_PROMPT } = require("./voice");
+  assert.deepEqual(transcribeLanguage("hi"), { language: "hi", prompt: "" });
+  assert.deepEqual(transcribeLanguage(undefined), { language: "", prompt: "" });
+  assert.deepEqual(transcribeLanguage("auto"), { language: "", prompt: "" });
+  assert.deepEqual(transcribeLanguage("hinglish"), { language: "", prompt: HINGLISH_PROMPT });
+  assert.deepEqual(transcribeLanguage("hi-Latn"), { language: "", prompt: HINGLISH_PROMPT });
+  // Locales outside callers already send keep working: the 2-letter part is used, other tags mean auto (as before).
+  assert.deepEqual(transcribeLanguage("en-US"), { language: "en", prompt: "" });
+  assert.deepEqual(transcribeLanguage("hi_IN"), { language: "hi", prompt: "" });
+  assert.deepEqual(transcribeLanguage("eng"), { language: "", prompt: "" });
+  assert.deepEqual(transcribeLanguage("english"), { language: "", prompt: "" });
+  for (const bad of ["e", "en&x=1", "en;rm", "en-", ["en", "hi"]]) assert.equal(transcribeLanguage(bad), null, String(bad));
+
+  const audio = Buffer.alloc(2048, 7);
+  seen.length = 0;
+  const hinglish = await fetch(`${baseUrl}/api/voice/transcribe?language=hinglish`, { method: "POST", headers: { ...operator, "Content-Type": "audio/webm" }, body: audio });
+  const body = await hinglish.json();
+  assert.equal(hinglish.status, 200, JSON.stringify(body));
+  assert.equal(body.language, "hinglish");
+  const form = seen[0].raw.toString("utf8");
+  assert.doesNotMatch(form, /name="language"/, "no fixed language: Whisper detects it");
+  assert.ok(form.includes(`name="prompt"\r\n\r\n${HINGLISH_PROMPT}`));
+
+  seen.length = 0;
+  const locale = await fetch(`${baseUrl}/api/voice/transcribe?language=en-US`, { method: "POST", headers: { ...operator, "Content-Type": "audio/webm" }, body: audio });
+  assert.equal(locale.status, 200);
+  assert.match(seen[0].raw.toString("utf8"), /name="language"\r\n\r\nen\r\n/);
+
+  seen.length = 0;
+  const bad = await fetch(`${baseUrl}/api/voice/transcribe?language=en%3Brm`, { method: "POST", headers: { ...operator, "Content-Type": "audio/webm" }, body: audio });
+  assert.equal(bad.status, 400);
+  const twice = await fetch(`${baseUrl}/api/voice/transcribe?language=en&language=hi`, { method: "POST", headers: { ...operator, "Content-Type": "audio/webm" }, body: audio });
+  assert.equal(twice.status, 400);
+  assert.equal(seen.length, 0, "nothing reached Groq");
+});
+
+test("speak turns an emotion into the gpt-4o instruction and refuses unknown ones", async () => {
+  const { EMOTION_INSTRUCTIONS } = require("./voice");
+  seen.length = 0;
+  const response = await fetch(`${baseUrl}/api/voice/speak`, { method: "POST", headers: { ...operator, "Content-Type": "application/json" }, body: JSON.stringify({ text: "Sab theek ho jayega", voice: "coral", emotion: "concerned" }) });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-hannah-voice-emotion"), "concerned");
+  assert.equal(JSON.parse(seen[0].raw.toString()).instructions, EMOTION_INSTRUCTIONS.concerned);
+  const bad = await fetch(`${baseUrl}/api/voice/speak`, { method: "POST", headers: { ...operator, "Content-Type": "application/json" }, body: JSON.stringify({ text: "Hi", emotion: "furious" }) });
+  assert.equal(bad.status, 400);
+  const providers = await fetch(`${baseUrl}/api/voice/providers`, { headers: operator }).then((r) => r.json());
+  assert.equal(providers.tts[0].emotion, true);
+  assert.equal(providers.stt[0].hinglish, true);
+});

@@ -1,0 +1,4 @@
+printer HP_LaserJet_M404 is idle.  enabled since Tue 01 Dec 2026 09:12:33 AM UTC
+printer Office_Color now printing Office_Color-42.  enabled since Wed 02 Dec 2026 10:01:02 AM UTC
+printer Old_Inkjet disabled since Mon 30 Nov 2026 06:40:11 PM UTC -
+	Paused

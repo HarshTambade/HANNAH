@@ -71,6 +71,7 @@ const { createWorkforceRouter, startWorker: startWorkforceWorker } = require("./
 const serverVersion = require("./package.json").version;
 const { activeBackup, assertWithinBudget, budgetStatus, classifyRequest, complete, hydrateSpend, normalizeProviderError, pickAutoModel, recordSpend, setSpendStore } = require("./gateway");
 const router = require("./router");
+const { describeCandidate } = require("./capabilities");
 const {
   defaultModelFor,
   defaultProviderId,
@@ -842,6 +843,17 @@ app.get("/api/catalog", async (req, res) => {
 });
 
 app.get("/api/models", async (req, res) => {
+  // ?view=capabilities: the capability matrix for every provider this caller
+  // may use, from the catalog, the profiles and this process's measured
+  // health and latency. No provider is contacted.
+  if (req.query.view === "capabilities") {
+    const usable = usableProviders(req, res);
+    return res.json({
+      matrix: router.capabilityMatrix(usable.map((item) => item.provider)),
+      modes: router.MODES.map((id) => ({ id, label: router.MODE_LABELS[id] })),
+      note: "Values come from the provider catalog, HANNAH's model profiles or measurements in this server process. null means unknown: nobody documented it and HANNAH doesn't guess.",
+    });
+  }
   const providerId = typeof req.query.provider === "string" && req.query.provider.trim()
     ? req.query.provider.trim()
     : preferredProviderId(req, res);
@@ -858,11 +870,16 @@ app.get("/api/models", async (req, res) => {
     const defaultModel = chatLive.includes(configuredModel) ? configuredModel : chatLive[0] || configuredModel;
     // Configured fallbacks the provider no longer serves are left out once its live list is known.
     const requestedModels = modelChain(provider, defaultModel).filter((model) => !liveModels.length || liveModels.includes(model));
+    const listed = [...new Set([...requestedModels, ...models])].filter(isChatModel).filter((model) => !liveModels.length || liveModels.includes(model) || model === defaultModel).slice(0, 200);
+    const health = router.providerHealth(provider.id);
     return res.json({
       provider: provider.label,
       providerId: provider.id,
       defaultModel,
-      models: [...new Set([...requestedModels, ...models])].filter(isChatModel).filter((model) => !liveModels.length || liveModels.includes(model) || model === defaultModel).slice(0, 200),
+      models: listed,
+      // One descriptor per listed model; null fields are unknown, never guessed.
+      capabilities: listed.map((model) => describeCandidate(provider, model, health)),
+      health: { healthy: health.observed ? health.healthy : null, latencyMs: health.latencyMs, samples: health.samples },
     });
   } catch (error) {
     return res.status(error.status || 400).json({ error: error.message || "Could not load models for this provider." });
@@ -980,6 +997,11 @@ async function requestCloudAgent(messages, tools, models = cloudModels, apiKey =
   });
 }
 
+/** A routing refusal as JSON: the message, its code and, for capability_unavailable, what's missing. */
+function routingErrorBody(error) {
+  return { error: error.message, code: error.code, ...(error.details?.missing ? { missing: error.details.missing } : {}) };
+}
+
 app.post("/api/agent", async (req, res) => {
   const { messages, mode = "cloud", model } = req.body || {};
   if (mode !== "cloud" && mode !== "ollama") return res.status(400).json({ error: "Agent mode must be cloud or ollama." });
@@ -1031,9 +1053,12 @@ app.post("/api/agent", async (req, res) => {
   // Build the ordered list of attempts: [{ provider, apiKey, model }].
   let attempts;
   let routing = null;
+  let manualGaps = [];
   if (wantsAuto && policy) {
     // Routed: HANNAH picks across every provider this caller may use, within the policy.
-    const usable = usableProviders(req, res);
+    // Providers outside the privacy boundary are dropped before anything is
+    // contacted: Offline and Local only never ask a hosted provider for its model list.
+    const usable = usableProviders(req, res).filter((item) => !router.privacyBlocks(policy, item.provider));
     await warmServedModels(usable);
     let decision;
     try {
@@ -1048,7 +1073,7 @@ app.post("/api/agent", async (req, res) => {
         overheadChars: agentSystemPrompt.length,
       });
     } catch (error) {
-      if (error instanceof router.RoutingError) return res.status(error.status).json({ error: error.message, code: error.code });
+      if (error instanceof router.RoutingError) return res.status(error.status).json(routingErrorBody(error));
       throw error;
     }
     const keyFor = new Map(usable.map((item) => [item.provider.id, item]));
@@ -1059,7 +1084,9 @@ app.post("/api/agent", async (req, res) => {
     // Last resort: the chosen provider's own default model, when it's served and not already tried.
     const chosen = keyFor.get(decision.providerId);
     const fallbackModel = chosen && defaultModelFor(chosen.provider);
-    if (chosen && fallbackModel && servedStatus(chosen.provider.id, fallbackModel) !== false && !attempts.some((attempt) => attempt.provider?.id === chosen.provider.id && attempt.model === fallbackModel)) {
+    // It must meet the same requirements as the routed choice.
+    const fallbackFits = chosen && fallbackModel && !router.manualLimitations({ provider: chosen.provider, model: fallbackModel, messages: normalizedMessages, tools, overheadChars: agentSystemPrompt.length }).missing.length;
+    if (fallbackFits && servedStatus(chosen.provider.id, fallbackModel) !== false && !attempts.some((attempt) => attempt.provider?.id === chosen.provider.id && attempt.model === fallbackModel)) {
       attempts.push({ ...chosen, model: fallbackModel });
     }
     routing = decision;
@@ -1071,12 +1098,9 @@ app.post("/api/agent", async (req, res) => {
     } catch (error) {
       return res.status(error.status || 400).json({ error: error.message, ...(error.reason ? { reason: error.reason } : {}) });
     }
-    // Private and Offline modes never send a request to a hosted provider, even a pinned one.
+    // Local only, Private and Offline never send a request across their boundary, even a pinned one.
     if (router.privacyBlocks(policy, resolved.provider)) {
-      return res.status(403).json({
-        error: `${policy.mode === "offline" ? "Offline" : "Private"} mode is on, so HANNAH won't send this to ${resolved.provider.label}, a hosted provider. Pick a self-hosted model or change the routing mode.`,
-        code: "privacy_blocked",
-      });
+      return res.status(403).json({ error: router.privacyBlockedMessage(policy, resolved.provider), code: "privacy_blocked" });
     }
     let requestedModel = typeof model === "string" && model.trim() && !wantsAuto ? model.trim() : defaultModelFor(resolved.provider);
     if (wantsAuto) {
@@ -1096,6 +1120,8 @@ app.post("/api/agent", async (req, res) => {
     const selectedModels = [...new Set([...modelChain(resolved.provider, requestedModel), ...(wantsAuto ? [defaultModelFor(resolved.provider)] : [])])];
     if (!selectedModels.length) return res.status(400).json({ error: `No model is configured for ${resolved.provider.label}.` });
     attempts = [{ ...resolved, model: selectedModels[0] }];
+    // A model the user chose is kept; what it lacks for this request is said.
+    manualGaps = router.manualLimitations({ provider: resolved.provider, model: selectedModels[0], messages: normalizedMessages, tools, overheadChars: agentSystemPrompt.length }).limitations;
   }
   if (!attempts.length) return res.status(409).json({ error: "No model is available for this request.", code: "no_route" });
 
@@ -1131,6 +1157,7 @@ app.post("/api/agent", async (req, res) => {
         model: usedModel,
         toolMode: message.toolMode,
         ...(routing ? { routing: { ...routing, ...(fellBackFrom.length ? { fellBackFrom } : {}) } } : {}),
+        ...(manualGaps.length ? { limitations: manualGaps } : {}),
         budget: budgetStatus(credentialId, callerBudget),
         usage: {
           inputTokens: Number.isFinite(message.usage?.promptTokens) ? message.usage.promptTokens : null,
@@ -1174,7 +1201,7 @@ app.post("/api/route/preview", async (req, res) => {
     policy = router.normalizeRouting(req.body?.routing ?? {});
     const credentialId = res.locals.hannahApiTokenId;
     const budget = budgetStatus(credentialId, req.body?.budget?.dailyUsd);
-    const usable = usableProviders(req, res);
+    const usable = usableProviders(req, res).filter((item) => !router.privacyBlocks(policy, item.provider));
     await warmServedModels(usable);
     const decision = router.route({
       messages: messages.map((message) => ({ role: message.role, content: message.content })),
@@ -1185,10 +1212,12 @@ app.post("/api/route/preview", async (req, res) => {
       preferredProviderId: typeof req.body?.provider === "string" ? req.body.provider : undefined,
       budgetTight: budget.tight,
       overheadChars: systemPrompt.length,
+      // What the app is about to send that this preview can't carry (an image, a JSON schema, streaming).
+      needs: req.body?.needs,
     });
     return res.json({ ...decision, budget });
   } catch (error) {
-    if (error instanceof router.RoutingError) return res.status(error.status).json({ error: error.message, code: error.code });
+    if (error instanceof router.RoutingError) return res.status(error.status).json(routingErrorBody(error));
     console.error(`Route preview failed (${error?.name || "error"}).`);
     return res.status(500).json({ error: "HANNAH couldn't work out a route for this request." });
   }

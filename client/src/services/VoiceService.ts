@@ -3,6 +3,7 @@ import { TalkMode } from "@elizaos/capacitor-talkmode";
 import type { TalkModeErrorEvent, TalkModeTranscriptEvent } from "@elizaos/capacitor-talkmode";
 import { requestCallMicrophonePermission } from "./callPermissions";
 import type { SpeechLanguage } from "../types";
+import { recognitionLocale } from "./voiceStyle";
 
 export type TranscriptListener = (text: string, isFinal: boolean) => void;
 
@@ -52,7 +53,7 @@ function startBrowserSession(language: SpeechLanguage, onTranscript: TranscriptL
     }
   };
 
-  recognition.lang = language;
+  recognition.lang = recognitionLocale(language);
   recognition.continuous = true;
   recognition.interimResults = true;
   recognition.onresult = (event) => {
@@ -147,7 +148,7 @@ export class VoiceService {
       }));
       const result = await TalkMode.start({
         config: {
-          stt: { engine: "web", language },
+          stt: { engine: "web", language: recognitionLocale(language) },
           silenceWindowMs: 800,
           interruptOnSpeech: false,
         },

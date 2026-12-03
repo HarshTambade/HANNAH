@@ -19,8 +19,18 @@
 
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
 
-/** @typedef {{id:string,label:string,tools?:boolean,vision?:boolean,context?:number,free?:boolean,notes?:string}} ModelPreset */
-/** @typedef {{id:string,label:string,kind:"openai"|"anthropic"|"ollama"|"bedrock",baseUrl:string,envKey:string,envBaseUrl?:string,envModels?:string,envDefaultModel?:string,local?:boolean,free?:boolean,docs?:string,envSecretKey?:string,envSessionToken?:string,models:ModelPreset[]}} ProviderPreset */
+/**
+ * Capability flags are set only where the provider documents them; an unset
+ * flag means "not documented" and HANNAH shows it as unknown (capabilities.js).
+ *   structuredOutput  "json_schema" (response_format json_schema) or
+ *                     "json_object" (JSON mode only)
+ *   streaming         server-sent token streaming
+ *   audioIn           audio input parts in chat
+ * A provider-level structuredOutput or streaming applies to all its models
+ * unless a model overrides it.
+ * @typedef {{id:string,label:string,tools?:boolean,vision?:boolean,audioIn?:boolean,structuredOutput?:"json_schema"|"json_object"|false,streaming?:boolean,context?:number,free?:boolean,notes?:string}} ModelPreset
+ */
+/** @typedef {{id:string,label:string,kind:"openai"|"anthropic"|"ollama"|"bedrock",baseUrl:string,envKey:string,envBaseUrl?:string,envModels?:string,envDefaultModel?:string,local?:boolean,free?:boolean,docs?:string,envSecretKey?:string,envSessionToken?:string,structuredOutput?:"json_schema"|"json_object",streaming?:boolean,models:ModelPreset[]}} ProviderPreset */
 
 /** @type {ProviderPreset[]} */
 const PROVIDERS = [
@@ -35,14 +45,16 @@ const PROVIDERS = [
     envDefaultModel: "GROQ_MODEL",
     free: true,
     docs: "https://console.groq.com/keys",
+    streaming: true,
+    structuredOutput: "json_object",
     models: [
-      { id: "openai/gpt-oss-120b", label: "GPT-OSS 120B", tools: true, free: true, context: 131072 },
+      { id: "openai/gpt-oss-120b", structuredOutput: "json_schema", label: "GPT-OSS 120B", tools: true, free: true, context: 131072 },
       { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B Versatile", tools: true, free: true, context: 131072 },
-      { id: "openai/gpt-oss-20b", label: "GPT-OSS 20B", tools: true, free: true, context: 131072 },
+      { id: "openai/gpt-oss-20b", structuredOutput: "json_schema", label: "GPT-OSS 20B", tools: true, free: true, context: 131072 },
       { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B Instant", tools: true, free: true, context: 131072 },
       { id: "qwen/qwen3.8-27b", label: "Qwen3.8 27B (sees images)", tools: true, vision: true, free: true, context: 131072 },
-      { id: "meta-llama/llama-4-maverick-17b-128e-instruct", label: "Llama 4 Maverick 17B", tools: true, vision: true, free: true, context: 131072 },
-      { id: "meta-llama/llama-4-scout-17b-16e-instruct", label: "Llama 4 Scout 17B", tools: true, vision: true, free: true, context: 131072 },
+      { id: "meta-llama/llama-4-maverick-17b-128e-instruct", structuredOutput: "json_schema", label: "Llama 4 Maverick 17B", tools: true, vision: true, free: true, context: 131072 },
+      { id: "meta-llama/llama-4-scout-17b-16e-instruct", structuredOutput: "json_schema", label: "Llama 4 Scout 17B", tools: true, vision: true, free: true, context: 131072 },
       { id: "qwen/qwen3-32b", label: "Qwen3 32B", tools: true, free: true, context: 131072 },
       { id: "moonshotai/kimi-k2-instruct", label: "Kimi K2 Instruct", tools: true, free: true, context: 131072 },
       { id: "deepseek-r1-distill-llama-70b", label: "DeepSeek R1 Distill 70B", tools: false, free: true, context: 131072 },
@@ -59,13 +71,14 @@ const PROVIDERS = [
     envModels: "OPENAI_MODELS",
     envDefaultModel: "OPENAI_MODEL",
     docs: "https://platform.openai.com/api-keys",
+    streaming: true,
     models: [
-      { id: "gpt-4.1", label: "GPT-4.1", tools: true, vision: true, context: 1047576 },
-      { id: "gpt-4.1-mini", label: "GPT-4.1 mini", tools: true, vision: true, context: 1047576 },
-      { id: "gpt-4o", label: "GPT-4o", tools: true, vision: true, context: 128000 },
-      { id: "gpt-4o-mini", label: "GPT-4o mini", tools: true, vision: true, context: 128000 },
-      { id: "o4-mini", label: "o4-mini (reasoning)", tools: true, context: 200000 },
-      { id: "o3", label: "o3 (reasoning)", tools: true, context: 200000 },
+      { id: "gpt-4.1", structuredOutput: "json_schema", label: "GPT-4.1", tools: true, vision: true, context: 1047576 },
+      { id: "gpt-4.1-mini", structuredOutput: "json_schema", label: "GPT-4.1 mini", tools: true, vision: true, context: 1047576 },
+      { id: "gpt-4o", structuredOutput: "json_schema", label: "GPT-4o", tools: true, vision: true, context: 128000 },
+      { id: "gpt-4o-mini", structuredOutput: "json_schema", label: "GPT-4o mini", tools: true, vision: true, context: 128000 },
+      { id: "o4-mini", structuredOutput: "json_schema", label: "o4-mini (reasoning)", tools: true, context: 200000 },
+      { id: "o3", structuredOutput: "json_schema", label: "o3 (reasoning)", tools: true, context: 200000 },
     ],
   },
   {
@@ -78,9 +91,10 @@ const PROVIDERS = [
     envModels: "AZURE_OPENAI_MODELS",
     envDefaultModel: "AZURE_OPENAI_MODEL",
     docs: "https://learn.microsoft.com/azure/ai-services/openai/",
+    streaming: true,
     models: [
-      { id: "gpt-4.1", label: "GPT-4.1 deployment", tools: true, vision: true, context: 1047576 },
-      { id: "gpt-4o", label: "GPT-4o deployment", tools: true, vision: true, context: 128000 },
+      { id: "gpt-4.1", structuredOutput: "json_schema", label: "GPT-4.1 deployment", tools: true, vision: true, context: 1047576 },
+      { id: "gpt-4o", structuredOutput: "json_schema", label: "GPT-4o deployment", tools: true, vision: true, context: 128000 },
     ],
   },
   {
@@ -127,6 +141,7 @@ const PROVIDERS = [
     envModels: "ANTHROPIC_MODELS",
     envDefaultModel: "ANTHROPIC_MODEL",
     docs: "https://console.anthropic.com/settings/keys",
+    streaming: true,
     models: [
       { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5", tools: true, vision: true, context: 200000 },
       { id: "claude-opus-4-1", label: "Claude Opus 4.1", tools: true, vision: true, context: 200000 },
@@ -145,10 +160,12 @@ const PROVIDERS = [
     envDefaultModel: "GEMINI_MODEL",
     free: true,
     docs: "https://aistudio.google.com/apikey",
+    streaming: true,
+    structuredOutput: "json_schema",
     models: [
-      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", tools: true, vision: true, free: true, context: 1048576 },
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", tools: true, vision: true, free: true, context: 1048576 },
-      { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash", tools: true, vision: true, free: true, context: 1048576 },
+      { id: "gemini-2.5-pro", audioIn: true, label: "Gemini 2.5 Pro", tools: true, vision: true, free: true, context: 1048576 },
+      { id: "gemini-2.5-flash", audioIn: true, label: "Gemini 2.5 Flash", tools: true, vision: true, free: true, context: 1048576 },
+      { id: "gemini-2.0-flash", audioIn: true, label: "Gemini 2.0 Flash", tools: true, vision: true, free: true, context: 1048576 },
     ],
   },
   {
@@ -161,6 +178,7 @@ const PROVIDERS = [
     envModels: "OPENROUTER_MODELS",
     free: true,
     docs: "https://openrouter.ai/keys",
+    streaming: true,
     models: [
       { id: "openrouter/auto", label: "Auto router (best available)", tools: true },
       { id: "anthropic/claude-sonnet-4.5", label: "Claude Sonnet 4.5", tools: true, vision: true },
@@ -182,6 +200,7 @@ const PROVIDERS = [
     envModels: "TOGETHER_MODELS",
     free: true,
     docs: "https://api.together.ai/settings/api-keys",
+    streaming: true,
     models: [
       { id: "meta-llama/Llama-3.3-70B-Instruct-Turbo", label: "Llama 3.3 70B Turbo", tools: true },
       { id: "Qwen/Qwen2.5-72B-Instruct-Turbo", label: "Qwen2.5 72B Turbo", tools: true },
@@ -214,8 +233,9 @@ const PROVIDERS = [
     envBaseUrl: "DEEPSEEK_BASE_URL",
     envModels: "DEEPSEEK_MODELS",
     docs: "https://platform.deepseek.com/api_keys",
+    streaming: true,
     models: [
-      { id: "deepseek-chat", label: "DeepSeek V3 Chat", tools: true },
+      { id: "deepseek-chat", structuredOutput: "json_object", label: "DeepSeek V3 Chat", tools: true },
       { id: "deepseek-reasoner", label: "DeepSeek R1 Reasoner", tools: false },
     ],
   },
@@ -229,6 +249,8 @@ const PROVIDERS = [
     envModels: "MISTRAL_MODELS",
     free: true,
     docs: "https://console.mistral.ai/api-keys",
+    streaming: true,
+    structuredOutput: "json_schema",
     models: [
       { id: "mistral-large-latest", label: "Mistral Large", tools: true },
       { id: "mistral-small-latest", label: "Mistral Small", tools: true, free: true },
@@ -244,6 +266,7 @@ const PROVIDERS = [
     envBaseUrl: "XAI_BASE_URL",
     envModels: "XAI_MODELS",
     docs: "https://console.x.ai/",
+    streaming: true,
     models: [
       { id: "grok-4", label: "Grok 4", tools: true, vision: true },
       { id: "grok-3", label: "Grok 3", tools: true },
@@ -325,6 +348,28 @@ const PROVIDERS = [
     ],
   },
   {
+    id: "qwen",
+    label: "Qwen (Alibaba Cloud DashScope)",
+    kind: "openai",
+    // DashScope's OpenAI-compatible mode, international endpoint. Mainland
+    // China accounts set QWEN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1.
+    baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    envKey: "DASHSCOPE_API_KEY",
+    envBaseUrl: "QWEN_BASE_URL",
+    envModels: "QWEN_MODELS",
+    envDefaultModel: "QWEN_MODEL",
+    docs: "https://www.alibabacloud.com/help/en/model-studio/get-api-key",
+    streaming: true,
+    // Not profiled in shared/model-profiles.json yet, so routing treats these as unrated.
+    models: [
+      { id: "qwen-plus", label: "Qwen Plus", tools: true, structuredOutput: "json_object" },
+      { id: "qwen-max", label: "Qwen Max", tools: true, structuredOutput: "json_object" },
+      { id: "qwen-turbo", label: "Qwen Turbo", tools: true, structuredOutput: "json_object" },
+      { id: "qwen3-coder-plus", label: "Qwen3 Coder Plus", tools: true },
+      { id: "qwen-vl-max", label: "Qwen VL Max (sees images)", vision: true },
+    ],
+  },
+  {
     id: "ollama",
     label: "Ollama (local)",
     kind: "ollama",
@@ -335,6 +380,8 @@ const PROVIDERS = [
     local: true,
     free: true,
     docs: "https://ollama.com/download",
+    streaming: true,
+    structuredOutput: "json_schema",
     models: [
       { id: "qwen3:8b", label: "Qwen3 8B", tools: true, free: true },
       { id: "llama3.3", label: "Llama 3.3", tools: true, free: true },
@@ -352,6 +399,8 @@ const PROVIDERS = [
     local: true,
     free: true,
     docs: "https://lmstudio.ai/",
+    streaming: true,
+    structuredOutput: "json_schema",
     models: [{ id: "local-model", label: "Loaded local model", tools: true, free: true }],
   },
   {
@@ -365,6 +414,8 @@ const PROVIDERS = [
     local: true,
     free: true,
     docs: "https://github.com/ggml-org/llama.cpp",
+    streaming: true,
+    structuredOutput: "json_schema",
     models: [{ id: "local-model", label: "Loaded GGUF model", tools: true, free: true }],
   },
   {
@@ -378,6 +429,8 @@ const PROVIDERS = [
     local: true,
     free: true,
     docs: "https://docs.vllm.ai/",
+    streaming: true,
+    structuredOutput: "json_schema",
     models: [{ id: "local-model", label: "Served model", tools: true, free: true }],
   },
   {

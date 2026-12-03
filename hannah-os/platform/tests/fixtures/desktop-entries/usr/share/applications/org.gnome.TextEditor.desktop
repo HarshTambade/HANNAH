@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Text Editor
+Comment=Edit text files
+Exec=gnome-text-editor %U
+Icon=org.gnome.TextEditor
+Terminal=false
+Type=Application
+Categories=GNOME;GTK;Utility;TextEditor;
+DBusActivatable=true

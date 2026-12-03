@@ -1,0 +1,41 @@
+# HANNAH OS search provider for the GNOME Shell overview (systemctl --user).
+# Started on demand by D-Bus activation (org.hannah.OS.SearchProvider) and exits
+# after five idle minutes. It runs as the signed-in user, reads only that user's
+# search index (~/.local/share/hannah/search.sqlite), apps, skills and actions,
+# and opening a result only runs xdg-open or gtk-launch with a fixed argv.
+# Those openers are NOT children of this unit: shell_search.py starts them with
+# "systemd-run --user --collect --quiet --slice=app.slice --property=ExitType=cgroup --",
+# a transient service of the user manager, so the app they open does not inherit the
+# sandbox below (AF_UNIX only, the seccomp filter, NoNewPrivileges) or this unit's
+# cgroup (MemoryMax=, and the kill when the provider idle-exits). systemd-run only
+# talks to the user manager over its AF_UNIX socket, which the filter allows.
+# Not verified on a real GNOME session yet; "systemd-analyze --user verify" on this
+# file is still to be run on Linux (only parsed with configparser on macOS so far).
+[Unit]
+Description=HANNAH OS search provider for GNOME Shell
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.hannah.OS.SearchProvider
+ExecStart=/usr/bin/python3 -m hannah_os.shell_search
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+UMask=0077
+
+# MemoryDenyWriteExecute= is left out: PyGObject's libffi callbacks need it off.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# The session bus only; search never needs the network.
+RestrictAddressFamilies=AF_UNIX
+CPUWeight=30
+MemoryHigh=256M
+MemoryMax=512M

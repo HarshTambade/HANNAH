@@ -46,6 +46,15 @@ import { legacyHashRedirect, pathForScreen, ROUTE_TITLES, screenForLocation, typ
 import AppWelcome from "./components/AppWelcome";
 import { MarketplaceService } from "./services/MarketplaceService";
 import { IS_WEBSITE } from "./config/site";
+import CompanionWindow from "./components/CompanionWindow";
+import { CompanionSettingsSection } from "./components/CompanionSettings";
+import { signalsFromActivity, useCompanionState, useLastInteraction, usePageHidden, useReportedSignals } from "./services/avatar/companionState";
+import { useShareCompanionSignals } from "./services/companionWindow";
+import { HannahOSFirstRun, type CharacterChoice } from "./components/firstrun";
+import { hideCompanion, showCompanion } from "./services/avatar/companionPrefs";
+import { threeDAvailableHere } from "./services/avatar/gpuSupport";
+import { ApprovalCenter } from "./services/ApprovalCenter";
+import { reportCompanionSignals } from "./services/avatar/companionState";
 
 const appSections = new Set<Screen>(["conversation", "companion", "agents", "models", "accountability", "automations", "actions", "robotics", "robot-os", "devices", "settings", "workforce", "computers", "routines", "skills", "vault", "teams", "artifacts", "activity"]);
 const base = import.meta.env.BASE_URL;
@@ -55,6 +64,25 @@ function currentScreen(): Screen {
 }
 
 export default function App() {
+  // The companion window is a page of its own: none of the app's background work (reminders, sync, wake word) runs in it.
+  const [companionOnly] = useState(() => screenForLocation(window.location, base) === "companion-window");
+  if (companionOnly) return <CompanionWindow />;
+  return (
+    <>
+      <MainApp />
+      {/* Opens only on HANNAH OS, once, when the Intelligence Service answers (components/firstrun). */}
+      <HannahOSFirstRun onCharacterChoice={applyCharacterChoice} />
+    </>
+  );
+}
+
+/** The first run's companion step: show HANNAH (3D where this computer can draw it, 2D otherwise) or hide her. */
+function applyCharacterChoice(choice: CharacterChoice) {
+  if (choice.show) showCompanion(threeDAvailableHere());
+  else hideCompanion();
+}
+
+function MainApp() {
   // Old "#/chat" links become "/chat" before anything renders.
   const [screen, setScreen] = useState<Screen>(() => {
     const redirect = legacyHashRedirect(window.location, base);
@@ -85,6 +113,24 @@ export default function App() {
   const [avatarMotion, setAvatarMotion] = useState<AvatarMotion>("loading");
   const [avatarActivity, setAvatarActivity] = useState<AvatarActivity>("idle");
   const [returnScreen, setReturnScreen] = useState<AppScreen>("landing");
+  // The companion's state (services/avatar/companionState.ts): chat activity and emotion here;
+  // agent tasks, long answers, approvals and errors from anywhere through COMPANION_SIGNAL_EVENT.
+  const reportedSignals = useReportedSignals();
+  const lastInteractionAt = useLastInteraction();
+  const pageHidden = usePageHidden();
+  const companionSignals = {
+    ...signalsFromActivity(avatarActivity),
+    agentTaskRunning: reportedSignals.agentTaskRunning === true,
+    explaining: reportedSignals.explaining === true,
+    waitingApproval: reportedSignals.waitingApproval === true,
+    error: reportedSignals.error === true,
+    emotion,
+    windowHidden: pageHidden,
+  };
+  const companionState = useCompanionState(companionSignals, lastInteractionAt);
+  useShareCompanionSignals(companionSignals, lastInteractionAt);
+  // An action waiting for the user's approval: the companion shows it (watching never declines anything).
+  useEffect(() => ApprovalCenter.watch((requests) => reportCompanionSignals({ waitingApproval: requests.length > 0 })), []);
   const preferredMode: InferenceMode = "cloud";
 
   const navigate = useCallback((next: AppScreen) => {
@@ -205,6 +251,7 @@ export default function App() {
   if (screen === "integrations") return <IntegrationsPage onBack={() => navigate(returnScreen === "integrations" ? "landing" : returnScreen)} />;
   if (screen === "marketplace") return <MarketplacePage onBack={() => navigate(returnScreen === "marketplace" ? "landing" : returnScreen)} onOpenChat={() => navigate("conversation")} />;
 
+  if (screen === "companion-window") return <CompanionWindow />;
   if (screen === "not-found") return <NotFoundPage onHome={() => navigate("landing")} onChat={() => navigate("conversation")} />;
 
   if (screen === "landing" && !IS_WEBSITE) {
@@ -261,10 +308,10 @@ export default function App() {
               aria-label="HANNAH avatar"
               data-emotion={emotion}
               data-avatar-motion={avatarMotion}
-              data-avatar-activity={avatarActivity}
+              data-avatar-activity={companionState}
               className="tone-lavender relative h-36 overflow-hidden rounded-[1.75rem] border-[6px] border-white/90 shadow-[0_24px_60px_-30px_rgba(38,44,74,0.45)] sm:h-48 lg:h-auto lg:min-h-0"
             >
-              <AvatarScene emotion={emotion} activity={avatarActivity} onMotionChange={setAvatarMotion} />
+              <AvatarScene emotion={emotion} activity={companionState} onMotionChange={setAvatarMotion} />
             </section>
             <div className="min-h-0 min-w-0">
               <ChatUI onEmotionChange={setEmotion} onActivityChange={setAvatarActivity} panel groqApiKey={groqApiKey} initialMode={preferredMode} onSessionExpired={reconnect} onOpenMarketplace={() => openSecondary("marketplace")} />
@@ -415,6 +462,7 @@ export default function App() {
     return (
       <AppShell {...shellProps}>
         <SettingsPage onDisconnect={disconnect} onGroqKeyChange={setGroqApiKey} />
+        <CompanionSettingsSection />
       </AppShell>
     );
   }
@@ -432,3 +480,4 @@ export default function App() {
     </AppShell>
   );
 }
+

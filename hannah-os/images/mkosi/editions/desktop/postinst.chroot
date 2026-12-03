@@ -5,10 +5,13 @@ set -eu
 
 # GNOME on Wayland, started by gdm. With no user yet, gdm runs
 # gnome-initial-setup, which creates the first account (/etc is writable
-# through the overlay on /var). HANNAH's own first run happens in the app.
+# through the overlay on /var) and sets language and network. HANNAH's own
+# first run happens in the app: at the first login, start-desktop-app opens
+# its window (not the tray) until ~/.local/state/hannah/firstrun.done exists.
 systemctl enable gdm.service bluetooth.service hannah-flathub.service
 
-# The dconf defaults in /etc/dconf/db/local.d (Super+Space, favorites, wallpaper).
+# The dconf defaults in /etc/dconf/db/local.d (Super+Space, favorites,
+# wallpaper, the HANNAH Shell extension hannah@os.hannah).
 dconf update
 
 # Nautilus scripts are copied to each new account from /etc/skel.

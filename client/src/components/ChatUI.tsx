@@ -9,6 +9,7 @@ import {
 import { runTeamTask } from "../services/Orchestrator";
 import { readVoiceSettings, startBargeInMonitor, VoiceIn, VoiceOut } from "../services/VoiceEngines";
 import { isRecentEcho, type SpokenReply } from "../services/EchoGuard";
+import { parseSpeechLanguage, readSpeechLanguage, saveSpeechLanguage, SETTINGS_EVENT, SPEECH_LANGUAGES } from "../services/voiceStyle";
 import { speakableText } from "../services/SpeakableText";
 
 /** How long after HANNAH finishes speaking the microphone reopens. */
@@ -43,6 +44,7 @@ import { screenIncomingPrompt, screenOutgoingText } from "../services/AgentGuard
 import { hasDesktopBridge, runDesktopAgentTurn } from "../services/DesktopAgent";
 import { trackEvent } from "../services/events";
 import FeedbackModal from "./FeedbackModal";
+import { reportCompanionSignals } from "../services/avatar/companionState";
 import ShareDialog from "./ShareDialog";
 import ProjectsPanel from "./ProjectsPanel";
 import { Projects, PROJECTS_EVENT, type ProjectChat } from "../services/Projects";
@@ -235,17 +237,14 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
   useEffect(() => { apiStatusRef.current = apiStatus; }, [apiStatus]);
   const [modelCheck, setModelCheck] = useState(0);
   const [apiError, setApiError] = useState("");
-  const [speechLanguage, setSpeechLanguage] = useState<SpeechLanguage>(() => {
-    try {
-      const stored = window.localStorage.getItem("hannah.speechLanguage");
-      return stored === "hi-IN" || stored === "mr-IN" ? stored : "en-US";
-    } catch {
-      return "en-US";
-    }
-  });
+  const [speechLanguage, setSpeechLanguage] = useState<SpeechLanguage>(readSpeechLanguage);
+  useEffect(() => { saveSpeechLanguage(speechLanguage); }, [speechLanguage]);
+  // Settings → Voice, a restored backup or a synced account can change it while the chat is open.
   useEffect(() => {
-    try { window.localStorage.setItem("hannah.speechLanguage", speechLanguage); } catch { /* kept for this page */ }
-  }, [speechLanguage]);
+    const reread = () => setSpeechLanguage(readSpeechLanguage());
+    window.addEventListener(SETTINGS_EVENT, reread);
+    return () => window.removeEventListener(SETTINGS_EVENT, reread);
+  }, []);
   const [voiceEnabled, setVoiceEnabled] = useState(() => {
     try {
       const saved = window.localStorage.getItem("hannah.voiceEnabled");
@@ -330,6 +329,11 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
   const [isSavingMobileApiKey, setIsSavingMobileApiKey] = useState(false);
   const [isRemovingMobileApiKey, setIsRemovingMobileApiKey] = useState(false);
   const [agentActivity, setAgentActivity] = useState<AgentActivity | null>(null);
+  // The companion works while the agent acts (runs tools) and looks concerned when a request failed.
+  // Waiting for approval comes from ApprovalCenter in App; "explaining" has no producer (replies don't stream).
+  const agentActing = agentActivity?.phase === "acting";
+  useEffect(() => { reportCompanionSignals({ agentTaskRunning: agentActing }); }, [agentActing]);
+  useEffect(() => () => reportCompanionSignals({ agentTaskRunning: false, error: false }), []);
   // Team mode: plan with specialist agents, run steps in parallel, verify.
   const [teamMode, setTeamMode] = useState(() => {
     try { return window.localStorage.getItem("hannah.chat.team") === "true"; } catch { return false; }
@@ -339,6 +343,8 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
   }, [teamMode]);
   const [modelDownloadProgress, setModelDownloadProgress] = useState(0);
   const [error, setError] = useState("");
+  const failed = Boolean(error) && error !== "Stopped.";
+  useEffect(() => { reportCompanionSignals({ error: failed }); }, [failed]);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Emergency stop for the running agent turn.
   const stopRef = useRef<AbortController | null>(null);
@@ -946,7 +952,7 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
       }
       voiceSessionRef.current = stop;
       setIsListening(true);
-      setVoiceStatus(`Listening in ${speechLanguage} · speak to send`);
+      setVoiceStatus(`Listening in ${SPEECH_LANGUAGES.find((option) => option.value === speechLanguage)?.label ?? speechLanguage} · speak to send`);
     } catch (voiceError) {
       voiceSessionRef.current = null;
       voiceInputEnabledRef.current = false;
@@ -1619,13 +1625,11 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <select
               value={speechLanguage}
-              onChange={(event) => setSpeechLanguage(event.target.value as SpeechLanguage)}
+              onChange={(event) => setSpeechLanguage(parseSpeechLanguage(event.target.value))}
               aria-label="Voice language"
               className="max-w-32 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 outline-none"
             >
-              <option value="en-US">English</option>
-              <option value="hi-IN">हिन्दी</option>
-              <option value="mr-IN">मराठी</option>
+              {SPEECH_LANGUAGES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
             <button
               type="button"

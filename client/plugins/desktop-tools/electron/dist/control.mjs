@@ -19,13 +19,20 @@
 // - Every computer-use task has an id, the request, a plan, and each action
 //   with its target, result and verification, kept in the task history.
 //
+// - Never CAPTCHAs, passkeys, security keys or sign-in verification codes:
+//   proving you're a person, or that it's you, stays with you (HUMAN_CHECK).
+//
 // Platform adapters share one interface (see createMacAdapter). macOS uses the
 // Accessibility API and CoreGraphics events through a small signed helper
-// (client/native/macos-control). Windows (UI Automation) and Linux (AT-SPI)
-// adapters aren't built yet: they report that honestly instead of guessing.
+// (client/native/macos-control). Linux uses AT-SPI accessibility through a
+// Python helper (client/native/linux-control, createLinuxAdapter): element
+// actions only, no synthetic clicks or keys (Wayland allows those only through
+// the RemoteDesktop portal). It's unit-tested with fakes and unverified on a
+// real GNOME session. Windows (UI Automation) isn't built yet: it reports that
+// honestly instead of guessing.
 import { execFile as nodeExecFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { promises as fsp } from "node:fs";
+import { existsSync, promises as fsp } from "node:fs";
 import path from "node:path";
 
 export const CONTROL_LIMITS = Object.freeze({
@@ -44,9 +51,17 @@ export const NEVER_CONTROL = [
   { test: (app) => /^com\.apple\.(SecurityAgent|UserNotificationCenter|coreservices\.uiagent|universalaccessAuthWarn|LocalAuthentication\.UIAgent|keychainaccess|Passwords)$/i.test(app.bundleId || ""), why: "macOS security prompts and passwords" },
   { test: (app) => /(1password|bitwarden|lastpass|dashlane|keepass|enpass|nordpass|proton ?pass)/i.test(`${app.bundleId} ${app.name}`), why: "a password manager" },
   { test: (app) => /^(Keychain Access|Passwords|SecurityAgent)$/i.test(app.name || ""), why: "macOS passwords" },
+  // Linux (AT-SPI app names and executables): the shell draws polkit and lock-screen prompts; keyrings and their prompts.
+  { test: (app) => /^(gnome-shell|polkit-gnome-authentication-agent-1|polkit-kde-authentication-agent-1|gcr-prompter4?|pinentry(-[a-z0-9]+)?|seahorse|org\.gnome\.seahorse(\.application)?|gnome-keyring(-daemon)?|kwalletd[0-9]*|kwalletmanager[0-9]*|ksecretd)$/i.test(app.bundleId || "") || /^(gnome-shell|Passwords and Keys)$/i.test(app.name || ""), why: "the desktop's security prompts and passwords" },
 ];
 /** Apps where every action asks first: typing there runs commands or changes the system. Exported for tests. */
-export const ASK_EVERY_ACTION = /(terminal|iterm|warp|alacritty|kitty|wezterm|hyper|ghostty|powershell|command prompt|windows terminal|konsole|gnome-terminal|xterm|system settings|system preferences|registry editor|activity monitor|disk utility|console$)/i;
+export const ASK_EVERY_ACTION = /(terminal|iterm|warp|alacritty|kitty|wezterm|hyper|ghostty|powershell|command prompt|windows terminal|konsole|gnome-terminal|xterm|ptyxis|kgx|tilix|terminator|system settings|system preferences|gnome-control-center|registry editor|activity monitor|disk utility|gnome-disks|console$)/i;
+/**
+ * Proving you're a person or that it's you: CAPTCHAs, passkeys and security
+ * keys, one-time and verification codes. HANNAH never presses, clicks, types
+ * into or fills these, on any platform. Exported for tests.
+ */
+export const HUMAN_CHECK = /(captcha|i'?m not a robot|verify (that )?you('| a)re (a )?human|are you (a )?human|human verification|passkey|security key|one[- ]time (pass)?code|one[- ]time password|verification code|authenticat(ion|or) code|\b2fa\b|two[- ](factor|step)|\botp\b|sms code|confirmation code|\b\d-digit code|(login|sign[- ]in) code|enter (the |your )?code\b)/i;
 /** Keys that close, quit, delete or sign out. Exported for tests. */
 export function riskyKey(key, modifiers = []) {
   const k = String(key || "").toLowerCase();
@@ -69,13 +84,15 @@ const fail = (code, message) => { throw new ControlError(code, message); };
 
 // ----- adapters -----
 
-/** A platform without an adapter yet: says so for every call. */
+/** A platform without an adapter (or without its helper in this build): says so for every call. */
 export function createUnsupportedAdapter(platform) {
-  const name = platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : platform;
-  const plan = platform === "win32" ? "UI Automation and SendInput" : platform === "linux" ? "AT-SPI, with X11 input (Wayland needs the desktop's remote-desktop portal)" : "its accessibility API";
+  const name = platform === "win32" ? "Windows" : platform;
+  const plan = platform === "win32" ? "UI Automation and SendInput" : "its accessibility API";
   const reason = platform === "darwin"
     ? "This build doesn't include HANNAH's macOS control helper, so she can't control apps here."
-    : `Controlling apps isn't built for ${name} yet (planned: ${plan}). HANNAH can still open apps, use her own browser, files and approved commands here.`;
+    : platform === "linux"
+      ? "This build doesn't include HANNAH's Linux accessibility (AT-SPI) helper, so she can't control apps here. HANNAH can still open apps, use her own browser, files and approved commands."
+      : `Controlling apps isn't built for ${name} yet (planned: ${plan}). HANNAH can still open apps, use her own browser, files and approved commands here.`;
   const refuse = async () => fail("UNSUPPORTED", reason);
   return { platform, available: false, reason, status: async () => ({ platform, available: false, reason }), requestAccess: refuse, observe: refuse, frontmost: refuse, act: refuse, running: refuse, activate: refuse, quit: refuse, window: refuse };
 }
@@ -85,20 +102,7 @@ export function createUnsupportedAdapter(platform) {
  * One process per request, JSON on stdin, JSON on stdout.
  */
 export function createMacAdapter({ helperPath, execFile = nodeExecFile, timeoutMs = 15_000 } = {}) {
-  function run(command, options = {}) {
-    return new Promise((resolve, reject) => {
-      const child = execFile(helperPath, [command], { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
-        let body = null;
-        try { body = JSON.parse(String(stdout || "").trim().split("\n").pop() || "null"); } catch { body = null; }
-        if (body && body.ok) return resolve(body);
-        if (body && body.ok === false) return reject(new ControlError(body.code || "FAILED", body.error || "The action failed."));
-        if (error?.code === "ENOENT") return reject(new ControlError("UNAVAILABLE", "This build doesn't include HANNAH's macOS control helper."));
-        if (error?.killed) return reject(new ControlError("TIMEOUT", "The app didn't answer in time."));
-        reject(new ControlError("FAILED", "HANNAH's control helper stopped unexpectedly."));
-      });
-      child.stdin?.end(JSON.stringify(options));
-    });
-  }
+  const run = helperRunner({ execFile, file: helperPath, args: [], timeoutMs, missing: "This build doesn't include HANNAH's macOS control helper." });
   return {
     platform: "darwin",
     available: true,
@@ -114,9 +118,68 @@ export function createMacAdapter({ helperPath, execFile = nodeExecFile, timeoutM
   };
 }
 
-/** The adapter for this platform. */
-export function createPlatformAdapter({ platform = process.platform, helperPath, execFile } = {}) {
+/** One helper request: a process per command, JSON options on stdin, one JSON answer on stdout. */
+function helperRunner({ execFile, file, args, timeoutMs, missing }) {
+  return (command, options = {}) => new Promise((resolve, reject) => {
+    const child = execFile(file, [...args, command], { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
+      let body = null;
+      try { body = JSON.parse(String(stdout || "").trim().split("\n").pop() || "null"); } catch { body = null; }
+      if (body && body.ok) return resolve(body);
+      if (body && body.ok === false) return reject(new ControlError(body.code || "FAILED", body.error || "The action failed."));
+      if (error?.code === "ENOENT") return reject(new ControlError("UNAVAILABLE", missing));
+      if (error?.killed) return reject(new ControlError("TIMEOUT", "The app didn't answer in time."));
+      reject(new ControlError("FAILED", "HANNAH's control helper stopped unexpectedly."));
+    });
+    child.stdin?.end(JSON.stringify(options));
+  });
+}
+
+/** Linux session type from the environment: "wayland", "x11", or what XDG_SESSION_TYPE says. Exported for tests. */
+export function linuxSessionType(env = process.env) {
+  const kind = String(env.XDG_SESSION_TYPE || "").toLowerCase();
+  if (kind === "wayland" || kind === "x11") return kind;
+  if (env.WAYLAND_DISPLAY) return "wayland";
+  if (env.DISPLAY) return "x11";
+  return kind;
+}
+
+const LINUX_INPUT_COMMANDS = new Set(["click", "scroll", "drag", "type", "key"]);
+
+/**
+ * Linux: the AT-SPI helper (client/native/linux-control/hannah_atspi_control.py),
+ * run by the system's Python with -I (no user site-packages or PYTHONPATH), so
+ * it uses the distribution's python3-gi and gir1.2-atspi-2.0. Same protocol as
+ * the macOS helper. Element actions only: clicks, scrolling, drags, typing and
+ * keys are refused (`inputUnavailable` says why) without starting the helper,
+ * and the helper refuses them too. Unverified on a real GNOME session.
+ */
+export function createLinuxAdapter({ helperPath, execFile = nodeExecFile, python = "/usr/bin/python3", env = process.env, timeoutMs = 15_000 } = {}) {
+  const run = helperRunner({ execFile, file: python, args: ["-I", helperPath], timeoutMs, missing: `Python 3 (${python}) isn't installed, so HANNAH's Linux accessibility helper can't run.` });
+  const sessionType = linuxSessionType(env);
+  const inputUnavailable = sessionType === "wayland"
+    ? "On Wayland, HANNAH can't send clicks or keystrokes: the desktop allows synthetic input only through its RemoteDesktop portal, which HANNAH doesn't use yet. She presses buttons, focuses and fills fields through accessibility instead."
+    : "Clicks and keystrokes aren't built for Linux in HANNAH yet. She presses buttons, focuses and fills fields through accessibility instead.";
+  return {
+    platform: "linux",
+    available: true,
+    sessionType,
+    inputUnavailable,
+    status: () => run("status"),
+    requestAccess: () => run("request-access"),
+    observe: (options) => run("observe", options),
+    frontmost: (options) => run("frontmost", options),
+    act: (command, options) => (LINUX_INPUT_COMMANDS.has(command) ? Promise.reject(new ControlError("INPUT_UNAVAILABLE", inputUnavailable)) : run(command, options)),
+    running: () => run("running"),
+    activate: (options) => run("activate", options),
+    quit: (options) => run("quit", options),
+    window: (options) => run("window", options),
+  };
+}
+
+/** The adapter for this platform. On Linux, only when the helper is in this build. */
+export function createPlatformAdapter({ platform = process.platform, helperPath, execFile, exists = existsSync, env } = {}) {
   if (platform === "darwin" && helperPath) return createMacAdapter({ helperPath, execFile });
+  if (platform === "linux" && helperPath && exists(helperPath)) return createLinuxAdapter({ helperPath, execFile, env });
   return createUnsupportedAdapter(platform);
 }
 
@@ -132,6 +195,7 @@ export function summarizeObservation(raw, limit = 250) {
   const elements = (raw.elements || []).slice(0, limit).map((node) => ({
     path: node.path, role: String(node.role || "").replace(/^AX/, ""),
     ...(node.label ? { label: node.label } : {}), ...(node.value !== undefined ? { value: node.value } : {}),
+    ...(node.description ? { description: node.description } : {}), ...(node.placeholder ? { placeholder: node.placeholder } : {}),
     ...(node.secure ? { secure: true } : {}), ...(node.enabled === false ? { enabled: false } : {}), ...(node.focused ? { focused: true } : {}),
     ...(node.selected ? { selected: true } : {}), ...(node.actions?.length ? { actions: node.actions.map((action) => action.replace(/^AX/, "")) } : {}), ...(node.frame ? { frame: node.frame } : {}),
   }));
@@ -257,6 +321,7 @@ export function createControlTools(deps) {
     const status = await adapter.status().catch((error) => ({ error }));
     if (status.error) throw status.error;
     if (status.accessibility === false) {
+      if (adapter.platform === "linux") fail("ACCESSIBILITY_UNAVAILABLE", status.reason || "The desktop's accessibility bus (AT-SPI) isn't reachable, so HANNAH can't read app windows.");
       fail("ACCESSIBILITY_PERMISSION", "macOS hasn't given HANNAH Accessibility permission, which controlling apps needs. Open System Settings → Privacy & Security → Accessibility, turn on HANNAH, then try again.");
     }
     return status;
@@ -313,7 +378,7 @@ export function createControlTools(deps) {
   return {
     async controlStatus() {
       const status = await adapter.status().catch((error) => ({ error: error.message, code: error.code }));
-      return { platform: adapter.platform, available: adapter.available, reason: adapter.reason || status.error || null, accessibility: status.accessibility ?? null, screenRecording: status.screenRecording ?? null, frontmost: status.frontmost ? { name: status.frontmost.name } : null, session: sessionState() };
+      return { platform: adapter.platform, available: adapter.available, reason: adapter.reason || status.error || status.reason || null, accessibility: status.accessibility ?? null, screenRecording: status.screenRecording ?? null, frontmost: status.frontmost ? { name: status.frontmost.name } : null, ...(adapter.inputUnavailable ? { input: { available: false, reason: adapter.inputUnavailable } } : {}), session: sessionState() };
     },
 
     /** Show macOS's own Accessibility prompt. HANNAH can't grant itself anything. */
@@ -332,7 +397,7 @@ export function createControlTools(deps) {
       const choice = await deps.confirm({
         title: "Let HANNAH control your computer?",
         message: `HANNAH wants to use your apps to ${why}.`,
-        detail: `For ${Math.round(ms / 60_000)} minutes she can read the window in front (its buttons, fields and text), press buttons, type, use keys, scroll, click and switch windows.\n\nShe asks before pressing anything that sends, deletes, buys or posts, before quitting or closing, and before every action in a terminal or System Settings. She never types passwords, never pays, and can't touch HANNAH's own dialogs, security prompts or password managers.\n\nThe menu bar shows “Controlling” while it lasts. Stop at once from the HANNAH menu or with ${stopShortcut}.`,
+        detail: `For ${Math.round(ms / 60_000)} minutes she can read the window in front (its buttons, fields and text), ${adapter.inputUnavailable ? "press buttons, fill in fields and switch windows (on this desktop she can't send clicks or keystrokes)" : "press buttons, type, use keys, scroll, click and switch windows"}.\n\nShe asks before pressing anything that sends, deletes, buys or posts, before quitting or closing, and before every action in a terminal or System Settings. She never types passwords, never pays, never answers CAPTCHAs, passkeys or verification codes, and can't touch HANNAH's own dialogs, security prompts or password managers.\n\nThe menu bar shows “Controlling” while it lasts. Stop at once from the HANNAH menu or with ${stopShortcut}.`,
         buttons: [`Allow for ${Math.round(ms / 60_000)} minutes`, "Don't allow"],
       });
       if (choice !== 0) {
@@ -430,6 +495,7 @@ export function createControlTools(deps) {
       const started = requireSession();
       const action = String(options.action || "");
       if (!CONTROL_ACTIONS.includes(action)) fail("INVALID", `Unknown action. Use one of: ${CONTROL_ACTIONS.join(", ")}.`);
+      if (adapter.inputUnavailable && (POINT_ACTIONS.has(action) || INPUT_ACTIONS.has(action))) fail("INPUT_UNAVAILABLE", adapter.inputUnavailable);
       const task = await taskById(String(options.taskId || ""));
       if (["completed", "failed", "cancelled"].includes(task.status)) fail("TASK_FINISHED", "That task is finished. Start a new one.");
       recent = recent.filter((at) => at > now() - 60_000);
@@ -483,6 +549,16 @@ export function createControlTools(deps) {
 
       // What needs a yes first.
       const targetName = node?.label || node?.value || "";
+      // Web views often leave a CAPTCHA or one-time-code field unnamed: what it is may be only in its
+      // value, description or placeholder, or in the window title and the text around it.
+      const humanCheck = (item) => Boolean(item) && HUMAN_CHECK.test([item.label, item.role, item.description, item.placeholder, item.help, String(item.value ?? "").slice(0, 200)].filter(Boolean).join(" "));
+      const pageAsks = HUMAN_CHECK.test(`${before.window?.title || ""}\n${String(before.text || "").slice(0, 6000)}`);
+      const unnamed = (item) => !item || !(item.label || item.description || item.placeholder);
+      const blindPoint = POINT_ACTIONS.has(action) && action !== "scroll" && !node && pageAsks;
+      const blindText = pageAsks && ((action === "type" && unnamed(before.focused)) || (action === "set-value" && unnamed(node)));
+      if (humanCheck(node) || ((action === "type" || action === "key") && humanCheck(before.focused)) || blindPoint || blindText) {
+        fail("HUMAN_CHECK", "That's a CAPTCHA, passkey or verification code. Proving you're a person, or that it's you, stays with you: HANNAH never answers or bypasses it.");
+      }
       const where = `${app?.name || "the app"}${before.window?.title ? ` — “${before.window.title}”` : ""}`;
       const describe = action === "type" || action === "set-value" ? `type “${String(options.text).slice(0, 120)}${String(options.text).length > 120 ? "…" : ""}”` : action === "key" ? `press ${[...(helperOptions.modifiers || []), helperOptions.key].join("+")}` : `${action.replace("-", " ")} ${targetName ? `“${targetName}”` : node?.role ? node.role.replace(/^AX/, "") : `at ${helperOptions.x}, ${helperOptions.y}`}`;
       if (["press", "click", "double-click"].includes(action) && targetName && deps.neverPress?.test(targetName)) fail("REFUSED", `HANNAH never presses “${targetName}”: paying and placing orders stay with you.`);

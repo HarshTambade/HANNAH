@@ -1,9 +1,26 @@
-"""Actions for applications: list, search, install, remove and update (deb via apt, snap, Flatpak).
+"""Actions for applications: list, search, info, launch, install, remove and update (deb via apt, snap, Flatpak).
 
 Installing and removing go to the system: apt with DEBIAN_FRONTEND=noninteractive
 and no recommended extras, snaps through snapd, Flatpaks system-wide from
 Flathub. "Done" means the package was looked up again afterwards and is (or is
 no longer) there. Removing refuses anything apps/protect.py protects.
+
+Installing refuses an unverified source (apps/sources.py): a deb whose
+candidate version would come from a PPA or any repository that isn't an
+official archive, or a "flathub" remote configured with some other URL. For a
+deb the check covers the named package and every package `apt-get -s install`
+says it would install or upgrade with it. The check runs when the plan is
+checked, against the package index as it is then; the install step refreshes
+the index first, so a repository added or changed in between is not seen by it.
+
+apps.info describes one package (apps/info.py) before it is installed, opened
+or removed: version, origin, size, licence and, for a Flatpak, its sandbox
+permissions. The Intelligence Service attaches that to install and remove
+steps so the approval card shows the source and the permissions.
+
+apps.launch is described here so every planner sees it, but it is
+runs_as="never" for the broker: the Intelligence Service runs it in the
+person's own session (apps/launch.py says why).
 """
 from __future__ import annotations
 
@@ -13,13 +30,14 @@ from typing import Dict, List
 
 from .. import syscmd
 from ..actions import Risk, Verification, action
-from ..apps import sources
+from ..apps import launch, sources
 from ..apps.protect import removal_problems
 from ..schema import obj
 
 SOURCES = ["apt", "snap", "flatpak"]
 SOURCE_TOOL = {"apt": "apt-get", "snap": "snap", "flatpak": "flatpak"}
 FLATHUB = "flathub"
+ANY_ID = f"{sources.APT_ID}|{sources.SNAP_ID}|{sources.FLATPAK_ID}"
 DPKG_CONF = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
 
 
@@ -44,6 +62,59 @@ def _by_tool(results) -> Dict[str, object]:
 def _id_check(params: dict) -> List[str]:
     problem = sources.id_problem(params["source"], params["id"])
     return [problem] if problem else []
+
+
+def source_problems(source: str, package_id: str, runner=None) -> List[str]:
+    """Refuse an unverified source: a deb from a PPA or another unofficial archive, or a hijacked flathub remote.
+
+    Asked of the tools on this system when there are any; with no apt-cache (or no flatpak) there is
+    nothing to install from, and the install itself reports that."""
+    run = runner or syscmd.runner()
+    if source == "apt" and run.which("apt-cache"):
+        result = run.run(sources.apt_policy_argv(package_id), timeout=60)
+        if result.returncode != 0:
+            return [f"apt can't say where {package_id} would come from: {(result.stderr or result.stdout).strip()[:300]}"]
+        problem = sources.apt_source_problem(package_id, sources.parse_apt_policy(result.stdout))
+        return [problem] if problem else _apt_dependency_problems(package_id, run)
+    if source == "flatpak" and run.which("flatpak"):
+        result = run.run(sources.FLATPAK_REMOTES, timeout=30)
+        remotes = sources.parse_flatpak_remotes(result.stdout) if result.returncode == 0 else {}
+        problem = sources.flatpak_remote_problem(FLATHUB, remotes)
+        return [problem] if problem else []
+    return []
+
+
+MAX_DEPENDENCIES = 2000
+
+
+def _apt_dependency_problems(package_id: str, run) -> List[str]:
+    """Every other package apt would install or upgrade alongside package_id must come from a verified source too."""
+    if not run.which("apt-get"):
+        return []
+    sim = run.run(sources.apt_simulate_install_argv(package_id), timeout=120)
+    if sim.returncode != 0:
+        return [f"apt can't work out what installing {package_id} would bring with it: {(sim.stderr or sim.stdout).strip()[-300:]}"]
+    planned = sources.parse_apt_simulation(sim.stdout)
+    deps = sorted({row["id"] for row in planned["install"] + planned["upgrade"]} - {package_id})
+    if not deps:
+        return []
+    if len(deps) > MAX_DEPENDENCIES:
+        return [f"Installing {package_id} would bring {len(deps)} other packages; HANNAH checks the source of at most {MAX_DEPENDENCIES}."]
+    result = run.run(["apt-cache", "policy", "--", *deps], timeout=120)
+    if result.returncode != 0:
+        return [f"apt can't say where {package_id}'s dependencies would come from: {(result.stderr or result.stdout).strip()[:300]}"]
+    policies = sources.parse_apt_policies(result.stdout)
+    problems = []
+    for dep in deps:
+        policy = policies.get(dep)
+        problem = (f"apt can't say where {dep} would come from." if policy is None else sources.apt_source_problem(dep, policy))
+        if problem:
+            problems.append(f"{package_id} needs {dep}: {problem}")
+    return problems
+
+
+def _install_check(params: dict) -> List[str]:
+    return _id_check(params) or source_problems(params["source"], params["id"])
 
 
 def is_installed(source: str, package_id: str, runner=None) -> bool:
@@ -129,6 +200,59 @@ action(
 )
 
 
+# ---------------------------------------------------------------- apps.info
+
+INFO_SOURCES = ["apt", "deb", "snap", "flatpak"]
+
+
+def _info_check(params: dict) -> List[str]:
+    problem = sources.id_problem("apt" if params["source"] == "deb" else params["source"], params["id"])
+    return [problem] if problem else []
+
+
+def build_info(params: dict) -> List[List[str]]:
+    source = "apt" if params["source"] == "deb" else params["source"]
+    return [[*APPS_CLI, "info", source, "--", params["id"]]]
+
+
+def parse_info(params: dict, results) -> dict:
+    last = results[-1] if results else None
+    if last is None or last.returncode != 0:
+        try:
+            message = json.loads(last.stdout).get("error") if last is not None else None
+        except (ValueError, AttributeError):
+            message = None
+        return {"error": (message or (last.stderr if last else "") or "reading the package failed").strip()[-300:]}
+    return json.loads(last.stdout)
+
+
+action(
+    id="apps.info", title="Show an application's details",
+    description="Version, where it comes from (and whether that source is verified), size, licence and, for a Flatpak, "
+                "its sandbox permissions; for an installed snap, its connected interfaces.",
+    risk=Risk.READ, runs_as="caller",
+    params=obj({"source": {"type": "string", "enum": INFO_SOURCES}, "id": {"type": "string", "minLength": 2, "maxLength": 255, "pattern": ANY_ID}},
+               ("source", "id")),
+    build=build_info, parse=parse_info, extra_check=_info_check, category="apps", timeout=120,
+    examples=("what permissions does gimp have", "where does vlc come from", "how big is the spotify flatpak"),
+)
+
+
+# ---------------------------------------------------------------- apps.launch
+
+action(
+    id="apps.launch", title="Open an application",
+    description="Open an installed application by its desktop entry, in your own session, as you. Only an entry that is installed "
+                "and shown in the launcher; never a command line. Run by your Intelligence Service, not the broker.",
+    risk=Risk.USER, runs_as="never",
+    params=obj({"desktop_id": {"type": "string", "pattern": launch.DESKTOP_ID, "maxLength": 210}}, ("desktop_id",)),
+    build=lambda p: [launch.command(launch.resolve(p["desktop_id"])[0])] if launch.resolve(p["desktop_id"])[0] else [],
+    extra_check=lambda p: [problem for problem in [launch.resolve(p["desktop_id"])[1]] if problem],
+    category="apps", timeout=30, reversible=True,
+    examples=("open firefox", "launch the text editor"),
+)
+
+
 # ---------------------------------------------------------------- apps.install
 
 def build_install(params: dict) -> List[List[str]]:
@@ -162,7 +286,7 @@ action(
     id="apps.install", title="Install an application",
     description="Install a package from apt, the Snap Store or Flathub (system-wide), then check that it's installed.",
     risk=Risk.PRIVILEGED, params=PACKAGE_PARAMS, build=build_install, parse=parse_change, verify=verify_installed,
-    extra_check=_id_check, category="apps", timeout=1800,
+    extra_check=_install_check, category="apps", timeout=1800,
     examples=("install vlc", "install the gimp flatpak"),
 )
 

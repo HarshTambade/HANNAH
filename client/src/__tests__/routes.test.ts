@@ -56,8 +56,20 @@ describe("routes", () => {
     expect(screenForLocation(at("/app/"), "/app/")).toBe("landing");
   });
 
+  it("serves the companion window at /companion, outside the signed-in app screens", () => {
+    expect(screenForLocation(at("/companion"))).toBe("companion-window");
+    expect(screenForLocation(at("/companion/", "", "?desktop=1"))).toBe("companion-window");
+    expect(screenForLocation(at("/app/companion"), "/app/")).toBe("companion-window");
+    expect(pathForScreen("companion-window", "/app/")).toBe("/app/companion");
+    expect(ROUTE_TITLES["companion-window"]).toBe("Companion · HANNAH");
+    // /dashboard stays the Dashboard ("companion" is its historical screen id).
+    expect(screenForLocation(at("/dashboard"))).toBe("companion");
+    // Its hash commands for the desktop window are not legacy "#/" routes.
+    expect(legacyHashRedirect(at("/companion", "#companion-hide-1"))).toBeNull();
+  });
+
   it("gives every screen a title and every app path a built page", () => {
-    expect(APP_ROUTE_PATHS).toEqual(["/chat", "/dashboard", "/agents", "/models", "/memory", "/automations", "/settings", "/integrations", "/marketplace", "/actions", "/robotics", "/robot-os", "/devices", "/system", "/bots", "/computers", "/routines", "/skills", "/vault", "/teams", "/artifacts", "/activity"]);
+    expect(APP_ROUTE_PATHS).toEqual(["/chat", "/dashboard", "/agents", "/models", "/memory", "/automations", "/settings", "/integrations", "/marketplace", "/actions", "/robotics", "/robot-os", "/devices", "/system", "/bots", "/computers", "/routines", "/skills", "/vault", "/teams", "/artifacts", "/activity", "/companion"]);
     for (const title of Object.values(ROUTE_TITLES)) expect(title).toMatch(/HANNAH/);
   });
 });

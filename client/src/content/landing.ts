@@ -166,7 +166,9 @@ export const ROUTING_MODES = [
   ["Best quality", "The most capable model you can use, for every message."],
   ["Budget", "The lowest-cost model that can still handle the message."],
   ["Fastest", "The quickest measured model, then models known to be fast."],
-  ["Private", "Only models on your own hardware or this HANNAH server. Nothing goes to a cloud AI provider."],
+  ["Local only", "Only models running on the same machine as the HANNAH server (in the desktop app, this computer). Nothing leaves that machine, not even to your local network."],
+  ["Private", "Only models on hardware you control: this machine, your local network or a server you declared. Nothing goes to a cloud AI provider."],
+  ["Offline", "Only models on the HANNAH server's own machine, and nothing that needs the internet. For a model inside the app itself, pick the browser or on-device mode."],
   ["Custom", "Your own provider list and quality ceiling."],
 ] as const;
 

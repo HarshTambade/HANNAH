@@ -157,3 +157,23 @@ describe("the server voice is used only where it's offered", () => {
     net.connected = false;
   });
 });
+
+describe("Hinglish with the server voice", () => {
+  it("asks Mithi for its English voice (the text is Latin script), then the device says it in en-IN if Mithi fails", async () => {
+    const { apiFetch } = await import("../services/api");
+    const { resetVoiceAvailability } = await import("../services/SpeechService");
+    resetVoiceAvailability();
+    const bodies: Array<{ language?: string }> = [];
+    vi.mocked(apiFetch).mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/voice/providers")) return new Response(JSON.stringify({ mithi: true }), { status: 200 });
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response("", { status: 503 });
+    });
+    net.connected = true;
+    const synthesis = fakeSynthesis();
+    await SpeechService.speak("Kal milte hain.", "hi-Latn");
+    expect(bodies).toEqual([{ text: "Kal milte hain.", language: "en-US" }]);
+    expect(synthesis.spoken).toEqual(["Kal milte hain."]);
+    net.connected = false;
+  });
+});

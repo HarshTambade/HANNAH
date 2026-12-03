@@ -24,7 +24,16 @@ Around the steps:
 - a recurring request ("... every morning") becomes a plan to schedule it
   (schedule.py), allowed only when every step is a read or a user-risk change;
 - a request made for an agent or a workflow may only run the skills assigned
-  to it (skills/assign.py).
+  to it (skills/assign.py);
+- installing or removing an app: the step carries the package's source (and
+  whether it is verified) and, for a Flatpak, its permissions, read with
+  apps.info while planning, so the approval shows them; an install from an
+  unverified source is refused before anyone is asked;
+- opening an app (apps.launch) is the one step not sent to the broker: this
+  service runs it in the person's own session after the same approval
+  (apps/launch.py says why), and audits it;
+- plan_app makes the same kind of plan from the Apps screen (launch, install,
+  remove or update a named package) without going through words.
 """
 from __future__ import annotations
 
@@ -36,6 +45,10 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from .. import __version__, api, models
+from ..actions import REGISTRY
+from ..apps import info as app_info
+from ..apps import sources as app_sources
+from ..apps.launch import Launcher, id_problem as desktop_id_problem
 from ..memory import Memory, SecretRejected, find_secret
 from ..memory_sync import MemoryStorage
 from ..notify import Notifier
@@ -55,6 +68,14 @@ log = logging.getLogger("hannah_os.intelligence")
 ASSIGNEE = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 
 MAX_LIVE_PLANS = 50
+
+# Steps this service runs itself, in the person's session, instead of sending them to the broker.
+SESSION_ACTIONS = ("apps.launch",)
+SESSION_DECISION = {"allowed": True, "needsConfirmation": True, "polkitAction": None,
+                    "reason": "Opens an app in your own session, as you (run by your Intelligence Service, not the broker); "
+                              "confirm it first."}
+PACKAGE_STEPS = ("apps.install", "apps.remove")
+APP_OPS = {"launch": "apps.launch", "install": "apps.install", "remove": "apps.remove", "update": "apps.update"}
 
 # A read that shows whether a change took effect: action -> (read action, params from the step's params).
 FOLLOW_UP = {
@@ -92,7 +113,7 @@ class Intelligence:
     def __init__(self, broker: Optional[BrokerLink] = None, config: Optional[dict] = None, memory: Optional[Memory] = None,
                  redactor: Optional[Redactor] = None, history_path: Optional[str] = None, home: Optional[str] = None,
                  resources=None, servers=None, notifier: Optional[Notifier] = None, storage: Optional[MemoryStorage] = None,
-                 voice: Optional[Voice] = None):
+                 voice: Optional[Voice] = None, launcher: Optional[Launcher] = None):
         self.broker = broker or BrokerLink()
         self.config = config if config is not None else configuration.load()
         self.memory = memory
@@ -102,6 +123,7 @@ class Intelligence:
         self.voice = voice or Voice(self.config)
         self.history_path = history_path or default_history_path()
         self.home = home or os.path.expanduser("~")
+        self.launcher = launcher or Launcher(home=self.home)
         self._resources = resources      # for tests: a models.Resources, or a callable returning one
         self._servers = servers          # for tests: detect_servers() replacement
         self._lock = threading.RLock()
@@ -189,7 +211,12 @@ class Intelligence:
             for step in draft.steps:
                 self._admit(plan, step, catalog, assignee)
             answer, refused = draft.answer, False
-        record = {"plan": plan, "answer": answer, "assignee": assignee, "refused": refused}
+        packages = self._describe_packages(plan, probe, catalog) if recurrence is None else {}
+        return self._open(plan, {"answer": answer, "assignee": assignee, "refused": refused, "packages": packages}, notify)
+
+    def _open(self, plan: Plan, extra: dict, notify: Optional[bool]) -> dict:
+        """Keep the plan for approval, run its reads now, notify, save, and return its view."""
+        record = {"plan": plan, **extra}
         with self._lock:
             self._live[plan.id] = record
             while len(self._live) > MAX_LIVE_PLANS:
@@ -207,6 +234,99 @@ class Intelligence:
             self._notify_approval(plan)
         self._save_history()
         return self.view(record)
+
+    # --- packages and apps -------------------------------------------------------
+
+    def _describe_packages(self, plan: Plan, probe: Probe, catalog: Catalog) -> Dict[int, dict]:
+        """apps.info for each install or remove step: its source, whether that is verified, its permissions.
+        An install from an unverified source is refused here, before anyone is asked to approve it."""
+        out: Dict[int, dict] = {}
+        for index, step in enumerate(plan.steps):
+            if step.action not in PACKAGE_STEPS or step.status != "proposed":
+                continue
+            source, package_id = step.params.get("source"), step.params.get("id")
+            if not isinstance(source, str) or not isinstance(package_id, str):
+                continue
+            found = probe.read("apps.info", {"source": source, "id": package_id},
+                               f"Looks up where {package_id} comes from and what it may do.") if "apps.info" in catalog else None
+            if not isinstance(found, dict) or found.get("error"):
+                why = found.get("error") if isinstance(found, dict) else (probe.failure("apps.info") or "this broker has no apps.info")
+                out[index] = {"source": source, "id": package_id, "verified": None, "permissions": None,
+                              "unavailable": f"Its source and permissions couldn't be read: {why}"}
+                step.why += f" Source: {source} (not checked: {why})."
+                continue
+            details = app_info.summary(found)
+            out[index] = details
+            origin = details.get("origin") or details.get("originUrl") or source
+            verdict = "verified" if details.get("verified") else "NOT verified" if details.get("verified") is False else "unchecked"
+            step.why += f" Source: {source}, {origin} ({verdict})."
+            if details.get("permissions"):
+                step.why += " Permissions: " + " ".join(details["permissions"][:8])
+            elif details.get("permissionsNote"):
+                step.why += " " + details["permissionsNote"]
+            if step.action == "apps.install" and details.get("verified") is False:
+                step.status = "refused"
+                step.error = {"code": "refused", "message": details.get("sourceProblem") or "That source isn't verified."}
+        return out
+
+    def _admit_session(self, plan: Plan, step: Step, catalog: Catalog) -> None:
+        """A step this service runs itself (apps.launch): risk from the catalog, the check and the decision from here."""
+        entry = catalog.get(step.action)
+        local = REGISTRY.get(step.action)
+        if entry is None and local is None:
+            plan.notes.append(f"“{step.action}” isn't an action this computer has, so that step was left out.")
+            return
+        step.risk = entry.risk if entry is not None else local.risk.value
+        errors = self.launcher.check(step.params)
+        if errors:
+            step.status = "refused"
+            step.decision = {"allowed": False, "needsConfirmation": False, "polkitAction": None, "reason": errors[0]}
+            step.error = {"code": "invalid-params", "message": errors[0]}
+        else:
+            step.decision = dict(SESSION_DECISION)
+        plan.steps.append(step)
+
+    def plan_app(self, op: str, params: Optional[dict], workspace: str = "default") -> dict:
+        """A plan for one app operation from the Apps screen: launch {desktop_id}, install or remove {source, id},
+        update {source?}. The same checks, package details and approval as a request in words; nothing runs here."""
+        action = APP_OPS.get(op) if isinstance(op, str) else None
+        if action is None:
+            raise RpcError("bad-request", f"op must be one of {', '.join(APP_OPS)}.")
+        params = dict(params or {})
+        if op == "launch":
+            problem = desktop_id_problem(params.get("desktop_id"))
+            if set(params) != {"desktop_id"} or problem:
+                raise RpcError("invalid-params", problem or "launch takes {desktop_id}.")
+            what = params["desktop_id"]
+            understood, why = f"Open {what}.", f"Opens {what} in your session."
+        elif op in ("install", "remove"):
+            source = "apt" if params.get("source") == "deb" else params.get("source")
+            if set(params) != {"source", "id"} or source not in ("apt", "snap", "flatpak"):
+                raise RpcError("invalid-params", f"{op} takes {{source: apt|snap|flatpak, id}}.")
+            problem = app_sources.id_problem(source, params["id"])
+            if problem:
+                raise RpcError("invalid-params", problem)
+            params = {"source": source, "id": params["id"]}
+            understood = f"{'Install' if op == 'install' else 'Remove'} {params['id']} ({source})."
+            why = f"Installs {params['id']} from {source}." if op == "install" else f"Removes {params['id']} ({source}); your files are kept."
+        else:
+            if set(params) - {"source"} or params.get("source") not in (None, "apt", "snap", "flatpak"):
+                raise RpcError("invalid-params", "update takes {source?: apt|snap|flatpak}.")
+            params = {"source": params["source"]} if params.get("source") else {}
+            understood = f"Update your {params['source'] + ' ' if params.get('source') else ''}apps."
+            why = "Updates installed apps to their latest versions."
+        if not self._valid_workspace(workspace):
+            raise RpcError("bad-request", "workspace must be letters, digits, dots, dashes or underscores.")
+        catalog = self.broker.catalog()
+        notes: List[str] = []
+        if catalog.source != "broker":
+            notes.append("The HANNAH OS broker isn't reachable, so nothing can be inspected or run; this plan is a preview.")
+        probe = Probe(self._run_read, catalog)
+        plan = Plan(request=f"apps {op} " + " ".join(str(v) for v in params.values()), understood=understood,
+                    capabilities=["apps"], inspected=probe.inspected, steps=[], source="app", workspace=workspace, notes=notes)
+        self._admit(plan, Step(action=action, params=params, why=why), catalog)
+        packages = self._describe_packages(plan, probe, catalog)
+        return self._open(plan, {"answer": None, "assignee": None, "refused": False, "packages": packages}, None)
 
     def _draft(self, text: str, workspace: str, cwd: Optional[str], catalog: Catalog, notes: List[str],
                probe: Probe) -> Tuple[Draft, str]:
@@ -281,6 +401,9 @@ class Intelligence:
 
     def _admit(self, plan: Plan, step: Step, catalog: Catalog, assignee: Optional[dict] = None) -> None:
         """Steps 5 and 6: risk from the catalog, the decision from the broker; drop what can't be a step."""
+        if step.action in SESSION_ACTIONS:
+            self._admit_session(plan, step, catalog)
+            return
         entry = catalog.get(step.action)
         if entry is None:
             plan.notes.append(f"“{step.action}” isn't an action this computer's broker has, so that step was left out.")
@@ -424,8 +547,14 @@ class Intelligence:
             step.status = "refused"
             return
         step.status = "running"
-        outcome = self.broker.run(step.action, step.params, confirmed=confirmed, plan_hash=plan.hash if confirmed else None,
-                                  request_id=f"{plan.id}:{index}")
+        if step.action in SESSION_ACTIONS:
+            if not confirmed:   # a user-risk step never runs without the approval
+                step.status, step.error = "refused", {"code": "needs-confirmation", "message": "Approve it first."}
+                return
+            outcome = self.launcher.run(step.params, plan_hash=plan.hash, request_id=f"{plan.id}:{index}")
+        else:
+            outcome = self.broker.run(step.action, step.params, confirmed=confirmed, plan_hash=plan.hash if confirmed else None,
+                                      request_id=f"{plan.id}:{index}")
         if not outcome.get("ok"):
             error = outcome.get("error") or {"code": "failed", "message": "It failed."}
             step.error = {"code": error.get("code"), "message": error.get("message")}
@@ -575,6 +704,9 @@ class Intelligence:
             step["index"] = index
             step["title"] = entry.title if entry else step["action"]
             step["needsApproval"] = step["status"] == "proposed" and bool((step.get("decision") or {}).get("needsConfirmation"))
+            package = (record.get("packages") or {}).get(index)
+            if package is not None:
+                step["package"] = package
             if masked and entry:
                 for name in entry.secret_params():
                     if name in step["params"]:

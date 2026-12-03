@@ -15,6 +15,8 @@ const HASH = "b".repeat(64);
 /** Installs the test double. `approve` waits until the test calls window.__testReleaseApproval(). */
 async function installFakeHannahOS(page: Page) {
   await page.addInitScript((hash) => {
+    // These tests are about /system: the HANNAH OS first run (components/firstrun) has already been finished.
+    localStorage.setItem("hannah.os.firstRun.done.v1", "1");
     const step = (action: string, risk: string, decision: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ action, params: {}, why: "", risk, decision, status: "proposed", result: null, verification: null, error: null, ...extra });
     const plan = {
       id: "e2e0plan0000001", hash, request: "Prepare this computer for ROS development", understood: "Install the ROS 2 development tools, make a workspace, and start your approved patrol mission.",

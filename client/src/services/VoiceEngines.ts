@@ -11,6 +11,9 @@
  *   groq-whisper  record on the device, transcribe with Groq Whisper (hosted);
  *                 works in browsers without built-in recognition
  *
+ * Language and style: English, Hindi, Hinglish (hi-Latn) and Marathi; speed
+ * and emotion. How each engine gets them is in voiceStyle.ts.
+ *
  * Barge-in: while HANNAH speaks, the microphone listens for the user's voice
  * (with echo cancellation) and stops playback as soon as they start talking.
  *
@@ -22,19 +25,20 @@ import { apiFetch, apiUrl } from "./api";
 import { SpeechService } from "./SpeechService";
 import { chunkForSpeech, speakableText } from "./SpeakableText";
 import { VoiceService, type TranscriptListener } from "./VoiceService";
+import { clampSpeed, parseEmotion, playbackRate, voicesForLanguage, whisperLanguage, type VoiceEmotion } from "./voiceStyle";
 
 export type TtsEngine = "auto" | "system" | "openai";
 export type SttEngine = "system" | "groq-whisper";
-export type VoiceSettings = { tts: TtsEngine; openaiVoice: string; systemVoice: string; stt: SttEngine; bargeIn: boolean };
+export type VoiceSettings = { tts: TtsEngine; openaiVoice: string; systemVoice: string; stt: SttEngine; bargeIn: boolean; speed: number; emotion: VoiceEmotion };
 export type VoiceProviders = {
-  tts: Array<{ id: "openai"; label: string; available: boolean; voices: string[]; model: string }>;
+  tts: Array<{ id: "openai"; label: string; available: boolean; voices: string[]; model: string; emotion?: boolean }>;
   stt: Array<{ id: "groq-whisper"; label: string; available: boolean; model: string }>;
   mithi: boolean;
 };
 
 const SETTINGS_KEY = "hannah.voice.settings.v1";
 export const VOICE_SETTINGS_EVENT = "hannah:voice-settings";
-const DEFAULTS: VoiceSettings = { tts: "auto", openaiVoice: "coral", systemVoice: "", stt: "system", bargeIn: true };
+const DEFAULTS: VoiceSettings = { tts: "auto", openaiVoice: "coral", systemVoice: "", stt: "system", bargeIn: true, speed: 1, emotion: "warm" };
 
 export function readVoiceSettings(): VoiceSettings {
   try {
@@ -45,6 +49,9 @@ export function readVoiceSettings(): VoiceSettings {
       systemVoice: typeof parsed.systemVoice === "string" ? parsed.systemVoice : "",
       stt: parsed.stt === "groq-whisper" ? "groq-whisper" : "system",
       bargeIn: parsed.bargeIn !== false,
+      // Settings saved before speed and emotion existed read as HANNAH's usual warm voice at normal speed.
+      speed: clampSpeed(parsed.speed),
+      emotion: parseEmotion(parsed.emotion),
     };
   } catch {
     return { ...DEFAULTS };
@@ -77,10 +84,11 @@ export async function loadVoiceProviders(): Promise<VoiceProviders | null> {
 let currentAudio: HTMLAudioElement | null = null;
 let interrupted = false;
 
-async function playBlob(blob: Blob) {
+async function playBlob(blob: Blob, rate = 1) {
   const url = URL.createObjectURL(blob);
   const audio = new Audio(url);
   currentAudio = audio;
+  audio.playbackRate = rate;
   try {
     await new Promise<void>((resolve, reject) => {
       audio.onended = () => resolve();
@@ -97,11 +105,12 @@ async function playBlob(blob: Blob) {
   }
 }
 
-async function openaiSpeech(text: string, voice: string) {
+async function openaiSpeech(text: string, voice: string, emotion: VoiceEmotion) {
+  // The server turns the emotion into a speaking instruction (gpt-4o voices only).
   const response = await apiFetch(apiUrl("/api/voice/speak"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice }),
+    body: JSON.stringify({ text, voice, emotion }),
     signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) {
@@ -121,18 +130,19 @@ export const VoiceOut = {
     const settings = readVoiceSettings();
     interrupted = false;
     const say = speakableText(text) || text;
+    const style = { speed: settings.speed, emotion: settings.emotion };
     if (settings.tts === "openai") {
       // OpenAI takes up to 4,096 characters; fetch the next piece while this one plays.
       const pieces = chunkForSpeech(say, 1500);
       let played = 0;
       try {
-        let next = pieces.length ? openaiSpeech(pieces[0], settings.openaiVoice) : null;
+        let next = pieces.length ? openaiSpeech(pieces[0], settings.openaiVoice, settings.emotion) : null;
         for (let index = 0; index < pieces.length && next; index += 1) {
           const blob = await next;
-          next = index + 1 < pieces.length ? openaiSpeech(pieces[index + 1], settings.openaiVoice) : null;
+          next = index + 1 < pieces.length ? openaiSpeech(pieces[index + 1], settings.openaiVoice, settings.emotion) : null;
           next?.catch(() => undefined);
           if (interrupted) return "interrupted";
-          await playBlob(blob);
+          await playBlob(blob, playbackRate("openai", style));
           played += 1;
           if (interrupted) return "interrupted";
         }
@@ -140,12 +150,12 @@ export const VoiceOut = {
       } catch (error) {
         if (interrupted) return "interrupted";
         // Fall back to the device voice for what's left, so the reply is still heard.
-        const name = await SpeechService.speak(pieces.slice(played).join(" "), language, { systemOnly: true, voiceName: settings.systemVoice });
+        const name = await SpeechService.speak(pieces.slice(played).join(" "), language, { systemOnly: true, voiceName: settings.systemVoice, style });
         return interrupted ? "interrupted" : `${name} (OpenAI voice unavailable: ${error instanceof Error ? error.message : "error"})`;
       }
     }
     try {
-      const name = await SpeechService.speak(say, language, { systemOnly: settings.tts === "system", voiceName: settings.systemVoice });
+      const name = await SpeechService.speak(say, language, { systemOnly: settings.tts === "system", voiceName: settings.systemVoice, style });
       return interrupted ? "interrupted" : name;
     } catch (error) {
       if (interrupted) return "interrupted";
@@ -162,8 +172,7 @@ export const VoiceOut = {
 /** Installed device voices for a language, for the voice picker. */
 export function systemVoices(language: SpeechLanguage) {
   if (typeof window === "undefined" || !window.speechSynthesis) return [];
-  const prefix = language.split("-")[0].toLowerCase();
-  return window.speechSynthesis.getVoices().filter((voice) => voice.lang.toLowerCase().startsWith(prefix)).map((voice) => ({ name: voice.name, local: voice.localService }));
+  return voicesForLanguage(window.speechSynthesis.getVoices(), language).map((voice) => ({ name: voice.name, local: voice.localService }));
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +273,7 @@ async function startWhisperSession(language: SpeechLanguage, onTranscript: Trans
   const transcribe = async (blob: Blob) => {
     if (blob.size < 1500) return;
     try {
-      const response = await apiFetch(apiUrl(`/api/voice/transcribe?language=${language.split("-")[0]}`), { method: "POST", headers: { "Content-Type": type.split(";")[0] }, body: blob, signal: AbortSignal.timeout(30_000) });
+      const response = await apiFetch(apiUrl(`/api/voice/transcribe?language=${whisperLanguage(language)}`), { method: "POST", headers: { "Content-Type": type.split(";")[0] }, body: blob, signal: AbortSignal.timeout(30_000) });
       const body = await response.json().catch(() => ({})) as { text?: string; error?: string };
       if (!response.ok) throw new Error(body.error || "Transcription failed.");
       if (body.text && !stopped) onTranscript(body.text, true);

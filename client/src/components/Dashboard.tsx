@@ -11,6 +11,7 @@ import { GUARDIAN_EVENT, GuardianAgent } from "../services/GuardianAgent";
 import { apiUrl } from "../services/api";
 import { ChaosEngine, type DegradedState } from "../services/ChaosEngine";
 import { RemindersCard } from "./Reminders";
+import DesktopHome from "./home/DesktopHome";
 import { DeviceTasksCard } from "./DeviceTasksPanel";
 import { CommunicationsCard } from "./CommunicationsCard";
 
@@ -263,6 +264,7 @@ export default function Dashboard({ onOpenChat, onOpenMemory, onOpenAutomations,
   const statusText = health.state === "ready"
     ? `Online · ${health.provider ?? "AI"} ready`
     : health.state === "no-model" ? "Online · add your own key" : health.state === "unreachable" ? "Server unreachable" : "Checking server…";
+  const statusTone = health.state === "ready" ? "green" : health.state === "no-model" ? "amber" : health.state === "unreachable" ? "red" : "slate";
 
   return (
     <main className="mx-auto w-full max-w-6xl px-3 pb-12 pt-5 sm:px-6 sm:pt-8">
@@ -274,13 +276,21 @@ export default function Dashboard({ onOpenChat, onOpenMemory, onOpenAutomations,
         </div>
       )}
 
+      <header className="mb-4 flex flex-wrap items-end justify-between gap-2">
+        <h1 className="display-title text-[clamp(2rem,4.5vw,3.25rem)]">{greeting()}.</h1>
+        <Badge>{statusText}</Badge>
+      </header>
+
+      {/* The desktop home first; every card loads and fails on its own. */}
+      <DesktopHome companionStatus={statusText} companionTone={statusTone} hasHistory={history.length > 0} onOpenChat={onOpenChat} />
+
+      <h2 className="mb-3 mt-2 text-base font-semibold text-ink">Conversations and analytics</h2>
       <div className="grid gap-3 sm:gap-4 lg:grid-cols-3">
         {/* Hero — mirrors the "An AI Assistant That Truly Delivers" slide. */}
         <Deck tone="sky" label="Overview" className="lg:col-span-3">
           <div className="mt-8 grid flex-1 items-center gap-8 md:grid-cols-[1.1fr_1fr]">
             <div>
-              <Badge>{statusText}</Badge>
-              <h1 className="display-title mt-5 text-[clamp(2.4rem,5.5vw,4rem)]">{greeting()}.</h1>
+              <h2 className="display-title text-[clamp(2rem,4.5vw,3.25rem)]">Your conversations</h2>
               <p className="mt-3 max-w-md text-[15px] leading-relaxed text-slate-600">
                 {usage.turns
                   ? `${snapshot.userMessages} message${snapshot.userMessages === 1 ? "" : "s"} in your current conversation. Last reply ${relativeTime(usage.lastAt)}.`
@@ -438,7 +448,7 @@ export default function Dashboard({ onOpenChat, onOpenMemory, onOpenAutomations,
         ))}
       </section>
 
-      <p className="mt-8 text-center text-xs text-slate-500">Every number here is computed from activity stored in this browser. Nothing is estimated.</p>
+      <p className="mt-8 text-center text-xs text-slate-500">The home cards show live data from their own source, or say why it's unavailable. The analytics are computed from activity stored in this browser. Nothing is estimated.</p>
     </main>
   );
 }

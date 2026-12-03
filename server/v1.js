@@ -13,20 +13,29 @@
  * tool calls for the caller to run; it never executes them on this route.
  *
  * With "hannah-auto", an optional `hannah.routing` body field picks the mode
- * ({ mode: "quality" | "balanced" | "budget" | "fastest" | "private" |
- * "offline" | "custom", providers?, maxTier?, localOnly? }). HANNAH then
- * chooses across every provider the credential may use. Private and Offline
- * never reach a hosted provider, whether the model is routed or pinned.
+ * ({ mode: "quality" | "balanced" | "budget" | "fastest" | "local" |
+ * "private" | "offline" | "custom", providers?, maxTier?, localOnly? }).
+ * HANNAH then chooses across every provider the credential may use. Local
+ * only and Offline stay on this machine; Private stays on hardware the owner
+ * controls. None of them reaches a hosted provider, routed or pinned.
+ *
+ * Routed requests only go to a model with what the request needs
+ * (response_format, streaming, context; see capabilities.js), or get a 409
+ * capability_unavailable. A pinned model is kept and its gaps are listed in
+ * hannah.limitations. response_format is requested in the prompt (the
+ * adapters don't forward it natively yet) and hannah.structuredOutput says
+ * whether the reply parsed.
  */
 
 const express = require("express");
 const { randomUUID } = require("node:crypto");
-const { defaultModelFor, listProviders } = require("./providers/catalog");
+const { defaultModelFor, getProvider, listProviders } = require("./providers/catalog");
 const { ensureServed, isChatModel } = require("./providers/runtime");
 const { servedStatus } = require("./providers/served");
 const { streamProvider } = require("./providers/runtime");
 const gateway = require("./gateway");
 const modelRouter = require("./router");
+const { describeCandidate, normalizeResponseFormat, requirementsFor } = require("./capabilities");
 
 const MAX_MESSAGES = 100;
 const MAX_TOTAL_CHARS = 400_000;
@@ -97,6 +106,12 @@ function parseModelRef(value, fallbackProviderId) {
   return { auto: false, providerId: fallbackProviderId, model: raw };
 }
 
+/** The final stream chunk's hannah field, only when there's something to say. */
+function streamHannah(routing, extras) {
+  const hannah = { ...(routing ? { routing } : {}), ...extras };
+  return Object.keys(hannah).length ? { hannah } : {};
+}
+
 function createV1Router({ getRequestProvider, allowedProviderIds = () => null, usableProviders = () => [], defaultProviderId, timeoutMs, chatLimiter }) {
   const router = express.Router();
 
@@ -104,12 +119,23 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
     const allowed = allowedProviderIds(req, res);
     const providers = listProviders().filter((provider) => (allowed ? allowed.has(provider.id) : provider.configured));
     // List what each provider serves today: no retired models, and no speech or classifier models.
-    await ensureServed(providers.map((provider) => { try { return getRequestProvider(req, provider.id); } catch { return null; } }));
-    const data = [{ id: "hannah-auto", object: "model", created: 0, owned_by: "hannah", hannah: { description: "HANNAH picks a model by request complexity." } }];
+    const resolved = new Map(providers.map((provider) => { try { return [provider.id, getRequestProvider(req, provider.id)]; } catch { return [provider.id, null]; } }));
+    await ensureServed([...resolved.values()]);
+    const data = [{ id: "hannah-auto", object: "model", created: 0, owned_by: "hannah", hannah: { description: "HANNAH picks a model by request complexity, within the routing mode and what the request needs.", modes: modelRouter.MODES } }];
     for (const provider of providers) {
+      // Describe from the resolved provider when this caller can reach it, else from the catalog entry.
+      const target = resolved.get(provider.id)?.provider || { ...getProvider(provider.id), baseUrl: provider.baseUrl };
+      const health = modelRouter.providerHealth(provider.id);
       for (const model of provider.models) {
         if (!isChatModel(model.id) || servedStatus(provider.id, model.id) === false) continue;
-        data.push({ id: `${provider.id}/${model.id}`, object: "model", created: 0, owned_by: provider.label, hannah: { tools: Boolean(model.tools), vision: Boolean(model.vision), context: model.context ?? null } });
+        data.push({
+          id: `${provider.id}/${model.id}`,
+          object: "model",
+          created: 0,
+          owned_by: provider.label,
+          // tools/vision/context kept for older callers; capabilities is the full descriptor (null = unknown).
+          hannah: { tools: Boolean(model.tools), vision: Boolean(model.vision), context: model.context ?? null, capabilities: describeCandidate(target, model.id, health) },
+        });
       }
     }
     res.json({ object: "list", data });
@@ -122,13 +148,6 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
 
   router.post("/chat/completions", chatLimiter, async (req, res) => {
     const body = req.body || {};
-    const messages = normalizeMessages(body.messages);
-    if (messages?.unsupported) return openAiError(res, 400, messages.unsupported, "unsupported_content");
-    if (!messages) return openAiError(res, 400, "messages must be 1–100 valid chat messages.", "invalid_messages");
-    const tools = normalizeTools(body.tools);
-    if (!tools) return openAiError(res, 400, "tools must be up to 64 OpenAI function tools.", "invalid_tools");
-    const maxTokens = Number.isInteger(body.max_tokens ?? body.max_completion_tokens) ? Math.min(8192, Math.max(1, body.max_tokens ?? body.max_completion_tokens)) : undefined;
-    const temperature = Number.isFinite(body.temperature) ? Math.min(2, Math.max(0, body.temperature)) : undefined;
     const ref = parseModelRef(body.model, req.get("x-hannah-provider") || defaultProviderId(req, res));
     let policy;
     try {
@@ -136,15 +155,45 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
     } catch (error) {
       return openAiError(res, 400, error.message, error.code);
     }
+    const messages = normalizeMessages(body.messages);
+    if (messages?.unsupported) {
+      // Image and audio parts need a model that takes them. Say so first when none
+      // within the routing mode does; either way this route doesn't carry them yet.
+      const rawNeeds = requirementsFor({ messages: body.messages });
+      if (ref.auto && policy && (rawNeeds.vision || rawNeeds.audioIn)) {
+        const usableNow = usableProviders(req, res).filter((item) => !modelRouter.privacyBlocks(policy, item.provider));
+        try {
+          modelRouter.route({ messages: [{ role: "user", content: "" }], policy, usableProviders: usableNow.map((item) => item.provider), needs: { vision: rawNeeds.vision, audioIn: rawNeeds.audioIn } });
+        } catch (error) {
+          if (error instanceof modelRouter.RoutingError) return openAiError(res, error.status, error.message, error.code);
+          throw error;
+        }
+      }
+      return openAiError(res, 400, `${messages.unsupported} To ask about an image, use POST /api/vision/describe.`, "unsupported_content");
+    }
+    if (!messages) return openAiError(res, 400, "messages must be 1–100 valid chat messages.", "invalid_messages");
+    const tools = normalizeTools(body.tools);
+    if (!tools) return openAiError(res, 400, "tools must be up to 64 OpenAI function tools.", "invalid_tools");
+    let responseFormat;
+    try {
+      responseFormat = normalizeResponseFormat(body.response_format);
+    } catch (error) {
+      return openAiError(res, 400, error.message, "invalid_response_format");
+    }
+    const stream = body.stream === true;
+    const maxTokens = Number.isInteger(body.max_tokens ?? body.max_completion_tokens) ? Math.min(8192, Math.max(1, body.max_tokens ?? body.max_completion_tokens)) : undefined;
+    const temperature = Number.isFinite(body.temperature) ? Math.min(2, Math.max(0, body.temperature)) : undefined;
 
     let target;
     let decision = null;
     let usable = [];
+    let limitations = [];
     if (ref.auto && policy) {
-      usable = usableProviders(req, res);
+      // Providers outside the privacy boundary are never contacted, not even for their model list.
+      usable = usableProviders(req, res).filter((item) => !modelRouter.privacyBlocks(policy, item.provider));
       await ensureServed(usable);
       try {
-        decision = modelRouter.route({ messages, tools, policy, usableProviders: usable.map((item) => item.provider), preferredProviderId: req.get("x-hannah-provider") || undefined });
+        decision = modelRouter.route({ messages, tools, policy, responseFormat, stream, usableProviders: usable.map((item) => item.provider), preferredProviderId: req.get("x-hannah-provider") || undefined });
       } catch (error) {
         if (error instanceof modelRouter.RoutingError) return openAiError(res, error.status, error.message, error.code);
         throw error;
@@ -157,7 +206,7 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
         return openAiError(res, error.status || 400, error.message, error.reason || "provider_unavailable");
       }
       if (modelRouter.privacyBlocks(policy, target.provider)) {
-        return openAiError(res, 403, `${policy.mode === "offline" ? "Offline" : "Private"} routing is on, so HANNAH won't send this to ${target.provider.label}, a hosted provider.`, "privacy_blocked", "permission_error");
+        return openAiError(res, 403, modelRouter.privacyBlockedMessage(policy, target.provider), "privacy_blocked", "permission_error");
       }
     }
     const credentialId = res.locals.hannahApiTokenId;
@@ -182,11 +231,18 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
       if (pick?.model) model = pick.model;
       routing = { ...classification, model, tier: pick?.tier, reason: pick?.reason };
     }
+    // Not routed by capability: the chosen model is kept and its gaps are said.
+    if (!decision) limitations = modelRouter.manualLimitations({ provider: target.provider, model, messages, tools, responseFormat, stream }).limitations;
     const id = `chatcmpl-${randomUUID().replace(/-/g, "")}`;
     const created = Math.floor(Date.now() / 1000);
     const publicModel = (providerId, name) => `${providerId}/${name}`;
 
-    if (body.stream === true) {
+    const hannahExtras = (structured) => ({
+      ...(limitations.length ? { limitations } : {}),
+      ...(structured ? { structuredOutput: structured } : {}),
+    });
+
+    if (stream) {
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache, no-transform");
       res.setHeader("X-Accel-Buffering", "no");
@@ -198,17 +254,17 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
       try {
         let result;
         if (tools.length && !gateway.modelSupportsTools(target.provider.id, model)) {
-          const message = await gateway.complete({ provider: target.provider, apiKey: target.apiKey, model, messages, tools, timeoutMs, maxTokens, temperature, singleModel: !ref.auto });
+          const message = await gateway.complete({ provider: target.provider, apiKey: target.apiKey, model, messages, tools, timeoutMs, maxTokens, temperature, singleModel: Boolean(decision) || !ref.auto, responseFormat });
           if (message.content) chunk({ content: message.content });
           result = { content: message.content, tool_calls: message.tool_calls, usage: message.usage || {} };
         } else {
-          result = await streamProvider({ provider: target.provider, apiKey: target.apiKey, model, messages, tools, timeoutMs, maxTokens, temperature, signal: abort.signal, onDelta: (delta) => chunk(delta) });
+          result = await streamProvider({ provider: target.provider, apiKey: target.apiKey, model, messages, tools, systemPrompt: gateway.structuredOutputInstruction(responseFormat), timeoutMs, maxTokens, temperature, signal: abort.signal, onDelta: (delta) => chunk(delta) });
         }
         const calls = result.tool_calls || [];
         if (calls.length) chunk({ tool_calls: calls.map((call, index) => ({ index, ...call })) });
         chunk({}, calls.length ? "tool_calls" : "stop");
         gateway.recordSpend(credentialId, model, result.usage?.promptTokens, result.usage?.completionTokens);
-        send({ id, object: "chat.completion.chunk", created, model: publicModel(target.provider.id, model), choices: [], usage: { prompt_tokens: result.usage?.promptTokens ?? null, completion_tokens: result.usage?.completionTokens ?? null, total_tokens: result.usage?.totalTokens ?? null }, ...(routing ? { hannah: { routing } } : {}) });
+        send({ id, object: "chat.completion.chunk", created, model: publicModel(target.provider.id, model), choices: [], usage: { prompt_tokens: result.usage?.promptTokens ?? null, completion_tokens: result.usage?.completionTokens ?? null, total_tokens: result.usage?.totalTokens ?? null }, ...streamHannah(routing, hannahExtras(calls.length ? null : gateway.checkStructuredReply(result.content, responseFormat))) });
       } catch (error) {
         if (!abort.signal.aborted) {
           const normalized = gateway.normalizeProviderError(error, target.provider.label);
@@ -242,7 +298,10 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
         timeoutMs,
         maxTokens,
         temperature,
-        singleModel: !ref.auto,
+        // A routed request uses only the models route() checked: the provider's own model chain
+        // could fall back to one that lacks the vision, structured output or context it needs.
+        singleModel: Boolean(decision) || !ref.auto,
+        responseFormat,
       });
       const usedModel = message.model || model;
       gateway.recordSpend(credentialId, usedModel, message.usage?.promptTokens, message.usage?.completionTokens);
@@ -255,7 +314,7 @@ function createV1Router({ getRequestProvider, allowedProviderIds = () => null, u
         model: publicModel(message.providerId, usedModel),
         choices: [{ index: 0, message: { role: "assistant", content: calls.length && !message.content ? null : message.content, ...(calls.length ? { tool_calls: calls } : {}) }, finish_reason: calls.length ? "tool_calls" : message.finishReason === "length" ? "length" : "stop" }],
         usage: { prompt_tokens: message.usage?.promptTokens ?? null, completion_tokens: message.usage?.completionTokens ?? null, total_tokens: message.usage?.totalTokens ?? null },
-        hannah: { provider: message.providerLabel, toolMode: message.toolMode, ...(routing ? { routing } : {}), budget: gateway.budgetStatus(credentialId, callerBudget) },
+        hannah: { provider: message.providerLabel, toolMode: message.toolMode, ...(routing ? { routing } : {}), ...hannahExtras(message.structuredOutput || null), budget: gateway.budgetStatus(credentialId, callerBudget) },
       });
     } catch (error) {
       const normalized = gateway.normalizeProviderError(error, error.providerLabel || target.provider.label);

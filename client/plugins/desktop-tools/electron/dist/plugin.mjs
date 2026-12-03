@@ -13,6 +13,12 @@ import { createPlatformAdapter } from "./control.mjs";
 
 // The macOS control helper ships unpacked next to the app archive (it can't run from inside app.asar).
 const controlHelper = () => path.join(app.getAppPath().replace(/app\.asar$/, "app.asar.unpacked"), "assets", "hannah-control");
+// The Linux AT-SPI helper is a Python script electron-builder copies to the resources folder (extraResources);
+// a development copy runs it from the source tree (client/native/linux-control, next to client/electron).
+const linuxControlHelper = () => (app.isPackaged
+  ? path.join(process.resourcesPath, "linux-control", "hannah_atspi_control.py")
+  : path.resolve(app.getAppPath(), "..", "native", "linux-control", "hannah_atspi_control.py"));
+const platformControlHelper = () => (process.platform === "darwin" ? controlHelper() : process.platform === "linux" ? linuxControlHelper() : undefined);
 const STOP_SHORTCUT = process.platform === "darwin" ? "Control+Option+Shift+Escape" : "Ctrl+Alt+Shift+Escape";
 
 const parentWindow = () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -130,7 +136,8 @@ class HannahDesktopImpl {
       captureScreen,
       onScreenSession: (state) => globalThis.__hannahMain?.setScreenIndicator?.(state),
       // Computer control (control.mjs): the platform adapter, its task history, and the menu bar indicator.
-      control: createPlatformAdapter({ platform: process.platform, helperPath: process.platform === "darwin" ? controlHelper() : undefined }),
+      // Linux: used only when the helper file is there; otherwise control reports that it's unavailable.
+      control: createPlatformAdapter({ platform: process.platform, helperPath: platformControlHelper() }),
       controlStorePath: path.join(app.getPath("userData"), "control-tasks.json"),
       ownPid: process.pid,
       stopShortcut: STOP_SHORTCUT,

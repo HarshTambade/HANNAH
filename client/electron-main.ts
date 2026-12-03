@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray, type MenuItemConstructorOptions } from "electron";
 // A named import: electron-updater is compiled with __esModule and has no
 // default export, so a default import is undefined at runtime and crashed the
 // app on launch in 1.3.0.
@@ -159,7 +159,10 @@ async function checkForUpdatesInteractively() {
 // ---------- windows, screens and deep links ----------
 
 function mainWindow() {
-  return BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().startsWith("capacitor-electron://")) ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  // The companion window shows the same app, but it is never "the" HANNAH window.
+  const windows = BrowserWindow.getAllWindows().filter((window) => window !== companionWindow);
+  const focused = BrowserWindow.getFocusedWindow();
+  return windows.find((window) => window.webContents.getURL().startsWith("capacitor-electron://")) ?? (focused !== companionWindow ? focused : null) ?? windows[0];
 }
 
 function showWindow() {
@@ -227,6 +230,136 @@ app.on("open-url", (event, url) => {
   event.preventDefault();
   if (app.isReady()) openDeepLink(url);
   else app.whenReady().then(() => openDeepLink(url));
+});
+
+// ---------- companion window (tray → Companion Window; off by default) ----------
+
+type CompanionBounds = { x: number; y: number; width: number; height: number };
+type CompanionWindowSettings = { enabled?: boolean; bounds?: CompanionBounds };
+let companionWindow: BrowserWindow | null = null;
+let quitting = false;
+/** Set while the companion closes because the main window did; its setting stays on. */
+let closingWithMainWindow = false;
+app.on("before-quit", () => { quitting = true; });
+let companionSettings: CompanionWindowSettings = readJson<CompanionWindowSettings>("companion-window.json", {});
+
+// BEGIN clampCompanionBounds (a copy of src/services/companionWindow.ts; the Electron build copies this file alone, and a test keeps the two identical)
+function clampCompanionBounds(bounds: { x: number; y: number; width: number; height: number }, area: { x: number; y: number; width: number; height: number }) {
+  const finite = (value: number, fallback: number) => (Number.isFinite(value) ? value : fallback);
+  const width = Math.round(Math.min(Math.max(finite(bounds.width, 280), 160), 720, Math.max(area.width, 160)));
+  const height = Math.round(Math.min(Math.max(finite(bounds.height, 360), 200), 900, Math.max(area.height, 200)));
+  const x = Math.round(Math.min(Math.max(finite(bounds.x, area.x + area.width - width - 24), area.x), area.x + Math.max(0, area.width - width)));
+  const y = Math.round(Math.min(Math.max(finite(bounds.y, area.y + area.height - height - 24), area.y), area.y + Math.max(0, area.height - height)));
+  return { x, y, width, height };
+}
+// END clampCompanionBounds
+
+/** The companion page on the same origin as the main window, or null before the app page has loaded. */
+function companionUrl(): string | null {
+  const page = mainWindow()?.webContents.getURL();
+  if (!page || !page.startsWith("capacitor-electron://")) return null;
+  const target = new URL("/companion", page);
+  target.search = "?desktop=1";
+  return target.toString();
+}
+
+function saveCompanionSettings(change: CompanionWindowSettings) {
+  companionSettings = { ...companionSettings, ...change };
+  writeJson("companion-window.json", companionSettings);
+}
+
+/** A small frameless window, always on top, that can be moved, resized, minimized and hidden. */
+function openCompanionWindow() {
+  if (companionWindow && !companionWindow.isDestroyed()) {
+    if (companionWindow.isMinimized()) companionWindow.restore();
+    companionWindow.showInactive();
+    return;
+  }
+  const url = companionUrl();
+  if (!url) return;
+  const saved = companionSettings.bounds;
+  const area = (saved ? screen.getDisplayMatching(saved) : screen.getPrimaryDisplay()).workArea;
+  const bounds = clampCompanionBounds(saved ?? { x: Number.NaN, y: Number.NaN, width: 280, height: 360 }, area);
+  const window = new BrowserWindow({
+    ...bounds,
+    minWidth: 160, minHeight: 200, maxWidth: 720, maxHeight: 900,
+    // Not OS-minimizable: with no taskbar entry a minimized window can't be brought back on Windows or Linux.
+    // The page's own minimize shrinks her to a bubble inside this window instead.
+    frame: false, resizable: true, movable: true, minimizable: false, maximizable: false, fullscreenable: false,
+    alwaysOnTop: true, skipTaskbar: true, show: false, title: "HANNAH companion", backgroundColor: "#0d1b3d",
+    // The page only shows the character; it needs no Node, no preload and no native plugins.
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  companionWindow = window;
+  window.setAlwaysOnTop(true, "floating");
+  let saveTimer: NodeJS.Timeout | null = null;
+  const rememberBounds = () => {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { if (!window.isDestroyed()) saveCompanionSettings({ bounds: window.getBounds() }); }, 400);
+  };
+  window.on("moved", rememberBounds);
+  window.on("resized", rememberBounds);
+  // The page's hide button sets this one hash, with a counter after it so a repeat click still navigates
+  // (src/services/companionWindow.ts, desktopHideHash); nothing else is acted on.
+  window.webContents.on("did-navigate-in-page", (_event, address) => {
+    let hash = "";
+    try { hash = new URL(address).hash; } catch { return; }
+    if (/^#companion-hide(-\d{1,12})?$/.test(hash)) setCompanionWindowEnabled(false);
+  });
+  // Minimized some other way (a window manager shortcut): the tray menu offers Show Companion.
+  window.on("minimize", refreshIndicator);
+  window.on("restore", refreshIndicator);
+  // It stays on its one page.
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  window.once("ready-to-show", () => window.showInactive());
+  window.on("closed", () => {
+    if (companionWindow === window) companionWindow = null;
+    // Closed some other way (Alt+F4): it stays off. Quitting the app, or closing the main window
+    // (which closes this one too), keeps the setting so it comes back with the main window.
+    if (!quitting && !closingWithMainWindow && companionSettings.enabled) saveCompanionSettings({ enabled: false });
+    closingWithMainWindow = false;
+    refreshIndicator();
+  });
+  void window.loadURL(url);
+}
+
+/** Whether the companion window exists but can't be seen (minimized by the window manager, or hidden). */
+function companionWindowOutOfSight() {
+  return Boolean(companionWindow && !companionWindow.isDestroyed() && (companionWindow.isMinimized() || !companionWindow.isVisible()));
+}
+
+/** Tray → Companion Window: brings back a window that is on but out of sight; otherwise turns it on or off. */
+function toggleCompanionFromTray() {
+  if (companionSettings.enabled === true && companionWindowOutOfSight()) {
+    openCompanionWindow();
+    refreshIndicator();
+    return;
+  }
+  setCompanionWindowEnabled(companionSettings.enabled !== true);
+}
+
+function setCompanionWindowEnabled(enabled: boolean) {
+  saveCompanionSettings({ enabled });
+  if (enabled) openCompanionWindow();
+  else if (companionWindow && !companionWindow.isDestroyed()) companionWindow.close();
+  refreshIndicator();
+}
+
+// Turned on in an earlier run: open it again once the main page has loaded (never during the CI launch check).
+// The companion never outlives the main window: it would be left floating with nothing to tell it what
+// HANNAH is doing, and on Windows and Linux it would keep the app running with no way back to HANNAH.
+app.on("browser-window-created", (_event, window) => {
+  window.webContents.once("did-finish-load", () => {
+    if (window === companionWindow || !window.webContents.getURL().startsWith("capacitor-electron://")) return;
+    window.once("closed", () => {
+      if (quitting || !companionWindow || companionWindow.isDestroyed()) return;
+      if (BrowserWindow.getAllWindows().some((other) => other !== companionWindow && !other.isDestroyed() && other.webContents.getURL().startsWith("capacitor-electron://"))) return;
+      closingWithMainWindow = true;
+      companionWindow.close();
+    });
+    if (process.env.HANNAH_SMOKE_TEST === "1" || companionSettings.enabled !== true || companionWindow) return;
+    openCompanionWindow();
+  });
 });
 
 // ---------- tray and shortcut ----------
@@ -321,6 +454,8 @@ function trayMenu() {
     ...(wakeListening ? [{ label: "Listening for “Hey HANNAH”", enabled: false }, { label: "Turn it off in Settings → Voice", click: () => openScreen("/settings") }, { type: "separator" }] as MenuItemConstructorOptions[] : []),
     { label: "Open HANNAH", click: () => showWindow() },
     { label: "Talk to HANNAH", accelerator: TALK_SHORTCUT, click: () => openScreen("/chat") },
+    ...(companionWindowOutOfSight() ? [{ label: "Show Companion", click: () => { openCompanionWindow(); refreshIndicator(); } }] as MenuItemConstructorOptions[] : []),
+    { label: "Companion Window", type: "checkbox", checked: companionSettings.enabled === true, click: () => toggleCompanionFromTray() },
     { type: "separator" },
     { label: "Check for Updates…", click: () => void checkForUpdatesInteractively() },
     { type: "separator" },
@@ -431,6 +566,7 @@ function desktopInfo() {
     // HANNAH's own icon loaded (assets/icon.png); the CI launch check fails without it.
     appIcon: !appIcon().isEmpty(),
     deepLinks: { scheme: "hannah", screens: Object.keys(DEEP_LINK_SCREENS), registered: app.isPackaged ? app.isDefaultProtocolClient("hannah") : false },
+    companionWindow: { enabled: companionSettings.enabled === true, open: Boolean(companionWindow && !companionWindow.isDestroyed()) },
   };
 }
 

@@ -1,0 +1,13 @@
+/* HANNAH top-bar indicator (hannah@os.hannah). The listening and sharing
+   icons are tinted so they stand out next to GNOME's own indicators. */
+.hannah-indicators {
+    spacing: 4px;
+}
+
+.hannah-listening {
+    color: #ff7b72;
+}
+
+.hannah-sharing {
+    color: #f2cc60;
+}

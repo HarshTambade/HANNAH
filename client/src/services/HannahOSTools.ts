@@ -10,10 +10,17 @@
  *   with the plan's hash kept here (never taken from the model), so exactly the
  *   steps the person saw are run. The broker then asks polkit for the
  *   administrator's password where a step needs it, and verifies every step.
+ * - computer_app_info reads one package (version, where it comes from and
+ *   whether that source is verified, licence, and a Flatpak's permissions).
+ * - computer_app_plan proposes opening, installing, removing or updating an app
+ *   as a plan, exactly like computer_task; it runs only through
+ *   computer_task_approve, whose approval card shows the package's source and
+ *   permissions.
  * Robot motion is never run from here: the plan hands it to the Robots screen.
  */
 import type { HANNAHTool } from "./DeviceTools";
-import { describePlan, hasHannahOSBridge, HannahOS, RISK_LABEL, isRisk, stepOutcome, type Plan } from "./HannahOS";
+import { describePlan, hasHannahOSBridge, HannahOS, RISK_LABEL, isRisk, stepOutcome, type AppPlanRequest, type Plan, type StepPackage } from "./HannahOS";
+import { DESKTOP_ID, PACKAGE_ID } from "./hannahOSProtocol";
 
 /** Plans this conversation proposed, by id: the approval uses the hash from here. */
 const proposed = new Map<string, Plan>();
@@ -22,6 +29,15 @@ const KEEP = 20;
 function remember(plan: Plan) {
   proposed.set(plan.id, plan);
   while (proposed.size > KEEP) proposed.delete(proposed.keys().next().value as string);
+}
+
+/** A package on a step, in words for the model and the approval card. */
+export function packageWords(pkg: StepPackage | null) {
+  if (!pkg) return undefined;
+  const verdict = pkg.verified === true ? "verified" : pkg.verified === false ? "NOT a verified source" : "source not checked";
+  const where = [pkg.source, pkg.origin || pkg.originUrl].filter(Boolean).join(", ");
+  const permissions = pkg.permissions ? (pkg.permissions.length ? pkg.permissions.join(" ") : "none beyond its sandbox") : pkg.permissionsNote ?? "not reported";
+  return { source: `${where} (${verdict})`, permissions, problem: pkg.sourceProblem ?? pkg.unavailable ?? undefined };
 }
 
 function summarize(plan: Plan) {
@@ -39,6 +55,7 @@ function summarize(plan: Plan) {
       status: step.status,
       outcome: stepOutcome(step).label,
       reason: step.decision?.reason ?? step.error?.message ?? undefined,
+      package: packageWords(step.package),
     })),
     notes: plan.notes,
     report: plan.report,
@@ -75,6 +92,12 @@ const tools: HANNAHTool[] = [
       return {
         request: plan.request,
         steps: plan.steps.map((step, index) => `${index + 1}. ${step.why || step.action} (${isRisk(step.risk) ? RISK_LABEL[step.risk] : step.risk})`).join("\n"),
+        ...(plan.steps.some((step) => step.package) ? {
+          packages: plan.steps.flatMap((step) => {
+            const words = packageWords(step.package);
+            return words ? [`${step.package?.id}: from ${words.source}. Permissions: ${words.permissions}`] : [];
+          }).join("\n"),
+        } : {}),
         password: describePlan(plan).passwordSteps ? "Your administrator password will be asked for in a system dialog." : "No password needed.",
       };
     },
@@ -85,6 +108,65 @@ const tools: HANNAHTool[] = [
       const finished = await HannahOS.approve(plan);
       remember(finished);
       return summarize(finished);
+    },
+  },
+  {
+    name: "computer_app_info",
+    description:
+      "Look up one app package on this computer (HANNAH OS) before suggesting to install, open or remove it: version, where it comes from and whether that source is verified, size, licence, and for a Flatpak the permissions it has. Reads only. " +
+      "source is apt, snap or flatpak; id is the package id (vlc, org.gimp.GIMP).",
+    inputSchema: {
+      type: "object",
+      properties: { source: { type: "string", enum: ["apt", "snap", "flatpak"] }, id: { type: "string", description: "The package id." } },
+      required: ["source", "id"],
+    },
+    execute: async (args) => {
+      const source = String(args.source ?? "") as "apt" | "snap" | "flatpak";
+      const id = typeof args.id === "string" ? args.id.trim() : "";
+      if (!(source in PACKAGE_ID) || !PACKAGE_ID[source].test(id)) return { error: "Give a source (apt, snap or flatpak) and a valid package id." };
+      const info = await HannahOS.appInfo(source, id);
+      return {
+        name: info.name, summary: info.summary, installed: info.installed, version: info.version, license: info.license,
+        ...packageWords(info), unknown: info.unknown, apps: info.desktopEntries.map((entry) => ({ desktopId: entry.id, name: entry.name })),
+      };
+    },
+  },
+  {
+    name: "computer_app_plan",
+    description:
+      "Propose opening, installing, removing or updating an app on this computer (HANNAH OS). It returns a plan like computer_task's: tell the user the source and permissions it shows, and call computer_task_approve only if they want it. Nothing runs from this tool. " +
+      "op launch takes desktopId (like org.gnome.TextEditor.desktop, from computer_app_info's apps); install and remove take source and id; update takes an optional source. An unverified source is refused.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: ["launch", "install", "remove", "update"] },
+        desktopId: { type: "string" },
+        source: { type: "string", enum: ["apt", "snap", "flatpak"] },
+        id: { type: "string" },
+      },
+      required: ["op"],
+    },
+    execute: async (args) => {
+      const op = String(args.op ?? "");
+      const source = typeof args.source === "string" ? args.source : undefined;
+      const id = typeof args.id === "string" ? args.id.trim() : "";
+      let request: AppPlanRequest;
+      if (op === "launch") {
+        const desktopId = typeof args.desktopId === "string" ? args.desktopId.trim() : "";
+        if (!DESKTOP_ID.test(desktopId)) return { error: "launch needs a desktopId ending in .desktop." };
+        request = { op, desktop_id: desktopId };
+      } else if (op === "install" || op === "remove") {
+        if (!source || !(source in PACKAGE_ID) || !PACKAGE_ID[source as keyof typeof PACKAGE_ID].test(id)) return { error: `${op} needs a source (apt, snap or flatpak) and a valid package id.` };
+        request = { op, source: source as "apt" | "snap" | "flatpak", id };
+      } else if (op === "update") {
+        if (source && !(source in PACKAGE_ID)) return { error: "update takes apt, snap or flatpak." };
+        request = source ? { op, source: source as "apt" | "snap" | "flatpak" } : { op };
+      } else {
+        return { error: "op must be launch, install, remove or update." };
+      }
+      const plan = await HannahOS.planApp(request);
+      remember(plan);
+      return summarize(plan);
     },
   },
 ];

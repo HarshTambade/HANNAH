@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=GNU Image Manipulation Program
+Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=gimp-3.0 --file-forwarding org.gimp.GIMP @@u %U @@
+Icon=org.gimp.GIMP
+Categories=Graphics;2DGraphics;RasterGraphics;GTK;
+X-Flatpak=org.gimp.GIMP

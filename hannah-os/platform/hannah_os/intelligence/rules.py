@@ -205,6 +205,125 @@ def robot(text, _m, ctx):
                         "the robot's safety chain checks the mission and asks for its own approval."])
 
 
+# --- apps: open one, or say what it may do (after robots, so "launch the robot mission" stays there) ----
+
+_SOURCES = ("apt", "snap", "flatpak")
+_LISTED = {"deb": "apt", "apt": "apt", "snap": "snap", "flatpak": "flatpak"}
+
+
+def _installed(listing) -> List[dict]:
+    """Installed packages from apps.list, as {source (apt|snap|flatpak), id, name, names}.
+
+    apps.list answers {deb, snap, flatpak, desktop, ...} (apps/__main__.py); an older or simpler answer is a
+    list under "apps". A package's desktop entries add the names people use ("VLC media player")."""
+    rows: List[dict] = []
+    raw = list(explain.items(listing, ("apps", "items")))
+    if isinstance(listing, dict):
+        for key in ("deb", "snap", "flatpak"):
+            raw += [dict(item, source=key) for item in listing.get(key) or [] if isinstance(item, dict)]
+    for item in raw:
+        source = _LISTED.get(str(item.get("source"))) if isinstance(item, dict) else None
+        if source is None or not item.get("id") or item.get("kind") in ("base", "snapd"):
+            continue
+        rows.append({"source": source, "id": str(item["id"]), "name": item.get("name") or item.get("title"),
+                     "names": [str(item.get(k)).lower() for k in ("id", "name", "title") if item.get(k)]})
+    for entry in _desktop(listing):
+        source = _LISTED.get(str(entry.get("source")))
+        for row in rows:
+            if row["source"] == source and row["id"] == entry.get("package") and entry.get("name"):
+                row["names"].append(str(entry["name"]).lower())
+                row["name"] = row["name"] or entry["name"]
+    return rows
+
+
+def _desktop(listing) -> List[dict]:
+    found = listing.get("desktop") if isinstance(listing, dict) else None
+    return [e for e in found or [] if isinstance(e, dict) and e.get("id") and not e.get("no_display") and not e.get("hidden")]
+
+
+def _pick(name: str, rows: List[dict], keys) -> List[dict]:
+    """Exact matches on any of the keys, else the rows containing the name."""
+    wanted = name.lower().strip()
+    exact = [r for r in rows if any(wanted == str(v).lower() for v in keys(r))]
+    return exact or [r for r in rows if any(wanted in str(v).lower() for v in keys(r))]
+
+
+_APP_TAIL = r"(?:\s+(?:app|application|program|flatpak|snap|package))?\s*[.!?]?$"
+
+
+@rule(r"^(?:please\s+)?(?:can you\s+)?(?:open|launch)\s+(?:up\s+)?(?:the\s+|my\s+)?(?:app\s+|application\s+|program\s+)?(?:called\s+|named\s+)?(.+?)"
+      + _APP_TAIL)
+def open_app(text, m, ctx):
+    name = m.group(1).strip().strip("'\"“”")
+    if not name or re.search(r"\b(folder|directory|file|files|settings?|website|url|link|port)\b", name, re.I):
+        return None
+    listing = ctx.probe.read("apps.list", {}, f"Finds {name} among the apps you can open.")
+    if listing is None:
+        return Draft(understood=f"Open {name}.", capabilities=["apps"], notes=[f"I couldn't list your apps: {ctx.probe.failure('apps.list')}"])
+    entries = _desktop(listing)
+    stem = lambda e: str(e["id"])[: -len(".desktop")] if str(e["id"]).endswith(".desktop") else str(e["id"])
+    found = _pick(name, entries, lambda e: (e.get("name") or "", e["id"], stem(e), e.get("package") or ""))
+    if len(found) != 1:
+        shown = ", ".join(f"{e.get('name')} ({e['id']})" for e in found[:6])
+        return Draft(understood=f"Open {name}.", capabilities=["apps"],
+                     notes=[f"No app you can open is called “{name}”." if not found else
+                            f"{len(found)} apps match “{name}”: {shown}. Name the one you want."])
+    entry = found[0]
+    return Draft(understood=f"Open {entry.get('name') or entry['id']}.", capabilities=["apps"],
+                 steps=[Step("apps.launch", {"desktop_id": entry["id"]}, f"Opens {entry.get('name') or entry['id']} in your session, as you.")])
+
+
+# Only questions about what an app may do: "what permissions does X have", "X's permissions",
+# "permissions of/for X", "show (me) X permissions". Everything else that mentions permission
+# (denied errors, group membership, device access, "give me permission to ...") belongs to other rules.
+_PERMISSION_NAME = (r"\b(?:what|which)\s+permissions?\s+(?:does|do|did|will|would)\s+(?:the\s+)?(.+?)\s+(?:have|has|get|need|use|ask for|want)\b",
+                    r"^(?:(?:show|list|tell)\s+(?:me\s+)?)?(?:what\s+(?:are|is)\s+)?(?:the\s+)?permissions?\s+(?:of|for)\s+(?:the\s+)?(.+?)" + _APP_TAIL,
+                    r"^(?:(?:show|list|tell)\s+(?:me\s+)?|what\s+(?:are|is)\s+)?(?:the\s+)?(.+?)(?:'s|’s)\s+permissions?" + _APP_TAIL,
+                    r"^(?:show|list)\s+(?:me\s+)?(?:the\s+)?(.+?)\s+permissions?" + _APP_TAIL)
+_NOT_APP_PERMISSION = re.compile(r"\bdenied\b|\b(?:give|grant|let|allow|need|get)\s+(?:me|us|him|her|them|\w+)\s+(?:the\s+)?permission|"
+                                 r"/dev/|\bgroups?\b|\bdocker\b|\bserial\b|\busb\b|\bsudo\b|\broot\b|\bskill\b|"
+                                 r"\b(?:folder|file|files|directory|port|ports|device|devices)\b", re.I)
+# An app or package name: one to four short words of letters, digits and . _ + -.
+_APP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}(?:\s[A-Za-z0-9][A-Za-z0-9._+-]{0,31}){0,3}")
+_NOT_APP_NAMES = frozenset("what which the my your me you i it this that app apps application applications program skill file files "
+                           "folder".split())
+
+
+@rule(r"\bpermissions?\b")
+def app_permissions(text, _m, ctx):
+    if _NOT_APP_PERMISSION.search(text):
+        return None
+    name = None
+    for pattern in _PERMISSION_NAME:
+        match = re.search(pattern, text.strip(), re.I)
+        if match:
+            name = re.sub(r"\s+(?:app|application|program|flatpak|snap|package)$", "", match.group(1).strip().strip("'\"“”"), flags=re.I)
+            break
+    if not name or name.lower() in _NOT_APP_NAMES or not _APP_NAME.fullmatch(name):
+        return None
+    listing = ctx.probe.read("apps.list", {}, f"Finds {name} among the installed apps.")
+    pool = _pick(name, _installed(listing), lambda r: r["names"])
+    if not pool:
+        results = ctx.probe.read("apps.search", {"query": name}, f"Searches the app sources for {name}.")
+        found = [r for r in explain.items(results, ("results",)) if isinstance(r, dict) and r.get("source") in _SOURCES and r.get("id")]
+        pool = _pick(name, [{"source": r["source"], "id": r["id"], "name": r.get("name"),
+                             "names": [str(r["id"]).lower()] + ([str(r["name"]).lower()] if r.get("name") else [])} for r in found],
+                     lambda r: r["names"])[:1]
+    if len(pool) != 1:
+        return Draft(understood=f"Show what {name} is allowed to do.", capabilities=["apps"],
+                     notes=[f"I found no app called “{name}”." if not pool else
+                            f"{len(pool)} apps match “{name}”: " + ", ".join(f"{r['id']} ({r['source']})" for r in pool[:6]) + ". Name it exactly."])
+    pick = pool[0]
+    info = ctx.probe.read("apps.info", {"source": pick["source"], "id": pick["id"]}, f"Reads {pick['id']}'s source and permissions.")
+    if not isinstance(info, dict) or info.get("error"):
+        why = info.get("error") if isinstance(info, dict) else ctx.probe.failure("apps.info")
+        return Draft(understood=f"Show what {pick.get('name') or pick['id']} is allowed to do.", capabilities=["apps"],
+                     answer=f"I couldn't read {pick['id']}'s details: {why}")
+    from ..apps.info import describe as describe_package
+    return Draft(understood=f"Show what {pick.get('name') or pick['id']} is allowed to do.", capabilities=["apps"],
+                 answer=describe_package(info))
+
+
 # --- why did a service fail ---------------------------------------------------
 
 _UNIT = r"([A-Za-z0-9][A-Za-z0-9@_.:-]{0,80})"
@@ -760,8 +879,6 @@ def updates(text, _m, ctx):
 
 # --- apps and skills ----------------------------------------------------------
 
-_SOURCES = ("apt", "snap", "flatpak")
-
 
 @rule(r"\b(install|uninstall|remove|delete|add)\b\s+(?:the\s+)?(?:an?\s+)?(?:app\s+|application\s+|program\s+|skill\s+)?(?:called\s+|named\s+)?([\w.+-][\w .+-]{0,60}?)(?:\s+(?:from|with|using|via)\s+(apt|snap|flatpak))?\s*$")
 def apps(text, m, ctx):
@@ -800,10 +917,8 @@ def apps(text, m, ctx):
             draft.notes.append("Other matches: " + ", ".join(f"{r['id']} ({r['source']})" for r in found[1:5] if r is not pick) + ".")
         return draft
     listing = ctx.probe.read("apps.list", {}, f"Finds {name} among the installed apps.")
-    found = [a for a in explain.items(listing, ("apps", "items")) if isinstance(a, dict) and a.get("source") in _SOURCES
-             and name.lower() in (str(a.get("id", "")) + " " + str(a.get("name", ""))).lower() and (not source or a.get("source") == source)]
-    exact = [a for a in found if name.lower() in (str(a.get("id", "")).lower(), str(a.get("name", "")).lower())]
-    pool = exact or found
+    candidates = [a for a in _installed(listing) if not source or a["source"] == source]
+    pool = _pick(name, candidates, lambda a: a["names"])
     if len(pool) != 1:
         return Draft(understood=f"Remove {name}.", capabilities=["apps"],
                      notes=[f"I found {len(pool)} installed apps matching “{name}”" + (": " + ", ".join(f"{a['id']} ({a['source']})" for a in pool[:6]) if pool else "") + ". Name it exactly."])

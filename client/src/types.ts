@@ -2,7 +2,8 @@ export type Emotion = "happy" | "sad" | "angry" | "neutral" | "surprised" | "thi
 
 export type InferenceMode = "cloud" | "webllm" | "ollama" | "native" | "mobileclaw" | "desktop";
 
-export type SpeechLanguage = "en-US" | "hi-IN" | "mr-IN";
+/** Voice language. "hi-Latn" is Hinglish (Hindi and English in Latin script); see services/voiceStyle.ts for how each engine handles it. */
+export type SpeechLanguage = "en-US" | "hi-IN" | "mr-IN" | "hi-Latn";
 
 export type ChatMessage = {
   role: "user" | "assistant" | "system";

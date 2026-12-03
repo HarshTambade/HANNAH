@@ -6,6 +6,58 @@ import {
   type AdvisorNeeds, type Budget, type GpuKind, type HardwareProfile, type ModelCatalog, type OperatingSystem, type Priority, type Recommendation, type Task,
 } from "../services/ModelAdvisor";
 import { copyText } from "../services/clipboard";
+import { capabilityText, loadCapabilityMatrix, type CapabilityRow, type PrivacyClass } from "../services/ModelRouting";
+
+const PRIVACY_LABELS: Record<PrivacyClass, string> = { "this-device": "This machine", "self-hosted": "Your hardware", cloud: "Cloud" };
+
+/** What each model the server can reach is documented or measured to do. "unknown" is never filled in with a guess. */
+function CapabilityMatrix({ rows, error }: { rows: CapabilityRow[] | null; error: string }) {
+  const columns: Array<[string, (model: CapabilityRow["models"][number]) => string]> = [
+    ["Context", (model) => capabilityText(model.context)],
+    ["Tools", (model) => capabilityText(model.tools)],
+    ["Structured output", (model) => capabilityText(model.structuredOutput)],
+    ["Streaming", (model) => capabilityText(model.streaming)],
+    ["Images", (model) => capabilityText(model.vision)],
+    ["Audio in", (model) => capabilityText(model.audioIn)],
+    ["Latency", (model) => (model.latencyMs === null ? "unknown" : `${model.latencyMs} ms`)],
+    ["Health", (model) => (model.healthy === null ? "unknown" : model.healthy ? "healthy" : "failing")],
+    ["Cost", (model) => (!model.costEstimate ? "unknown" : model.costEstimate.basis === "self-hosted" ? "no provider charge" : `$${model.costEstimate.inputPerMTok}/$${model.costEstimate.outputPerMTok} per 1M`)],
+    ["Privacy", (model) => PRIVACY_LABELS[model.privacy]],
+  ];
+  return (
+    <section className="deck-frame mt-4" aria-label="Capability matrix">
+      <div className="deck-card tone-plain">
+        <h2 className="font-display text-lg font-medium tracking-tight text-ink">What each model can do</h2>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500">From the provider catalog, HANNAH's profiles, and latency and health measured by this server. "unknown" means nobody documented it; HANNAH doesn't guess. Auto only sends a request to a model that has what it needs.</p>
+        {error && <p role="status" className="mt-3 text-sm text-slate-700">{error}</p>}
+        {rows && rows.length === 0 && <p className="mt-3 text-sm text-slate-700">No provider is usable from here yet. Add a key or connect a local model.</p>}
+        {rows && rows.length > 0 && (
+          <div className="mt-3 overflow-x-auto" role="region" aria-label="Model capability table" tabIndex={0}>
+            <table className="w-full min-w-[900px] text-left text-xs">
+              <thead className="text-slate-500">
+                <tr>
+                  <th scope="col" className="pb-2 pr-3 font-medium">Model</th>
+                  {columns.map(([heading]) => <th key={heading} scope="col" className="pb-2 pr-3 font-medium">{heading}</th>)}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.flatMap((row) => row.models.map((model) => (
+                  <tr key={`${row.providerId}/${model.model}`}>
+                    <td className="py-1.5 pr-3"><span className="font-mono text-ink">{model.model}</span><span className="block text-slate-500">{row.providerLabel}</span></td>
+                    {columns.map(([heading, cell]) => {
+                      const text = cell(model);
+                      return <td key={heading} className={`py-1.5 pr-3 ${text === "unknown" ? "text-slate-400 italic" : "text-slate-700"}`}>{text}</td>;
+                    })}
+                  </tr>
+                )))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
 
 const tasks: Array<[Task, string]> = [
   ["chat", "Everyday chat"], ["coding", "Coding"], ["reasoning", "Reasoning"], ["research", "Research"],
@@ -151,6 +203,8 @@ export default function ModelsPage({ onOpenChat }: { onOpenChat?: () => void } =
   const [catalogError, setCatalogError] = useState("");
   const [notice, setNotice] = useState("");
   const [copied, setCopied] = useState("");
+  const [matrix, setMatrix] = useState<CapabilityRow[] | null>(null);
+  const [matrixError, setMatrixError] = useState("");
 
   const runDetection = async () => {
     setDetecting(true);
@@ -177,6 +231,9 @@ export default function ModelsPage({ onOpenChat }: { onOpenChat?: () => void } =
         if (active) setCatalogError("Couldn't load the server's model catalog, so only local models are shown.");
       }
     })();
+    loadCapabilityMatrix(AbortSignal.timeout(8_000))
+      .then((rows) => { if (active) setMatrix(rows); })
+      .catch(() => { if (active) setMatrixError("Capabilities are unavailable: the server's capability matrix couldn't be loaded."); });
     const onOnline = () => setHardware((current) => ({ ...current, online: navigator.onLine }));
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOnline);
@@ -318,6 +375,8 @@ export default function ModelsPage({ onOpenChat }: { onOpenChat?: () => void } =
           </div>
         </section>
       )}
+
+      <CapabilityMatrix rows={matrix} error={matrixError} />
 
       <div className="mt-4 grid gap-3 sm:gap-4 lg:grid-cols-2">
         {advice.recommendations.map((item, index) => (

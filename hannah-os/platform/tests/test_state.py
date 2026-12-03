@@ -3,13 +3,25 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 import fakeroot  # noqa: E402
 from fakeroot import fixture  # noqa: E402
 
-from hannah_os.state import bluez, disk, nmcli, procfs, sysfs, systemd, wpctl  # noqa: E402
+from hannah_os.state import bluez, disk, gpu, nmcli, procfs, sysfs, systemd, wpctl  # noqa: E402
 from hannah_os.state import system as system_state  # noqa: E402
+
+
+def recorded(outputs):
+    """A runner that answers from recorded output: argv tuple -> (code, stdout, stderr); missing means not installed."""
+    def run(argv):
+        return outputs.get(tuple(argv))
+    return run
+
+
+TOOLS = {tuple(systemd.ANALYZE_TIME): (0, fixture("systemd-analyze-time.txt"), ""),
+         tuple(systemd.FAILED_UNITS): (0, fixture("systemctl_list_failed.txt"), "")}
 
 
 class ProcTest(unittest.TestCase):
@@ -130,21 +142,31 @@ class SysTest(unittest.TestCase):
         self.assertEqual(ifaces["wlp2s0"]["rxBytes"], 123456789)
 
     def test_summary_on_recorded_linux(self):
-        summary = system_state.summary(self.root)
-        self.assertEqual(summary["reasons"], {})
+        summary = system_state.summary(self.root, run=recorded(TOOLS), sleep=lambda _s: None)
+        # Only what the recorded tree can't tell: no graphics card, no boot id, and CPU per app (which needs
+        # time to pass between the samples) in a tree whose processes aren't in app units.
+        self.assertEqual(set(summary["reasons"]), {"gpus", "boot.bootId", "apps.detail"})
         self.assertEqual(summary["hostname"], "workbench")
         self.assertEqual(summary["cpu"]["count"], 4)
         self.assertEqual(summary["battery"]["capacityPercent"], 76)
         self.assertFalse(summary["battery"]["onExternalPower"])
         self.assertEqual(summary["swap"]["totalBytes"], 4194300 * 1024)
         self.assertEqual(summary["uptimeSeconds"], 86423.17)
+        self.assertEqual(summary["boot"]["lastBoot"], 1795900000)
+        self.assertEqual(summary["boot"]["totalSeconds"], 79.751)
+        self.assertEqual([unit["unit"] for unit in summary["failedServices"]], ["fwupd-refresh.service", "snapd.seeded.service"])
 
     def test_summary_on_an_empty_tree_says_why(self):
         with tempfile.TemporaryDirectory() as empty:
             summary = system_state.summary(empty)
-        for key in ("memory", "swap", "disks", "temperatures", "battery", "uptimeSeconds", "network", "cpu"):
+        for key in ("memory", "swap", "disks", "temperatures", "battery", "uptimeSeconds", "network", "cpu", "gpus",
+                    "failedServices", "apps"):
             self.assertIsNone(summary[key], key)
             self.assertIn(key, summary["reasons"])
+        self.assertIsNone(summary["boot"]["bootId"])
+        for key in ("boot.bootId", "boot.lastBoot", "boot.times"):
+            self.assertIn(key, summary["reasons"])
+        self.assertIn("no runner", summary["reasons"]["failedServices"])
 
     @unittest.skipIf(sys.platform.startswith("linux"), "this checks the degraded path on a non-Linux development machine")
     def test_summary_live_on_this_machine_is_partial_and_explained(self):
@@ -231,6 +253,218 @@ class ToolOutputTest(unittest.TestCase):
         self.assertTrue(entries[2]["message"].startswith("<error> bad byte"))  # byte-array MESSAGE decoded
         time_status = systemd.parse_timedatectl(fixture("timedatectl_show.txt"))
         self.assertEqual((time_status["timezone"], time_status["ntpSynchronized"], time_status["localRtc"]), ("Asia/Kolkata", True, False))
+
+
+class ResourcesTest(unittest.TestCase):
+    """GPUs, boot information, failed services and per-app use, from recorded output and a recorded tree."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = fakeroot.build(self.tmp.name)
+        fakeroot.write(self.root, "/proc/sys/kernel/random/boot_id", "3f1c0b7e-5a2d-4e8f-9b61-2d7c4a9e0f13\n")
+        fakeroot.write(self.root, "/proc/1/cgroup", "0::/init.scope\n")
+        fakeroot.write(self.root, "/proc/1042/cgroup", fixture("proc_cgroup_system.txt"))
+        fakeroot.write(self.root, "/proc/3112/cgroup", fixture("proc_cgroup_flatpak_firefox.txt"))
+        fakeroot.write(self.root, "/proc/4242/cgroup", fixture("proc_cgroup_escaped.txt"))
+        # pid 5000 (a zombie) has no cgroup file: it can't be attributed.
+        # An AMD card with VRAM numbers and an Intel iGPU without them.
+        fakeroot.sysdev(self.root, "pci0000:00/0000:03:00.0", {"vendor": "0x1002", "device": "0x73bf",
+                                                               "mem_info_vram_total": str(16 * 1024 ** 3),
+                                                               "mem_info_vram_used": str(2 * 1024 ** 3),
+                                                               "gpu_busy_percent": "12"}, driver="amdgpu")
+        fakeroot.link(self.root, "/sys/class/drm/card1/device", "../../../devices/pci0000:00/0000:03:00.0")
+        fakeroot.sysdev(self.root, "pci0000:00/0000:00:02.0", {"vendor": "0x8086", "device": "0x46a6"}, driver="i915")
+        fakeroot.link(self.root, "/sys/class/drm/card0/device", "../../../devices/pci0000:00/0000:00:02.0")
+        os.makedirs(os.path.join(self.root, "sys/class/drm/card0-eDP-1"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tick(self, _seconds):
+        # 100 jiffies pass on the whole machine (4 CPUs): 25 in Firefox's content process, 10 in the escaped app.
+        fakeroot.write(self.root, "/proc/stat", fixture("proc_stat.txt").replace("cpu  412345", "cpu  412445", 1))
+        for pid, old, new in ((3112, " 90000 12000 ", " 90025 12000 "), (4242, " 20000 5000 ", " 20010 5000 ")):
+            text = open(os.path.join(self.root, f"proc/{pid}/stat")).read()
+            fakeroot.write(self.root, f"/proc/{pid}/stat", text.replace(old, new))
+
+    def test_nvidia_smi_csv(self):
+        cards = gpu.parse_nvidia_smi(fixture("nvidia-smi-gpus.csv"))
+        self.assertEqual(len(cards), 2)
+        rtx = cards[0]
+        self.assertEqual((rtx["name"], rtx["index"], rtx["vramTotalBytes"], rtx["vramUsedBytes"], rtx["busyPercent"],
+                          rtx["celsius"], rtx["powerWatts"], rtx["driverVersion"]),
+                         ("NVIDIA GeForce RTX 4070", 0, 12282 * 1024 ** 2, 1310 * 1024 ** 2, 7.0, 41.0, 18.52, "550.120"))
+        self.assertIsNone(cards[1]["powerWatts"])  # [N/A]
+        apps = gpu.parse_nvidia_apps(fixture("nvidia-smi-apps.csv"))
+        self.assertEqual(apps, [{"pid": 4711, "name": "/usr/bin/ollama", "vramBytes": 5120 * 1024 ** 2},
+                                {"pid": 5120, "name": "python3", "vramBytes": None}])
+        self.assertEqual(gpu.nvidia(recorded({})), ([], "nvidia-smi isn't installed (no NVIDIA driver)."))
+        failed = gpu.nvidia(recorded({tuple(gpu.NVIDIA_QUERY): (9, "", "NVIDIA-SMI has failed because it couldn't communicate")}))
+        self.assertEqual(failed[0], [])
+        self.assertIn("couldn't communicate", failed[1])
+
+    def test_drm_cards(self):
+        cards = {card["card"]: card for card in gpu.drm(self.root)}
+        self.assertEqual(sorted(cards), ["card0", "card1"])  # connectors like card0-eDP-1 aren't cards
+        amd = cards["card1"]
+        self.assertEqual((amd["vendor"], amd["driver"], amd["pciId"], amd["vramTotalBytes"], amd["vramFreeBytes"], amd["busyPercent"]),
+                         ("amd", "amdgpu", "0x1002:0x73bf", 16 * 1024 ** 3, 14 * 1024 ** 3, 12))
+        intel = cards["card0"]
+        self.assertIsNone(intel["vramTotalBytes"])
+        self.assertIn("share system memory", intel["vramReason"])
+
+    def test_systemd_analyze(self):
+        full = systemd.parse_analyze_time(fixture("systemd-analyze-time.txt"))
+        self.assertEqual(full, {"firmwareSeconds": 7.162, "loaderSeconds": 3.024, "kernelSeconds": 2.461, "initrdSeconds": 4.981,
+                                "userspaceSeconds": 62.123, "totalSeconds": 79.751, "target": "graphical.target",
+                                "targetReachedSeconds": 61.998})
+        vm = systemd.parse_analyze_time(fixture("systemd-analyze-time-vm.txt"))
+        self.assertEqual((vm["firmwareSeconds"], vm["loaderSeconds"], vm["initrdSeconds"], vm["totalSeconds"]),
+                         (None, None, 0.856, 11.966))
+        self.assertIsNone(systemd.parse_analyze_time(fixture("systemd-analyze-not-finished.txt")))
+        self.assertEqual(systemd.parse_duration("1h 2min 3.5s"), 3723.5)
+        self.assertEqual(systemd.parse_duration("12us"), 0.000012)
+        self.assertIsNone(systemd.parse_duration("soon"))
+
+    def test_boot_in_the_summary(self):
+        tools = dict(TOOLS)
+        tools[tuple(systemd.ANALYZE_TIME)] = (0, fixture("systemd-analyze-time-vm.txt"), "")
+        summary = system_state.summary(self.root, run=recorded(tools), sleep=self.tick)
+        boot = summary["boot"]
+        self.assertEqual((boot["bootId"], boot["lastBoot"], boot["kernelSeconds"], boot["target"]),
+                         ("3f1c0b7e-5a2d-4e8f-9b61-2d7c4a9e0f13", 1795900000, 1.234, "multi-user.target"))
+        self.assertIsNone(boot["firmwareSeconds"])
+        self.assertIn("EFI", summary["reasons"]["boot.firmwareSeconds"])
+        self.assertIn("boot.loaderSeconds", summary["reasons"])
+        not_done = dict(TOOLS)
+        not_done[tuple(systemd.ANALYZE_TIME)] = (1, "", fixture("systemd-analyze-not-finished.txt"))
+        waiting = system_state.summary(self.root, run=recorded(not_done), sleep=lambda _s: None)
+        self.assertIsNone(waiting["boot"]["totalSeconds"])
+        self.assertIn("hasn't finished", waiting["reasons"]["boot.times"])
+        missing = system_state.summary(self.root, run=recorded({}), sleep=lambda _s: None)
+        self.assertIn("systemd-analyze isn't installed", missing["reasons"]["boot.times"])
+        self.assertIn("systemctl isn't installed", missing["reasons"]["failedServices"])
+        self.assertIsNone(missing["failedServices"])
+
+    def test_gpus_in_the_summary(self):
+        tools = dict(TOOLS)
+        tools[tuple(gpu.NVIDIA_QUERY)] = (0, fixture("nvidia-smi-gpus.csv"), "")
+        summary = system_state.summary(self.root, run=recorded(tools), sleep=lambda _s: None)
+        self.assertEqual([card["vendor"] for card in summary["gpus"]], ["nvidia", "nvidia", "intel", "amd"])
+        self.assertIn("share system memory", summary["reasons"]["gpus.2.vram"])
+        self.assertNotIn("gpus", summary["reasons"])
+        no_tools = system_state.summary(self.root, run=recorded({}), sleep=lambda _s: None)
+        self.assertEqual([card["vendor"] for card in no_tools["gpus"]], ["intel", "amd"])
+
+    def test_nvidia_smi_failure_keeps_the_card_with_the_reason(self):
+        # nvidia-smi is installed but broken (driver/library mismatch): the NVIDIA card in DRM stays listed.
+        fakeroot.write(self.root, "/sys/class/drm/card2/device/vendor", "0x10de\n")
+        fakeroot.write(self.root, "/sys/class/drm/card2/device/device", "0x2786\n")
+        mismatch = {tuple(gpu.NVIDIA_QUERY): (18, "", "Failed to initialize NVML: Driver/library version mismatch")}
+        cards, notes = gpu.gpus(self.root, recorded(mismatch))
+        nvidia = [card for card in cards if card["vendor"] == "nvidia"]
+        self.assertEqual(len(nvidia), 1)
+        self.assertIsNone(nvidia[0]["vramTotalBytes"])
+        self.assertIn("version mismatch", nvidia[0]["vramReason"])
+        self.assertTrue(any("version mismatch" in note for note in notes))
+        summary = system_state.summary(self.root, run=recorded({**TOOLS, **mismatch}), sleep=lambda _s: None)
+        index = next(i for i, card in enumerate(summary["gpus"]) if card["vendor"] == "nvidia")
+        self.assertIn("version mismatch", summary["reasons"][f"gpus.{index}.vram"])
+        # When nvidia-smi does report the cards, the DRM entry isn't listed twice.
+        working = {tuple(gpu.NVIDIA_QUERY): (0, fixture("nvidia-smi-gpus.csv"), "")}
+        cards, notes = gpu.gpus(self.root, recorded(working))
+        self.assertEqual([card["source"] for card in cards if card["vendor"] == "nvidia"], ["nvidia-smi", "nvidia-smi"])
+        self.assertEqual(notes, [])
+
+    def test_summary_has_one_time_budget_and_lists_its_commands(self):
+        now = [100.0]
+        tools = {**TOOLS, tuple(gpu.NVIDIA_QUERY): (0, fixture("nvidia-smi-gpus.csv"), "")}
+
+        def slow(argv):  # every tool takes 3 s
+            now[0] += 3.0
+            return tools.get(tuple(argv))
+        summary = system_state.summary(self.root, run=slow, sleep=lambda _s: None, budget=4.0, clock=lambda: now[0])
+        ran = [(command["argv"][0], command.get("skipped")) for command in summary["commands"]]
+        self.assertEqual(ran, [("nvidia-smi", None), ("systemd-analyze", None), ("systemctl", "deadline")])
+        self.assertIsNone(summary["failedServices"])
+        self.assertIn("wasn't measured in time", summary["reasons"]["failedServices"])
+        self.assertIsNone(summary["apps"])
+        self.assertIn("wasn't measured in time", summary["reasons"]["apps"])
+        self.assertEqual(summary["boot"]["totalSeconds"], 79.751)
+        quick = system_state.summary(self.root, run=recorded(TOOLS), sleep=self.tick)
+        self.assertEqual([c["argv"][0] for c in quick["commands"]], ["nvidia-smi", "systemd-analyze", "systemctl"])
+        self.assertEqual(quick["commands"][0]["skipped"], "not installed")
+        self.assertIsNotNone(quick["apps"])
+
+    def test_boot_times_are_kept_per_boot(self):
+        cache = {}
+        first = system_state.summary(self.root, run=recorded(TOOLS), sleep=lambda _s: None, boot_cache=cache)
+        self.assertEqual(first["boot"]["totalSeconds"], 79.751)
+        again = system_state.summary(self.root, run=recorded({}), sleep=lambda _s: None, boot_cache=cache)
+        self.assertEqual(again["boot"]["totalSeconds"], 79.751)
+        self.assertNotIn("systemd-analyze", [c["argv"][0] for c in again["commands"]])
+
+    def test_run_tool_uses_the_scrubbed_runner(self):
+        from hannah_os import syscmd
+        recorder = syscmd.Recorder({("nvidia-smi",): (0, "ok\n", "")})
+        old = syscmd.set_runner(recorder)
+        try:
+            with unittest.mock.patch("shutil.which", lambda tool, path=None: f"/usr/bin/{tool}" if path == syscmd.SAFE_PATH else None):
+                self.assertEqual(gpu.run_tool(["nvidia-smi"], timeout=1.0), (0, "ok\n", ""))
+                self.assertEqual(recorder.calls, [["nvidia-smi"]])
+            with unittest.mock.patch("shutil.which", lambda tool, path=None: None):
+                self.assertIsNone(gpu.run_tool(["nvidia-smi"]))
+        finally:
+            syscmd.set_runner(old)
+
+    def test_cgroup_paths_name_the_app(self):
+        def app(name):
+            return procfs.app_from_cgroup(procfs.parse_cgroup(fixture(name)))
+        self.assertEqual(app("proc_cgroup_flatpak_firefox.txt"),
+                         {"kind": "app", "appId": "org.mozilla.firefox", "launcher": "flatpak",
+                          "unit": "app-flatpak-org.mozilla.firefox-4040.scope"})
+        self.assertEqual((app("proc_cgroup_gnome_nautilus.txt")["appId"], app("proc_cgroup_gnome_nautilus.txt")["launcher"]),
+                         ("org.gnome.Nautilus", "gnome"))
+        terminal = app("proc_cgroup_terminal_shell.txt")  # a shell inside GNOME Terminal belongs to the terminal
+        self.assertEqual((terminal["appId"], terminal["launcher"], terminal["unit"]), ("org.gnome.Terminal", None, "app-org.gnome.Terminal.slice"))
+        self.assertEqual(app("proc_cgroup_escaped.txt")["appId"], "my-weird-app")
+        self.assertEqual(app("proc_cgroup_v1.txt")["appId"], "firefox")
+        self.assertEqual(app("proc_cgroup_system.txt")["kind"], "system")
+        self.assertEqual(app("proc_cgroup_session.txt")["kind"], "session")
+        self.assertEqual(procfs.app_from_cgroup(None)["kind"], "unattributed")
+        self.assertEqual(procfs.app_from_cgroup("/user.slice/user-1000.slice/user@1000.service/app.slice/"
+                                                "app-dbus\\x2d:1.2\\x2dorg.gnome.Nautilus.slice/dbus-:1.2-org.gnome.Nautilus@0.service")["appId"],
+                         "org.gnome.Nautilus")
+        self.assertEqual(procfs.app_from_cgroup("/user.slice/user-1000.slice/user@1000.service/app.slice/"
+                                                "snap.firefox.firefox-0f1e2d3c.scope")["appId"], "firefox")
+
+    def test_per_app_usage_groups_processes(self):
+        usage = procfs.app_usage(self.root, sleep=self.tick)
+        self.assertTrue(usage["cpuMeasured"])
+        apps = {row["appId"]: row for row in usage["apps"]}
+        self.assertEqual(sorted(apps), ["my-weird-app", "org.mozilla.firefox"])
+        firefox = apps["org.mozilla.firefox"]
+        # 25 of 100 machine jiffies on 4 CPUs: 100% of one CPU.
+        self.assertEqual((firefox["launcher"], firefox["processCount"], firefox["cpuPercent"], firefox["pids"]),
+                         ("flatpak", 1, 100.0, [3112]))
+        self.assertEqual(firefox["rssBytes"], 120000 * procfs.PAGE_SIZE)
+        self.assertEqual(apps["my-weird-app"]["cpuPercent"], 40.0)
+        self.assertEqual(usage["apps"][0]["appId"], "org.mozilla.firefox")  # busiest first
+        self.assertEqual(usage["other"]["system"]["processCount"], 2)  # init.scope and NetworkManager
+        self.assertEqual(usage["other"]["unattributed"]["processCount"], 1)  # the zombie without a cgroup file
+        self.assertIsNone(usage["reason"])
+        self.assertIn("counted more than once", usage["memoryNote"])
+        still = procfs.app_usage(self.root, sleep=lambda _s: None)
+        self.assertFalse(still["cpuMeasured"])
+        self.assertIsNone(still["apps"][0]["cpuPercent"])
+        self.assertIn("couldn't be measured", still["reason"])
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertIsNone(procfs.app_usage(empty, sleep=lambda _s: None))
+
+    def test_apps_in_the_summary(self):
+        summary = system_state.summary(self.root, run=recorded(TOOLS), sleep=self.tick)
+        self.assertEqual([row["appId"] for row in summary["apps"]["apps"]], ["org.mozilla.firefox", "my-weird-app"])
+        self.assertNotIn("apps.detail", summary["reasons"])
 
 
 if __name__ == "__main__":
