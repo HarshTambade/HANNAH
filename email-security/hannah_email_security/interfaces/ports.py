@@ -1,11 +1,11 @@
 """What the service needs from the outside. Adapters implement these; the analysis engine sees nothing else.
 
-MailProvider has Gmail and Outlook adapters, EmailClassifier has Ollama. The others arrive in
-their own phase: ReputationSource and FileScanner 4, MailResponder 5, Notifier 6.
+Adapters: MailProvider (Gmail, Outlook), EmailClassifier (Ollama), ReputationSource (VirusTotal,
+URLhaus, AbuseIPDB, Safe Browsing), FileScanner (ClamAV). Still to come: MailResponder 5, Notifier 6.
 """
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator  # noqa: F401 - MailResponder
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -37,6 +37,7 @@ class MailProvider(Protocol):
     def changes(self, cursor: str) -> Iterator[SyncPage]: ...
     def backfill(self, since: datetime) -> Iterator[SyncPage]: ...
     def fetch(self, message_id: str) -> NormalizedEmail: ...
+    def attachment(self, message_id: str, reference: str, limit: int) -> bytes: ...
     def open_push(self, **options: str) -> PushChannel: ...
     def renew_push(self, channel_id: str, **options: str) -> PushChannel: ...
     def close_push(self, channel_id: str) -> None: ...
@@ -73,13 +74,13 @@ class ReputationSource(Protocol):
     name: str
     supports: frozenset[IndicatorType]
 
-    async def lookup(self, kind: IndicatorType, value: str) -> ReputationResult: ...
+    def lookup(self, kind: IndicatorType, value: str) -> ReputationResult: ...
 
 
 class FileScanner(Protocol):
     name: str
 
-    async def scan(self, stream: AsyncIterator[bytes], *, sha256: str, size: int) -> ScanResult: ...
+    def scan(self, data: bytes) -> ScanResult: ...
 
 
 class Notifier(Protocol):

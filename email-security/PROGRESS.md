@@ -76,11 +76,30 @@ Measured on 50 invented emails (25 threats, 20 ordinary, 5 not decidable):
 | Quarantine recommended | 8, all threats | 8, all threats |
 | Seconds per email | under 0.1 | median 31, longest 51 |
 
+## Phase 4: threat intelligence
+
+Evidence: **I** = `test_intel.py` with simulated reputation services, a simulated clamd and the real YARA rules, on SQLite and PostgreSQL 16; all phases on Windows and on Linux with Python 3.12: 774 passed, 1 skipped. 34 deliberate breakages: all caught, two only after tests were added for them. **C** = the real ClamAV 1.5.5 (signatures of 2026-11-29) in Docker, 2026-12-03. **L4** = the API and worker containers with the real ClamAV and the YARA rules.
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| SHA-256, real file type, type mismatch | VERIFIED | I |
+| Archives: programs inside, password locks, path escapes, bombs | VERIFIED | I |
+| Office macros (also hidden in .docx), remote templates; PDF scripts, launch actions and their links; RTF objects; credential pages | VERIFIED | I, on files built for the tests |
+| ClamAV over its own protocol | VERIFIED | I; C: the EICAR test file alone and zipped, a clean PDF; L4 |
+| YARA, also inside Office documents | VERIFIED | I; L4 |
+| Attachment download: Gmail by part number, Outlook by immutable id | IMPLEMENTED | I, simulated. Needs real mailboxes |
+| VirusTotal, URLhaus, AbuseIPDB, Safe Browsing | IMPLEMENTED | I, simulated from their documented answers. No key was available |
+| Cache, pace per service, failures never kept, shared indicators | VERIFIED | I |
+| Only indicators leave; links without their query; keys only to their own service | VERIFIED | I |
+| Short links asked of the service only, by HEAD, public addresses only | VERIFIED | I; L4 for a real bit.ly answer |
+| Sender reputation and history | VERIFIED | I |
+| Nothing found here makes a message look safer; an unchecked attachment blocks "legitimate" | VERIFIED | I |
+| Migration 0003 up, down, models match | VERIFIED | I |
+
 ## Later phases
 
 | Phase | Status |
 | --- | --- |
-| 4 Threat intelligence | PROPOSED |
 | 5 Automatic response | PROPOSED |
 | 6 Alerts | PROPOSED |
 | 7 Dashboard | PROPOSED |
@@ -103,7 +122,11 @@ Measured on 50 invented emails (25 threats, 20 ordinary, 5 not decidable):
 - Outlook: only the inbox is watched. A mailbox rule that moves a message elsewhere hides it from this service.
 - A catch-up reads at most about 5,000 messages. More is recorded in the audit log.
 - Disconnecting Gmail withdraws Google's whole grant, so another HANNAH account using the same mailbox must connect again. Microsoft has no such call; the person is told where to do it.
-- Attachment contents aren't read, and no reputation is looked up (Phase 4).
+- Files are scanned by contents, never run in a sandbox. Encrypted archives and compressed objects inside PDFs only partly can be read.
+- One dangerous attachment alone gets a warning. Quarantine needs a second kind of evidence, such as ClamAV or a reputation service.
+- Without a ClamAV or reputation key, attachments are "unverified": looked at, nothing found, nobody vouching.
+- Rate limits for reputation services are per worker process.
+- While the model is unavailable, every retry downloads the attachments and asks the services again (answers are cached).
 - The brand list is short and the wording rules are English with a little Hindi. Other languages depend on the model.
 - Only the first 6,000 characters go to the model. The fixed checks read up to 200,000.
 - A 9B model on a CPU judges about two emails a minute. A busy mailbox will fall behind; the fixed checks don't.

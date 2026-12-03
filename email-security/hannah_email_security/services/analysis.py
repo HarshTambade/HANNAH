@@ -6,15 +6,17 @@ result is kept, and the job waits and tries again with the model.
 from __future__ import annotations
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..analysis import decision, engine
 from ..analysis.links import ParsedLink
 from ..analysis.ollama import ModelUnavailable
-from ..db.models import Email, EmailAccount, EmailAnalysis, EmailContent, EmailUrl, Job, new_id, utcnow
-from ..domain.enums import JobStatus, ProcessingStatus, Provider
-from ..domain.messages import AnalysisResult
-from . import queue
+from ..db.models import Email, EmailAccount, EmailAnalysis, EmailAttachment, EmailContent, EmailUrl, Job, SenderReputation, new_id, utcnow
+from ..domain.enums import Classification, JobStatus, ProcessingStatus, Provider, Reputation, ScanStatus, Severity
+from ..domain.messages import AnalysisResult, AttachmentInfo, Evidence
+from ..intel.enrich import Enrichment
+from . import queue, settings
 from .context import Context
 from .sync import load_content
 from .tokens import AccountGone
@@ -52,15 +54,38 @@ def analyze_email(context: Context, email_id: str) -> None:
     if content is None:
         return  # past its retention; the purge has recorded it
     findings = engine.check(content, Provider(provider), mailbox)
+    found = _enrich(context, email, provider, findings)
+    extra, unchecked = (found.evidence, found.unchecked) if found else ([], False)
+    with context.sessions() as session:
+        extra = extra + history(session, email.email_account_id, email.sender_email)
     try:
-        result = engine.analyze(findings, context.classifier)
+        result = engine.analyze(findings, context.classifier, extra, unchecked=unchecked)
     except ModelUnavailable:
-        _keep(context, email, findings, engine.analyze(findings, None), provisional=True)
+        _keep(context, email, findings, engine.analyze(findings, None, extra, unchecked=unchecked), found, provisional=True)
         raise
-    _keep(context, email, findings, result, provisional=False)
+    _keep(context, email, findings, result, found, provisional=False)
 
 
-def _keep(context: Context, email: Email, findings: engine.Findings, result: AnalysisResult, *, provisional: bool) -> None:
+def _enrich(context: Context, email: Email, provider: str, findings: engine.Findings) -> Enrichment | None:
+    if context.intel is None:
+        return None
+    with context.sessions() as session:
+        account = session.get(EmailAccount, email.email_account_id)
+        privacy = settings.read(session, account.user_id).privacy_settings if account else None
+    if account is None:
+        raise AccountGone
+    limit = context.intel.max_attachment_bytes
+
+    def download(item: AttachmentInfo) -> bytes:
+        try:
+            return context.mailbox(account.id, provider).attachment(email.provider_message_id, item.provider_attachment_id, limit)
+        except AccountGone:
+            raise ValueError("the mailbox was disconnected") from None
+
+    return context.intel.enrich(findings, download, lookups=privacy.threat_intelligence_lookups, expand=privacy.expand_short_links)
+
+
+def _keep(context: Context, email: Email, findings: engine.Findings, result: AnalysisResult, found: Enrichment | None, *, provisional: bool) -> None:
     with context.sessions() as session:
         # Locked: one analysis of an email is written at a time.
         if session.scalar(select(Email.id).where(Email.id == email.id).with_for_update()) is None:
@@ -72,16 +97,59 @@ def _keep(context: Context, email: Email, findings: engine.Findings, result: Ana
             email_id=email.id, classification=result.classification.value, severity=result.severity.value, confidence_score=result.confidence, authentication_results=findings.auth.as_dict(),
             suspicious_indicators=[item.model_dump(mode="json") for item in result.evidence], explanation=result.explanation, recommended_action=result.recommended_action, model_version=result.model_version[:120],
         ))
-        if latest is None:
+        if latest is None or found is not None:
             session.execute(delete(EmailUrl).where(EmailUrl.email_id == email.id))
-            session.add_all(_urls(context, email.id, findings.links))
+            session.add_all(_urls(context, email.id, findings.links, found))
+        if found is not None:
+            for check in found.attachments:
+                session.execute(update(EmailAttachment).where(EmailAttachment.email_id == email.id, EmailAttachment.provider_reference == check.reference).values(
+                    sha256=check.sha256, detected_mime_type=check.mime, scan_status=check.status.value, scan_result={"scanners": check.scanners, "found": check.codes}).execution_options(synchronize_session=False))
+        if latest is None:
+            _sender(session, email, result)
         session.execute(update(Email).where(Email.id == email.id).values(processing_status=ProcessingStatus.ANALYZED.value).execution_options(synchronize_session=False))
         session.commit()
 
 
-def _urls(context: Context, email_id: str, links: list[ParsedLink]) -> list[EmailUrl]:
+def _urls(context: Context, email_id: str, links: list[ParsedLink], found: Enrichment | None) -> list[EmailUrl]:
     unique = {item.link.url: item for item in links if item.scheme in {"http", "https"}}
-    return [EmailUrl(email_id=email_id, original_url_encrypted=context.vault.seal(url, owner=email_id, purpose="url"), normalized_domain=item.domain[:253]) for url, item in list(unique.items())[:MAX_URLS]]
+    rows = []
+    for url, item in list(unique.items())[:MAX_URLS]:
+        reputation, status, where = (found.links.get(url) if found else None) or (Reputation.UNKNOWN, ScanStatus.PENDING, None)
+        # Where a short link goes is sealed like the link itself.
+        redirect = {"hops": len(where.get("hops", [])), "final_host": where.get("final_host"), "error": where.get("error")} if where else None
+        rows.append(EmailUrl(email_id=email_id, original_url_encrypted=context.vault.seal(url, owner=email_id, purpose="url"), normalized_domain=item.domain[:253], reputation=reputation.value, threat_status=status.value, redirect_result=redirect))
+    return rows
+
+
+_SIGNAL = {Classification.LEGITIMATE: 1.0, Classification.TRANSACTIONAL: 1.0, Classification.NEWSLETTER: 0.5, Classification.PROMOTIONAL: 0.5, Classification.SPAM: -0.3, Classification.SUSPICIOUS: -0.5}
+
+
+def _sender(session: Session, email: Email, result: AnalysisResult) -> None:
+    """A moving score per sender and person, from what their messages turned out to be. Only ever used against a sender, never for one."""
+    if not email.sender_email:
+        return
+    signal = -1.0 if result.classification in decision.MALICIOUS else _SIGNAL.get(result.classification)
+    if signal is None:
+        return
+    user_id = session.scalar(select(EmailAccount.user_id).where(EmailAccount.id == email.email_account_id))
+    row = session.scalar(select(SenderReputation).where(SenderReputation.user_id == user_id, SenderReputation.sender_email == email.sender_email))
+    if row is None:
+        try:
+            with session.begin_nested():
+                session.add(SenderReputation(user_id=user_id, sender_email=email.sender_email, sender_domain=email.sender_email.rpartition("@")[2][:253], reputation_score=round(signal * 0.5, 3)))
+        except IntegrityError:
+            pass
+        return
+    row.reputation_score = round(max(-1.0, min(1.0, 0.7 * row.reputation_score + 0.3 * signal)), 3)
+
+
+def history(session: Session, account_id: str, sender: str) -> list[Evidence]:
+    """What earlier messages from this sender turned out to be."""
+    user_id = session.scalar(select(EmailAccount.user_id).where(EmailAccount.id == account_id))
+    row = session.scalar(select(SenderReputation).where(SenderReputation.user_id == user_id, SenderReputation.sender_email == sender)) if sender else None
+    if row is not None and (row.trust_status == "blocked" or row.reputation_score <= -0.5):
+        return [Evidence(source="history", code="sender_history", detail=f"Earlier messages from {sender} were judged harmful.", severity=Severity.MEDIUM)]
+    return []
 
 
 def latest_for(session: Session, email_id: str) -> EmailAnalysis | None:

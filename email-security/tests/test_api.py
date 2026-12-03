@@ -107,7 +107,7 @@ def test_a_developer_key_can_read_but_not_weaken_protection(client):
 def test_defaults_are_the_safe_ones_and_reading_writes_nothing(client, sessions):
     body = client.get(SETTINGS, headers=auth(ALICE)).json()
     assert body["automatic_quarantine_enabled"] is True and body["uncertain_email_policy"] == "flag"
-    assert body["privacy_settings"] == {"threat_intelligence_lookups": True, "share_email_content_with_cloud_ai": False, "upload_attachments_for_analysis": False}
+    assert body["privacy_settings"] == {"threat_intelligence_lookups": True, "expand_short_links": True, "share_email_content_with_cloud_ai": False, "upload_attachments_for_analysis": False}
     with sessions() as session:
         assert session.scalar(select(func.count()).select_from(User)) == 0
 

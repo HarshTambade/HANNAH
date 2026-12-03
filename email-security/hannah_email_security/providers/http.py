@@ -86,16 +86,17 @@ def _reason(body: bytes) -> str:
 
 
 class ProviderHttp:
-    def __init__(self, transport: httpx.BaseTransport | None = None):
+    def __init__(self, transport: httpx.BaseTransport | None = None, *, hosts: frozenset[str] = HOSTS):
+        self._hosts = hosts
         self._client = httpx.Client(timeout=httpx.Timeout(30, connect=10), follow_redirects=False, trust_env=False, transport=transport)
 
     def close(self) -> None:
         self._client.close()
 
-    def request(self, method: str, url: str, *, token: str | None = None, params: dict[str, Any] | None = None, json_body: Any = None, form: dict[str, str] | None = None, headers: dict[str, str] | None = None) -> Any:
-        target = httpx.URL(url)
+    def request(self, method: str, url: str, *, token: str | None = None, params: dict[str, Any] | None = None, json_body: Any = None, form: dict[str, str] | None = None, headers: dict[str, str] | None = None, raw: bool = False, limit: int | None = None) -> Any:
+        target, limit = httpx.URL(url), limit or MAX_RESPONSE_BYTES
         # Providers hand out "next page" addresses. One pointing elsewhere must never receive a token.
-        if target.scheme != "https" or target.host not in HOSTS or target.port is not None or target.userinfo:
+        if target.scheme != "https" or target.host not in self._hosts or target.port is not None or target.userinfo:
             raise Rejected("The provider gave an address that isn't its own.")
         sent = {"Accept": "application/json", **(headers or {}), **({"Authorization": f"Bearer {token}"} if token else {})}
         try:
@@ -103,11 +104,13 @@ class ProviderHttp:
                 body = bytearray()
                 for chunk in response.iter_bytes():
                     body += chunk
-                    if len(body) > MAX_RESPONSE_BYTES:
+                    if len(body) > limit:
                         raise Rejected("The provider's answer is too large.")
         except httpx.HTTPError as error:
             raise ProviderError(f"The provider can't be reached ({type(error).__name__}).") from None
         self._raise_for(response, bytes(body), target)
+        if raw:
+            return bytes(body)
         if not body:
             return {}
         try:

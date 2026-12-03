@@ -49,6 +49,8 @@ class FakeProviders:
         self.revoked: list[str] = []
         self.override = None  # callable(request) -> Response | None
         self.jwks: dict = {"keys": []}
+        # (message id, Gmail part number or Graph attachment id) -> bytes
+        self.files: dict[tuple[str, str], bytes] = {}
 
     # ---------- what a test does ----------
     def deliver_gmail(self, message_id: str, labels=("INBOX",), **message) -> None:
@@ -147,9 +149,23 @@ class FakeProviders:
             if offset + self.page_size < len(ids):
                 body["nextPageToken"] = str(offset + self.page_size)
             return answer(200, body)
+        if "/attachments/" in path:
+            message_id, _, attachment_id = path.removeprefix("/messages/").partition("/attachments/")
+            data = self.files.get((message_id, attachment_id.removeprefix("aid-")))
+            return answer(200, {"data": b64(data), "size": len(data)}) if data is not None else error(404, "notFound")
         if path.startswith("/messages/"):
             message = self.gmail.get(path.removeprefix("/messages/"))
-            return answer(200, message) if message else error(404, "notFound")
+            if not message:
+                return error(404, "notFound")
+            self.serial += 1
+            copy = json.loads(json.dumps(message))
+            stack = [copy.get("payload", {})]
+            while stack:
+                part = stack.pop()
+                stack += part.get("parts", []) if isinstance(part.get("parts"), list) else []
+                if isinstance(part.get("body"), dict) and "attachmentId" in part["body"]:
+                    part["body"]["attachmentId"] = f"aid-{part.get('partId')}"
+            return answer(200, copy)
         if path == "/watch" and request.method == "POST":
             assert json.loads(request.content) == {"topicName": "projects/p/topics/t"}
             self.watching = True
@@ -186,6 +202,9 @@ class FakeProviders:
             message = self.graph.get(message_id)
             if message is None:
                 return answer(404, {"error": {"code": "ErrorItemNotFound"}})
+            if rest.startswith("attachments/") and rest.endswith("/$value"):
+                data = self.files.get((message_id, rest.split("/")[1]))
+                return httpx.Response(200, content=data) if data is not None else answer(404, {"error": {"code": "ErrorItemNotFound"}})
             if rest == "attachments":
                 return answer(200, {"value": message.get("attachments", [])})
             assert "outlook.allow-unsafe-html" in request.headers["prefer"]

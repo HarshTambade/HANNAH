@@ -2,7 +2,7 @@
 
 A separate service that will watch authorized Gmail and Outlook accounts, explain what looks dangerous, and quarantine confirmed threats reversibly.
 
-**Phase 3 of 10. It connects mailboxes, read-only, and analyzes new messages with fixed checks and a local model. It only recommends: it does not quarantine, alert or look anything up online yet, and it has not been run with a real mailbox.** What is done and how it was checked: [PROGRESS.md](PROGRESS.md).
+**Phase 4 of 10. It connects mailboxes, read-only, and analyzes new messages: fixed checks, a local model, attachment contents, malware scanners and reputation services. It only recommends: nothing is quarantined or alerted yet, and it has not been run with a real mailbox or a real reputation key.** What is done and how it was checked: [PROGRESS.md](PROGRESS.md).
 
 ## How it fits HANNAH
 
@@ -23,6 +23,8 @@ Browser / app ──HANNAH session──► email security (FastAPI, :8100) ─�
 | `domain/` | Vocabulary and the normalized email |
 | `interfaces/` | What adapters must provide |
 | `analysis/` | The checks, the local model and the decision rules |
+| `intel/` | Attachment contents, ClamAV, YARA, reputation services, short links |
+| `../rules/` | YARA rules |
 | `providers/` | Gmail, Outlook, their sign-in and notifications |
 | `db/`, `../migrations/` | Tables and their migrations |
 | `security/` | Vault, identity, redaction, rate limits |
@@ -66,6 +68,19 @@ The code exists because consent alone doesn't prove who is consenting: without i
 Without the model, the fixed checks still count, nothing is called legitimate, and the email is read by the model later.
 
 `confidence_score` says how settled the rules are. It isn't a probability.
+
+**Attachments and links (phase 4).** Each attachment is downloaded into memory, never to disk, and never opened. Its real type, macros, programs inside archives, PDF actions and remote templates are read from its bytes. Then ClamAV and YARA scan it, if configured. Reputation services get only indicators: file hashes, host names, the sending server's address, and links without their query, which often holds personal tokens. Files are never uploaded. A known link-shortening service is asked where its link goes; the destination itself is never opened.
+
+What these find can only add suspicion. A clean answer, a missing record or a failed lookup never makes a message look safer. An attachment that couldn't be checked at all keeps its message from being called legitimate.
+
+| Setting | What it turns on |
+| --- | --- |
+| `EMAIL_SECURITY_CLAMAV_ADDRESS` | ClamAV. `docker compose --profile clamav up -d`, about 1.5 GB of memory |
+| `EMAIL_SECURITY_YARA_RULES_DIR` | YARA, with the rules in `rules/` (`pip install yara-python`) |
+| `EMAIL_SECURITY_VIRUSTOTAL_API_KEY` | VirusTotal: links, domains, addresses, file hashes. The free key allows 4 requests a minute and isn't for commercial use |
+| `EMAIL_SECURITY_URLHAUS_AUTH_KEY` | abuse.ch URLhaus: malware links and files |
+| `EMAIL_SECURITY_ABUSEIPDB_API_KEY` | AbuseIPDB: the sending server. Mail servers are shared, so this is only ever a hint |
+| `EMAIL_SECURITY_SAFE_BROWSING_API_KEY` | Google Safe Browsing: links. Google's terms limit its lookup API to non-commercial use |
 
 **The model.** Install [Ollama](https://ollama.com), then `ollama pull qwen3.5:9b`, or set `EMAIL_SECURITY_OLLAMA_MODEL` to another. Models that Ollama runs in the cloud are refused, because whole emails are sent to the model.
 

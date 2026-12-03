@@ -29,7 +29,7 @@ def tables(url: str) -> set[str]:
 def test_migrations_up_check_down_up(database_url):
     config = alembic_config(database_url)
     command.upgrade(config, "head")
-    assert tables(database_url) == SPECIFIED | {"jobs", "email_contents", "oauth_requests", "mail_subscriptions", "alembic_version"}
+    assert tables(database_url) == SPECIFIED | {"jobs", "email_contents", "oauth_requests", "mail_subscriptions", "reputation_cache", "alembic_version"}
     command.check(config)  # the models and the migrations describe the same tables
     command.downgrade(config, "base")
     assert tables(database_url) == {"alembic_version"}

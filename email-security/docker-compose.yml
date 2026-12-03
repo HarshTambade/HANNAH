@@ -3,12 +3,12 @@
 #   2. docker compose up -d --build   ->  http://127.0.0.1:8100/health/ready
 # The local model: Ollama on this machine (default), or `docker compose --profile ollama up -d` with
 #   COMPOSE_OLLAMA_URL=http://ollama:11434, then: docker compose exec ollama ollama pull qwen3.5:9b
-# ClamAV joins here in phase 4.
+# ClamAV: `docker compose --profile clamav up -d` (needs about 1.5 GB of memory) and COMPOSE_CLAMAV_ADDRESS=clamav:3310.
 name: hannah-email-security
 
 x-service: &service
   build: .
-  image: hannah-email-security:0.3.0
+  image: hannah-email-security:0.4.0
   environment:
     EMAIL_SECURITY_ENVIRONMENT: production
     EMAIL_SECURITY_DATABASE_URL: postgresql+psycopg://emailsec:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/emailsec
@@ -34,6 +34,12 @@ x-service: &service
     EMAIL_SECURITY_ALLOW_REMOTE_OLLAMA: "true"
     EMAIL_SECURITY_OLLAMA_MODEL: ${EMAIL_SECURITY_OLLAMA_MODEL:-qwen3.5:9b}
     EMAIL_SECURITY_OLLAMA_TIMEOUT_SECONDS: ${EMAIL_SECURITY_OLLAMA_TIMEOUT_SECONDS:-300}
+    EMAIL_SECURITY_VIRUSTOTAL_API_KEY: ${EMAIL_SECURITY_VIRUSTOTAL_API_KEY:-}
+    EMAIL_SECURITY_URLHAUS_AUTH_KEY: ${EMAIL_SECURITY_URLHAUS_AUTH_KEY:-}
+    EMAIL_SECURITY_ABUSEIPDB_API_KEY: ${EMAIL_SECURITY_ABUSEIPDB_API_KEY:-}
+    EMAIL_SECURITY_SAFE_BROWSING_API_KEY: ${EMAIL_SECURITY_SAFE_BROWSING_API_KEY:-}
+    EMAIL_SECURITY_CLAMAV_ADDRESS: ${COMPOSE_CLAMAV_ADDRESS:-}
+    EMAIL_SECURITY_YARA_RULES_DIR: /app/rules
     EMAIL_SECURITY_POLL_SECONDS: ${EMAIL_SECURITY_POLL_SECONDS:-120}
     EMAIL_SECURITY_INITIAL_LOOKBACK_DAYS: ${EMAIL_SECURITY_INITIAL_LOOKBACK_DAYS:-1}
     EMAIL_SECURITY_LOG_LEVEL: ${EMAIL_SECURITY_LOG_LEVEL:-INFO}
@@ -76,6 +82,11 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+  clamav:
+    image: clamav/clamav:stable
+    profiles: ["clamav"]
+    restart: unless-stopped
+    volumes: ["clamav-signatures:/var/lib/clamav"]
   ollama:
     image: ollama/ollama
     profiles: ["ollama"]
@@ -85,3 +96,4 @@ services:
 volumes:
   email-security-db:
   ollama-models:
+  clamav-signatures:

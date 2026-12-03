@@ -64,6 +64,8 @@ class ScanStatus(StrEnum):
     MALICIOUS = "malicious"
     UNSUPPORTED = "unsupported"
     ERROR = "error"
+    # Looked at, nothing found, but no malware scanner or reputation service could vouch for it.
+    UNVERIFIED = "unverified"
 
 
 class IndicatorType(StrEnum):

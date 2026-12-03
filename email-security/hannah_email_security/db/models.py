@@ -140,6 +140,24 @@ class EmailContent(Base):
     stored_at: Mapped[datetime] = _now()
 
 
+class ReputationCache(Base):
+    """What a reputation service said, kept for a while. Shared by everyone: indicators are public facts.
+
+    `key` is a hash, so no link or address is stored here.
+    """
+
+    __tablename__ = "reputation_cache"
+    __table_args__ = (UniqueConstraint("source", "key"), one_of("reputation", enums.Reputation), one_of("indicator_type", enums.IndicatorType))
+    id: Mapped[str] = _pk()
+    source: Mapped[str] = mapped_column(String(40))
+    key: Mapped[str] = mapped_column(String(64))
+    indicator_type: Mapped[str] = mapped_column(String(32))
+    reputation: Mapped[str] = mapped_column(String(16))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    looked_up_at: Mapped[datetime] = _now()
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
+
+
 class OAuthRequest(Base):
     """One attempt to connect a mailbox. Single use, ten minutes."""
 

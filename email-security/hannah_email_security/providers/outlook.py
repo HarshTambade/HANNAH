@@ -70,6 +70,9 @@ class OutlookClient:
             following, params = page.get("@odata.nextLink"), None
         return from_graph({**body, "attachments": attachments})
 
+    def attachment(self, message_id: str, reference: str, limit: int) -> bytes:
+        return self._call("GET", f"{BASE}/me/messages/{quote(message_id, safe='')}/attachments/{quote(reference, safe='')}/$value", raw=True, limit=limit)
+
     def open_push(self, *, url: str, client_state: str, **_options) -> PushChannel:
         body = self._call("POST", f"{BASE}/subscriptions", json_body={
             "changeType": "created", "resource": "me/mailFolders('inbox')/messages", "notificationUrl": url, "lifecycleNotificationUrl": url,

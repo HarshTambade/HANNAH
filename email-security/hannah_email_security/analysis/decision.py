@@ -30,13 +30,13 @@ _ORDER = {Severity.INFO: 0, Severity.LOW: 1, Severity.MEDIUM: 2, Severity.HIGH: 
 def _kind(codes: set[str], opinion: ClassifierOpinion | None) -> Classification:
     identity = bool(codes & {"own_domain_spoofed", "protected_domain_spoofed", "address_in_name", "name_borrowed", "sender_lookalike", "sender_typo", "sender_borrowed", "mixed_scripts", "reply_elsewhere"})
     deceptive = bool(codes & {"lookalike_domain", "typo_domain", "borrowed_name", "text_mismatch", "hidden_host", "ip_address", "unsafe_scheme", "form"})
-    if codes & {"runs_code", "double_extension", "reversed_name"}:
+    if codes & {"runs_code", "double_extension", "reversed_name", "malware_found", "disguised_program", "file_is_program", "program_inside", "hidden_macros", "remote_template", "pdf_launch", "pdf_autorun", "rule_match"}:
         return Classification.MALWARE_DELIVERY
     if "password_form" in codes or ("code_request" in codes and (identity or deceptive)):
         return Classification.CREDENTIAL_THEFT
     if codes & {"payment_change", "money_request"} and identity and not deceptive:
         return Classification.BUSINESS_EMAIL_COMPROMISE
-    if deceptive or "credential_request" in codes or "web_page" in codes:
+    if deceptive or codes & {"credential_request", "web_page", "page_asks_password", "bad_reputation"}:
         return Classification.PHISHING
     if codes & {"payment_change", "money_request", "advance_fee", "extortion", "call_number"}:
         return Classification.FINANCIAL_FRAUD
@@ -78,7 +78,7 @@ def decide(evidence: list[Evidence], opinion: ClassifierOpinion | None, *, auth:
         return result(kind, min(0.9 if not medium else 0.6, opinion.confidence), Severity.INFO if not medium else Severity.LOW, NONE, "The sender is verified and no check found a sign of a threat." if not medium else "The sender is verified. One check found something unusual.")
     if opinion is None and not medium:
         return result(Classification.UNKNOWN, 0.2, Severity.INFO, NONE, "The fixed checks found nothing, but the local model hasn't read this message yet. It isn't confirmed safe.")
-    missing = "the sender isn't verified" if not auth.aligned else "part of the message couldn't be read" if not seen_whole else "the checks don't agree"
+    missing = "the sender isn't verified" if not auth.aligned else "part of the message or an attachment couldn't be checked" if not seen_whole else "the checks don't agree"
     return result(Classification.UNKNOWN, 0.3, Severity.LOW, REVIEW if medium or not cleared else WARN, f"I can't tell whether this message is safe: {missing}. Don't open its links or attachments until you have checked it.")
 
 

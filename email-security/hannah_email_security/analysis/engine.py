@@ -37,7 +37,9 @@ def check(email: NormalizedEmail, provider: Provider, mailbox: str) -> Findings:
     return Findings(email, auth, page, parsed, evidence, bulk, seen_whole=not email.truncated and not page.incomplete)
 
 
-def analyze(findings: Findings, classifier: EmailClassifier | None) -> AnalysisResult:
+def analyze(findings: Findings, classifier: EmailClassifier | None, extra: list[Evidence] | None = None, *, unchecked: bool = False) -> AnalysisResult:
     """Raises the classifier's own errors, so the caller decides whether to try again or go on without it."""
-    opinion = classifier.classify(findings.email, findings.document.text or findings.email.text_body, [item.host for item in findings.links if item.host], tuple(findings.evidence)) if classifier else None
-    return decision.decide(findings.evidence, opinion, auth=findings.auth, bulk=findings.bulk, seen_whole=findings.seen_whole)
+    opinion = classifier.classify(findings.email, findings.document.text or findings.email.text_body, [item.host for item in findings.links if item.host], tuple(findings.evidence + (extra or []))) if classifier else None
+    evidence = findings.evidence + (extra or [])
+    # An attachment that couldn't be checked leaves part of the message unseen.
+    return decision.decide(evidence, opinion, auth=findings.auth, bulk=findings.bulk, seen_whole=findings.seen_whole and not unchecked)

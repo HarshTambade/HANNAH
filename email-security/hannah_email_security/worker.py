@@ -8,6 +8,7 @@ import logging
 import signal
 import threading
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 
 from sqlalchemy import or_, select, update
@@ -17,6 +18,7 @@ from .config import Config, get_config
 from .db.models import EmailAccount, Job, MailSubscription, utcnow
 from .db.session import make_engine, make_sessions
 from .domain.enums import ActorType, ConnectionStatus, JobStatus
+from .intel.build import build as build_intel
 from .logs import configure_logging, correlation_id
 from .providers.http import ProviderError, ProviderHttp, ReauthorizationRequired, Rejected
 from .security.vault import Vault
@@ -153,8 +155,10 @@ class Worker:
 
 
 def make_context(config: Config, http: ProviderHttp | None = None) -> Context:
-    return Context(config, make_sessions(make_engine(config.database_url.get_secret_value())), Vault(config.vault_key.get_secret_value(), config.previous_keys), http or ProviderHttp(),
-                   OllamaClassifier(config.ollama_url, config.ollama_model, timeout=config.ollama_timeout_seconds) if config.ollama_url else None)
+    context = Context(config, make_sessions(make_engine(config.database_url.get_secret_value())), Vault(config.vault_key.get_secret_value(), config.previous_keys), http or ProviderHttp(),
+                   OllamaClassifier(config.ollama_url, config.ollama_model, timeout=config.ollama_timeout_seconds) if config.ollama_url else None, None)
+    # The cache needs the sessions, so the intelligence comes second.
+    return replace(context, intel=build_intel(config, context.sessions))
 
 
 def main() -> None:
@@ -166,7 +170,8 @@ def main() -> None:
     stop = threading.Event()
     for name in ("SIGTERM", "SIGINT"):
         signal.signal(getattr(signal, name), lambda *_: stop.set())
-    log.info("worker started")
+    intel = context.intel
+    log.info("worker started", extra={"fields": {"model": config.ollama_model if config.ollama_url else None, "reputation": intel.reputations.configured, "clamav": bool(intel.clamav), "yara": bool(intel.yara)}})
     Worker(context).run(stop)
     log.info("worker stopped")
 

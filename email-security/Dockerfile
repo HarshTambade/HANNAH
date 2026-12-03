@@ -4,8 +4,9 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY hannah_email_security ./hannah_email_security
 COPY migrations ./migrations
+COPY rules ./rules
 # Editable, so the migrations are found beside the package.
-RUN pip install --no-cache-dir -e . && useradd --system --no-create-home emailsec
+RUN pip install --no-cache-dir -e ".[yara]" && useradd --system --no-create-home emailsec
 USER emailsec
 EXPOSE 8100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

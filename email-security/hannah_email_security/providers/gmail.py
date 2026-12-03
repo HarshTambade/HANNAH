@@ -18,6 +18,11 @@ _SKIPPED = frozenset({"SENT", "DRAFT", "SPAM", "TRASH", "CHAT"})
 MAX_BACKFILL = 5000
 
 
+def _decode(data: str) -> bytes:
+    import base64
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+
+
 class GmailClient:
     provider = Provider.GMAIL
 
@@ -74,6 +79,23 @@ class GmailClient:
         if body.get("id") != message_id:
             raise Rejected("Gmail answered with another message.")
         return from_gmail(body)
+
+    def attachment(self, message_id: str, reference: str, limit: int) -> bytes:
+        """`reference` is the part number: Gmail's attachment ids change with every request, so a new one is asked for."""
+        message = self._call("GET", f"/messages/{quote(message_id, safe='')}", params={"format": "full"})
+        stack = [message.get("payload") or {}]
+        while stack:
+            part = stack.pop()
+            stack += [child for child in part.get("parts") or [] if isinstance(child, dict)]
+            if part.get("partId") == reference:
+                body = part.get("body") or {}
+                if body.get("data"):
+                    return _decode(body["data"])
+                if not body.get("attachmentId"):
+                    break
+                found = self._call("GET", f"/messages/{quote(message_id, safe='')}/attachments/{quote(body['attachmentId'], safe='')}", limit=limit * 2)
+                return _decode(found.get("data", ""))
+        raise NotFound("The attachment isn't in the message any more.")
 
     def open_push(self, *, topic: str, **_options) -> PushChannel:
         body = self._call("POST", "/watch", json_body={"topicName": topic})

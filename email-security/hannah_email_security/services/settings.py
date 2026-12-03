@@ -31,6 +31,8 @@ class PrivacySettings(_Strict):
     """Anything that would send more than an indicator off this system is off until someone turns it on."""
 
     threat_intelligence_lookups: bool = True
+    # Ask a known link-shortening service where its link goes. The destination itself is never opened.
+    expand_short_links: bool = True
     share_email_content_with_cloud_ai: bool = False
     upload_attachments_for_analysis: bool = False
 
@@ -61,6 +63,7 @@ class AlertPreferencesPatch(_Strict):
 
 class PrivacySettingsPatch(_Strict):
     threat_intelligence_lookups: bool = None
+    expand_short_links: bool = None
     share_email_content_with_cloud_ai: bool = None
     upload_attachments_for_analysis: bool = None
 

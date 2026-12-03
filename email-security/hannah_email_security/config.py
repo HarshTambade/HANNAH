@@ -51,6 +51,16 @@ class Config(BaseSettings):
     ollama_timeout_seconds: int = Field(default=300, ge=10, le=1800)
     # True only for an Ollama you run yourself, reached over a private network.
     allow_remote_ollama: bool = False
+    # Reputation services. Each is used only when its key is set; only indicators are sent.
+    virustotal_api_key: SecretStr = SecretStr("")
+    virustotal_requests_per_minute: float = Field(default=4, gt=0, le=1000)
+    urlhaus_auth_key: SecretStr = SecretStr("")
+    abuseipdb_api_key: SecretStr = SecretStr("")
+    safe_browsing_api_key: SecretStr = SecretStr("")
+    # clamd's address, such as 127.0.0.1:3310. Empty: no ClamAV.
+    clamav_address: str = Field(default="", pattern=r"^(|[A-Za-z0-9.-]{1,253}:\d{1,5}|\[[0-9A-Fa-f:]{2,45}\]:\d{1,5})$")
+    yara_rules_dir: str = ""
+    max_attachment_mb: int = Field(default=25, ge=1, le=150)
     poll_seconds: int = Field(default=120, ge=30, le=3600)
     initial_lookback_days: int = Field(default=1, ge=0, le=30)
     automation_disabled: bool = False
