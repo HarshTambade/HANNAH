@@ -37,6 +37,7 @@ export type AppScreen =
   | "teams"
   | "artifacts"
   | "activity"
+  | "email-security"
   | "companion-window";
 
 export type Screen = AppScreen | "not-found";
@@ -66,6 +67,8 @@ export const ROUTE_PATHS: Record<AppScreen, string> = {
   teams: "/teams",
   artifacts: "/artifacts",
   activity: "/activity",
+  // Gmail and Outlook protection, through the email security service (email-security/).
+  "email-security": "/email-security",
   // HANNAH's character on her own: the desktop app's floating companion window, or a browser tab.
   "companion-window": "/companion",
 };
@@ -94,6 +97,7 @@ export const ROUTE_TITLES: Record<Screen, string> = {
   teams: "Team Center · HANNAH",
   artifacts: "Artifact Library · HANNAH",
   activity: "Agent Activity · HANNAH",
+  "email-security": "Email security · HANNAH",
   "companion-window": "Companion · HANNAH",
   "not-found": "Page not found · HANNAH",
 };

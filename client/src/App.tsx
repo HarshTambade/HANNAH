@@ -21,6 +21,7 @@ import Dashboard from "./components/Dashboard";
 import SettingsPage from "./components/SettingsPage";
 import OperatorPage from "./components/OperatorPage";
 import RoboticsPage from "./components/RoboticsPage";
+import EmailSecurityPage from "./components/EmailSecurityPage";
 import RobotOSPage from "./components/RobotOSPage";
 import DevicesPage from "./components/DevicesPage";
 import SystemPage from "./components/SystemPage";
@@ -56,7 +57,7 @@ import { threeDAvailableHere } from "./services/avatar/gpuSupport";
 import { ApprovalCenter } from "./services/ApprovalCenter";
 import { reportCompanionSignals } from "./services/avatar/companionState";
 
-const appSections = new Set<Screen>(["conversation", "companion", "agents", "models", "accountability", "automations", "actions", "robotics", "robot-os", "devices", "settings", "workforce", "computers", "routines", "skills", "vault", "teams", "artifacts", "activity"]);
+const appSections = new Set<Screen>(["conversation", "companion", "agents", "models", "accountability", "automations", "actions", "robotics", "robot-os", "devices", "settings", "workforce", "computers", "routines", "skills", "vault", "teams", "artifacts", "activity", "email-security"]);
 const base = import.meta.env.BASE_URL;
 
 function currentScreen(): Screen {
@@ -422,6 +423,14 @@ function MainApp() {
     return (
       <AppShell {...shellProps}>
         <OperatorPage />
+      </AppShell>
+    );
+  }
+
+  if (screen === "email-security") {
+    return (
+      <AppShell {...shellProps}>
+        <EmailSecurityPage />
       </AppShell>
     );
   }

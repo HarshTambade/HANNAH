@@ -24,6 +24,7 @@ from ..security.ratelimit import RateLimiter
 from ..security.vault import Vault
 from ..services.context import Context
 from .alerts import router as alerts
+from .dashboard import router as dashboard
 from .mailboxes import router as mailboxes
 from .middleware import RequestMiddleware
 from .protection import router as protection
@@ -95,6 +96,7 @@ def create_app(config: Config | None = None, *, identity: HannahIdentity | None 
     app.include_router(mailboxes)
     app.include_router(protection)
     app.include_router(alerts)
+    app.include_router(dashboard)
     if config.origins:
         app.add_middleware(CORSMiddleware, allow_origins=sorted(config.origins), allow_credentials=True, allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type"])
     app.add_middleware(RequestMiddleware, max_body_bytes=config.max_body_bytes)

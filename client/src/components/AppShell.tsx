@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
-import { BellRing, BookOpen, Bot, Brain, Cpu, LayoutDashboard, Laptop, Lock, MessageSquare, Monitor, Plug, Settings2, ShieldCheck, Users, Workflow } from "lucide-react";
+import { BellRing, BookOpen, Bot, Brain, Cpu, LayoutDashboard, Laptop, Lock, MailWarning, MessageSquare, Monitor, Plug, Settings2, ShieldCheck, Users, Workflow } from "lucide-react";
 import { ReminderToasts } from "./Reminders";
 import { AutomationToasts } from "./AutomationToasts";
 import { RemoteApprovalToasts } from "./DeviceTasksPanel";
@@ -9,7 +9,7 @@ import { ScreenWatchIndicator } from "./DesktopControlSections";
 import { desktopFilesAvailable } from "../services/DesktopFiles";
 import { pathForScreen } from "../routes";
 
-export type AppSection = "conversation" | "companion" | "agents" | "models" | "accountability" | "automations" | "actions" | "robotics" | "robot-os" | "devices" | "system" | "settings" | "workforce" | "computers" | "routines" | "skills" | "vault";
+export type AppSection = "conversation" | "companion" | "agents" | "models" | "accountability" | "automations" | "actions" | "robotics" | "robot-os" | "devices" | "system" | "settings" | "workforce" | "computers" | "routines" | "skills" | "vault" | "email-security";
 
 const navItems: Array<{ id: AppSection; label: string; shortLabel: string; Icon: typeof MessageSquare }> = [
   { id: "conversation", label: "Chat", shortLabel: "Chat", Icon: MessageSquare },
@@ -20,6 +20,7 @@ const navItems: Array<{ id: AppSection; label: string; shortLabel: string; Icon:
   { id: "routines", label: "Routines", shortLabel: "Routines", Icon: BellRing },
   { id: "skills", label: "Skills", shortLabel: "Skills", Icon: BookOpen },
   { id: "vault", label: "Vault", shortLabel: "Vault", Icon: Lock },
+  { id: "email-security", label: "Email security", shortLabel: "Email", Icon: MailWarning },
   { id: "models", label: "Models", shortLabel: "Models", Icon: Cpu },
   { id: "accountability", label: "Memory & style", shortLabel: "Memory", Icon: Brain },
   { id: "automations", label: "Automations", shortLabel: "Flows", Icon: Workflow },

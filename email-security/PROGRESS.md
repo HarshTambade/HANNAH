@@ -2,7 +2,7 @@
 
 PROPOSED, IN_PROGRESS, IMPLEMENTED (code exists, not proven), VERIFIED (run, with evidence) or FAILED.
 
-Updated 2026-11-29.
+Updated 2026-12-03.
 
 ## Phase 1: foundation
 
@@ -133,11 +133,29 @@ Evidence: **A6** = `test_alerts.py`; all phases on Windows with SQLite and Postg
 | A forwarded caller address only from a named proxy | VERIFIED | A6 |
 | The app: toast, desktop and Android notifications, spoken alerts | IMPLEMENTED | Client tests and typecheck. Not yet seen in a running app on a desktop or a phone |
 
+## Phase 7: security dashboard
+
+Evidence: **D7** = `test_dashboard.py` (8 tests); all phases on Windows with SQLite (660 passed) and on Linux with Python 3.12 and PostgreSQL 16 (932 passed, 2 skipped: no ClamAV daemon, and the case that needs SQLite). The app: `EmailSecurity.test.ts` (6) and `EmailSecurityPage.test.ts` (7), typecheck and lint pass; the whole client suite fails only the same 5 Unix-socket tests as before. Deliberate breakages: 10, all caught (rendering an explanation as HTML, links from domains, info evidence shown, sender-check wording, trend scale, connect-code anchoring, and the code masking in each of four answers). **L7** = the built app served by the real HANNAH server, the real email service behind it, a real HANNAH sign-in cookie, driven in headless Chrome, 2026-12-03: every tab, an email whose subject, explanation and evidence hold a link, an image and a one-time code.
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Overview: the ten figures for 7/30/90 days, a daily trend, open alerts, mailboxes | VERIFIED | D7; L7 |
+| Incoming mail and one email's verdict, evidence, sender checks, link domains, attachments, actions | VERIFIED | Client tests; L7 |
+| Quarantine: release, not a threat, report, bin, each confirmed; suspicious and to review | IMPLEMENTED | Client call tests; L7 shows them. Releasing needs a real mailbox |
+| Blocks: senders, domains, others; add and remove | VERIFIED | L7: added, removed, audited as the person, through HANNAH's cookie and origin checks |
+| Scanners: attachments, link domains, which services the server has | VERIFIED | D7; L7 |
+| History: today's report, alerts, the audit log | VERIFIED | L7 |
+| Settings: protection, alerts, privacy, retention | VERIFIED | L7: a change saved and still there after a reload |
+| Connecting a mailbox from the app; the code coming back after the `#` | IMPLEMENTED | L7: a code after the `#` is sent once, removed from the address bar, and a refusal shown, on a fresh load and on a `#` change. A real provider sign-in still needs OAuth apps |
+| Nothing from an email rendered: no HTML, images or clickable links | VERIFIED | Client tests; L7: no link, image or script element, no request to the email's sites |
+| No one-time code from a subject in any answer | VERIFIED | D7 for each of the seven answers that carry a subject; L7 |
+
+Found by L7 and fixed: the email list, the email, quarantine and threats showed a one-time code from the subject in full (alerts already hid it). Every answer's subject now goes through the same masking.
+
 ## Later phases
 
 | Phase | Status |
 | --- | --- |
-| 7 Dashboard | PROPOSED |
 | 8 Advanced detection | PROPOSED |
 | 9 Voice | PROPOSED |
 | 10 Hardening | PROPOSED |
@@ -174,4 +192,6 @@ Evidence: **A6** = `test_alerts.py`; all phases on Windows with SQLite and Postg
 - A signed-out session can still read for up to 15 seconds. It can't change anything.
 - Dependencies have version ranges, not a lock file.
 - Removing a HANNAH account doesn't yet remove this service's copy of its data.
-- The web app can't reach this service with its cookie until Phase 7 puts both behind one address.
+- Code masking only hides codes next to a word that says what they are (code, OTP, PIN, password). A bare number in a subject is shown.
+- The dashboard asks again when a tab is opened; it doesn't update by itself while open.
+- Link domains are listed, never full links. Seeing exactly where a link goes needs the email in Gmail or Outlook.

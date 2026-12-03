@@ -121,6 +121,26 @@ Each alert says what the email was (subject, sender, the mailbox it reached), wh
 
 **Daily summary**: once a day after `daily_summary_hour_utc`, what the last 24 hours brought. Also at `GET /api/v1/reports/daily`.
 
+## Dashboard (phase 7)
+
+The HANNAH app has an **Email security** screen (`/email-security`, in the app's menu). It needs a HANNAH account and the forwarding set up above; on a server without this service it says so.
+
+| Tab | What it shows and does |
+| --- | --- |
+| Overview | Figures for 7, 30 or 90 days: checked, fine, suspicious, phishing and scams, malware, in quarantine, blocks, waiting for review, released as not a threat, open alerts. A daily trend. Open alerts and the mailboxes. |
+| Incoming | Checked mail, newest first, per mailbox. For one email: the verdict, the evidence, the sender checks (SPF, DKIM, DMARC), the domains its links go to, attachments and their scans, what HANNAH did. Check again, quarantine, release. |
+| Quarantine | Quarantined, released, binned and failed. Release, release as not a threat, report as a threat, move to the bin, each confirmed first. Threats and doubtful mail that aren't in quarantine. |
+| Blocks | Blocked senders, domains and the rest; add and remove blocks. What was seen in harmful mail. |
+| Scanners | Attachments and their results; link domains and their reputation; which scanners and reputation services this server has. |
+| History | Today's report, every alert, the audit log. |
+| Settings | Connect Gmail or Outlook with the permissions you choose, check now, disconnect. Protection, alerts, privacy and retention. |
+
+**Nothing from an email is rendered.** The screen shows what HANNAH concluded, as text. No email HTML, no images, and no link from an email can be clicked: links appear only as their domain.
+
+**Connecting from the app.** Set `EMAIL_SECURITY_CONNECT_RETURN_URL` to the app's `/email-security` page. After the provider's sign-in, the browser comes back there with a one-time code after the `#` (never sent to a server by the browser), and the page finishes the connection for the signed-in person. Without it, the provider's page shows a code to paste under Settings.
+
+New routes: `GET /api/v1/analytics/overview?days=`, `GET /api/v1/analytics/threat-trends?days=` (1–365), `GET /api/v1/attachments?status=`, `GET /api/v1/urls`, `GET /api/v1/integrations/status`. Periods count when HANNAH received an email, not the date its sender wrote in it.
+
 ## Test
 
 ```
@@ -150,5 +170,6 @@ EMAIL_SECURITY_TEST_POSTGRES_URL=postgresql+psycopg://user:pass@127.0.0.1:5432/e
 | `GET /api/v1/settings/security` | Session or developer key |
 | `PATCH /api/v1/settings/security` | Signed-in person |
 | `GET /api/v1/audit-logs` | Session or developer key |
+| `GET /api/v1/analytics/overview`, `/analytics/threat-trends`, `/attachments`, `/urls`, `/integrations/status` | Session or developer key |
 
 The specification's other routes don't exist yet. They answer 404 until the phase that builds them.

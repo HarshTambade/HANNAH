@@ -13,7 +13,7 @@ vi.mock("../services/api", () => ({
   }),
 }));
 
-import { alertTitle, emailSecurity, notificationNumber, tone, type SecurityAlert } from "../services/EmailSecurity";
+import { alertTitle, connectCodeFrom, emailSecurity, notificationNumber, tone, words, type SecurityAlert } from "../services/EmailSecurity";
 
 const alert = (overrides: Partial<SecurityAlert> = {}): SecurityAlert => ({
   id: "a1", kind: "email", severity: "high", title: "Dangerous email", created_at: "2026-12-03T10:00:00Z", acknowledged_at: null, email_id: "e1", subject: "Your account", sender: "x@evil.example", account: "me@example.com",
@@ -59,5 +59,54 @@ describe("the email security client", () => {
     expect(notificationNumber("a1")).not.toBe(notificationNumber("a2"));
     expect(notificationNumber("x".repeat(500))).toBeGreaterThanOrEqual(0);
     expect(notificationNumber("x".repeat(500))).toBeLessThan(2_000_000_000);
+  });
+
+  it("calls the dashboard's endpoints with encoded ids and only the query it was given", async () => {
+    await emailSecurity.overview(7);
+    await emailSecurity.trends(90);
+    await emailSecurity.emails({ accountId: "acc 1", limit: 30, before: "2026-12-01T00:00:00Z", beforeId: "e9" });
+    await emailSecurity.emails();
+    await emailSecurity.email("e/1");
+    await emailSecurity.threat("e1");
+    await emailSecurity.quarantine("released");
+    await emailSecurity.report("q1");
+    await emailSecurity.toBin("q1");
+    await emailSecurity.block({ indicator_type: "sender_email", value: "x@evil.example", days: null, provider_filter: true });
+    await emailSecurity.unblock("i1");
+    await emailSecurity.attachments("malicious");
+    await emailSecurity.connect("gmail", { protection: true, filters: false });
+    await emailSecurity.complete("c".repeat(32));
+    await emailSecurity.saveSettings({ alert_preferences: { voice: false } });
+    await emailSecurity.disconnect("acc1");
+    expect(calls.map(({ url, method, body }) => [method, url, body])).toEqual([
+      ["GET", "/api/email-security/analytics/overview?days=7", undefined],
+      ["GET", "/api/email-security/analytics/threat-trends?days=90", undefined],
+      ["GET", "/api/email-security/emails?account_id=acc+1&limit=30&before=2026-12-01T00%3A00%3A00Z&before_id=e9", undefined],
+      ["GET", "/api/email-security/emails", undefined],
+      ["GET", "/api/email-security/emails/e%2F1", undefined],
+      ["GET", "/api/email-security/threats/e1", undefined],
+      ["GET", "/api/email-security/quarantine?status=released", undefined],
+      ["POST", "/api/email-security/quarantine/q1/report", undefined],
+      ["POST", "/api/email-security/quarantine/q1/delete", undefined],
+      ["POST", "/api/email-security/threat-indicators/block", { indicator_type: "sender_email", value: "x@evil.example", days: null, provider_filter: true }],
+      ["DELETE", "/api/email-security/threat-indicators/i1", undefined],
+      ["GET", "/api/email-security/attachments?status=malicious", undefined],
+      ["POST", "/api/email-security/email-accounts/gmail/connect", { protection: true, filters: false }],
+      ["POST", "/api/email-security/email-accounts/complete", { code: "c".repeat(32) }],
+      ["PATCH", "/api/email-security/settings/security", { alert_preferences: { voice: false } }],
+      ["DELETE", "/api/email-security/email-accounts/acc1", undefined],
+    ]);
+  });
+
+  it("finds a mailbox connection code only where the service puts it", () => {
+    const code = "Ab3_-".repeat(6);
+    expect(connectCodeFrom(`#email-connect=${code}`)).toBe(code);
+    expect(connectCodeFrom(`#other=1&email-connect=${code}`)).toBe(code);
+    expect(connectCodeFrom(`#email-connect=${code}&x=1`)).toBe(code);
+    expect(connectCodeFrom("#email-connect=short")).toBeNull();
+    expect(connectCodeFrom(`#email-connect=${code}<script>`)).toBeNull();
+    expect(connectCodeFrom(`#xemail-connect=${code}`)).toBeNull();
+    expect(connectCodeFrom("")).toBeNull();
+    expect(words("business_email_compromise")).toBe("business email compromise");
   });
 });

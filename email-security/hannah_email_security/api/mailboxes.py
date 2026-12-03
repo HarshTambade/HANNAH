@@ -17,6 +17,7 @@ from ..db.models import Email, EmailAccount, EmailAttachment, EmailContent, Emai
 from ..domain.enums import Classification, ConnectionStatus, JobStatus, ProcessingStatus, Provider, PushStatus, ScanStatus, Severity
 from ..errors import ServiceError
 from ..providers.http import ProviderError
+from ..security.redaction import MaskedText
 from ..services import accounts, analysis, push, response, sync
 from ..services.context import Context
 from .deps import Caller, DbSession, Person
@@ -78,7 +79,7 @@ class EmailOut(BaseModel):
     sender_email: str
     sender_name: str
     reply_to: str | None
-    subject: str
+    subject: MaskedText
     received_at: datetime
     # "pending" means nobody has checked it yet. It never means safe.
     processing_status: ProcessingStatus

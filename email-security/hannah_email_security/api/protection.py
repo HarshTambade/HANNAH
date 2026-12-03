@@ -12,6 +12,7 @@ from ..analysis import decision
 from ..db.models import Email, EmailAccount, EmailAnalysis, QuarantinedEmail, SecurityAction, ThreatIndicator
 from ..domain.enums import ActionStatus, ActionType, Classification, IndicatorStatus, IndicatorType, QuarantineStatus, Severity
 from ..errors import ServiceError
+from ..security.redaction import MaskedText
 from ..services import analysis, response
 from .deps import Caller, DbSession, Person
 from .mailboxes import AnalysisOut, Ctx, get_analysis
@@ -24,7 +25,7 @@ class QuarantineOut(BaseModel):
     email_id: str
     email_account_id: str
     sender_email: str
-    subject: str
+    subject: MaskedText
     received_at: datetime
     quarantine_reason: str
     quarantine_timestamp: datetime
@@ -97,7 +98,7 @@ class ThreatOut(BaseModel):
     email_id: str
     email_account_id: str
     sender_email: str
-    subject: str
+    subject: MaskedText
     received_at: datetime
     classification: Classification
     severity: Severity

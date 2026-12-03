@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import AfterValidator
 
 _HIDDEN = "[redacted]"
 _PATTERNS = [
@@ -30,6 +32,10 @@ _CODE = re.compile(r"(?i)\b(?:code|otp|pin|passcode|password|cvv)\b\D{0,20}?([A-
 
 def mask_codes(text: str) -> str:
     return _CODE.sub(lambda match: match.group().replace(match.group(1) or match.group(2), "[hidden]"), text)
+
+
+# Text from an email (a subject) as any API answer gives it: a one-time code in it is never shown.
+MaskedText = Annotated[str, AfterValidator(mask_codes)]
 
 
 def redact_value(value: Any, name: str = "") -> Any:
