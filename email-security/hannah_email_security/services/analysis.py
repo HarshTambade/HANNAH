@@ -16,7 +16,7 @@ from ..db.models import Email, EmailAccount, EmailAnalysis, EmailAttachment, Ema
 from ..domain.enums import Classification, JobStatus, ProcessingStatus, Provider, Reputation, ScanStatus, Severity
 from ..domain.messages import AnalysisResult, AttachmentInfo, Evidence
 from ..intel.enrich import Enrichment
-from . import queue, settings
+from . import blocklist, queue, response, settings
 from .context import Context
 from .sync import load_content
 from .tokens import AccountGone
@@ -58,6 +58,9 @@ def analyze_email(context: Context, email_id: str) -> None:
     extra, unchecked = (found.evidence, found.unchecked) if found else ([], False)
     with context.sessions() as session:
         extra = extra + history(session, email.email_account_id, email.sender_email)
+        owner = session.scalar(select(EmailAccount.user_id).where(EmailAccount.id == email.email_account_id))
+        hashes = [item.sha256 for item in (found.attachments if found else []) if item.sha256]
+        extra = extra + blocklist.checks(session, owner, sender=email.sender_email, sending_ip=findings.auth.sending_ip, hosts=[item.host for item in findings.links if item.host], hashes=hashes)
     try:
         result = engine.analyze(findings, context.classifier, extra, unchecked=unchecked)
     except ModelUnavailable:
@@ -93,8 +96,9 @@ def _keep(context: Context, email: Email, findings: engine.Findings, result: Ana
         latest = latest_for(session, email.id)
         if provisional and latest is not None:
             return  # nothing new to say; a result with the model must not be replaced by one without
+        analysis_id = new_id()
         session.add(EmailAnalysis(
-            email_id=email.id, classification=result.classification.value, severity=result.severity.value, confidence_score=result.confidence, authentication_results=findings.auth.as_dict(),
+            id=analysis_id, email_id=email.id, classification=result.classification.value, severity=result.severity.value, confidence_score=result.confidence, authentication_results=findings.auth.as_dict(),
             suspicious_indicators=[item.model_dump(mode="json") for item in result.evidence], explanation=result.explanation, recommended_action=result.recommended_action, model_version=result.model_version[:120],
         ))
         if latest is None or found is not None:
@@ -107,6 +111,8 @@ def _keep(context: Context, email: Email, findings: engine.Findings, result: Ana
         if latest is None:
             _sender(session, email, result)
         session.execute(update(Email).where(Email.id == email.id).values(processing_status=ProcessingStatus.ANALYZED.value).execution_options(synchronize_session=False))
+        # What happens next is decided from this result, in its own job.
+        response.request(session, email.email_account_id, analysis_id)
         session.commit()
 
 

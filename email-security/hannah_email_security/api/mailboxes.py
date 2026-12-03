@@ -9,7 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import and_, func, or_, select
 
 from ..analysis.ollama import ModelUnavailable, OllamaClassifier
@@ -17,7 +17,7 @@ from ..db.models import Email, EmailAccount, EmailAttachment, EmailContent, Emai
 from ..domain.enums import Classification, ConnectionStatus, JobStatus, ProcessingStatus, Provider, PushStatus, ScanStatus, Severity
 from ..errors import ServiceError
 from ..providers.http import ProviderError
-from ..services import accounts, analysis, push, sync
+from ..services import accounts, analysis, push, response, sync
 from ..services.context import Context
 from .deps import Caller, DbSession, Person
 
@@ -47,6 +47,13 @@ class EmailAccountOut(BaseModel):
     last_error: str | None
     created_at: datetime
     updated_at: datetime
+    # May HANNAH quarantine and label messages here, and create filters?
+    protection: bool = False
+    filters: bool = False
+
+    @classmethod
+    def of(cls, row: EmailAccount):
+        return cls.model_validate(row).model_copy(update={"protection": response.can(row, "protect"), "filters": response.can(row, "filter")})
 
 
 class EmailAccountDetail(EmailAccountOut):
@@ -121,17 +128,26 @@ class CompleteIn(BaseModel):
 @router.get("/email-accounts")
 def list_accounts(caller: Caller, db: DbSession) -> list[EmailAccountOut]:
     rows = db.scalars(select(EmailAccount).where(EmailAccount.user_id == caller.user_id).order_by(EmailAccount.created_at))
-    return [EmailAccountOut.model_validate(row) for row in rows]
+    return [EmailAccountOut.of(row) for row in rows]
+
+
+class ConnectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Let HANNAH move and label messages (quarantine). Read-only without it.
+    protection: StrictBool = False
+    # Also let it create the provider's own filters for blocked senders.
+    filters: StrictBool = False
 
 
 @router.post("/email-accounts/{provider}/connect")
-def connect(provider: Provider, person: Person, context: Ctx) -> ConnectOut:
-    return ConnectOut(authorization_url=accounts.start(context, person, provider))
+def connect(provider: Provider, person: Person, context: Ctx, body: ConnectIn | None = None) -> ConnectOut:
+    body = body or ConnectIn()
+    return ConnectOut(authorization_url=accounts.start(context, person, provider, protection=body.protection, filters=body.filters))
 
 
 @router.post("/email-accounts/complete")
 def complete(body: CompleteIn, person: Person, context: Ctx) -> EmailAccountOut:
-    return EmailAccountOut.model_validate(accounts.complete(context, person, body.code))
+    return EmailAccountOut.of(accounts.complete(context, person, body.code))
 
 
 def _own(db: DbSession, user_id: str, account_id: str) -> EmailAccount:
@@ -147,7 +163,7 @@ def get_account(account_id: str, caller: Caller, db: DbSession) -> EmailAccountD
     row = _own(db, caller.user_id, account_id)
     channel = db.get(MailSubscription, account_id)
     return EmailAccountDetail(
-        **EmailAccountOut.model_validate(row).model_dump(), push=channel.status if channel else None,
+        **EmailAccountOut.of(row).model_dump(), push=channel.status if channel else None,
         messages=db.scalar(select(func.count()).select_from(Email).where(Email.email_account_id == account_id)),
         messages_not_read=db.scalar(select(func.count()).select_from(Job).where(Job.kind == sync.FETCH, Job.status == JobStatus.DEAD.value, Job.idempotency_key.startswith(f"{account_id}:"))),
     )

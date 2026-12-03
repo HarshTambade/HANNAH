@@ -177,7 +177,7 @@ def test_accounts_are_private_and_never_show_tokens(client, sessions):
         session.commit()
     assert [item["id"] for item in client.get("/api/v1/email-accounts", headers=auth(ALICE)).json()] == ["acc-1"]
     one = client.get("/api/v1/email-accounts/acc-1", headers=auth(ALICE))
-    assert set(one.json()) == {"id", "provider", "email_address", "connection_status", "last_synced_at", "last_error", "created_at", "updated_at", "push", "messages", "messages_not_read"}
+    assert set(one.json()) == {"id", "provider", "email_address", "connection_status", "last_synced_at", "last_error", "created_at", "updated_at", "push", "messages", "messages_not_read", "protection", "filters"}
     assert client.get("/api/v1/email-accounts", headers=auth(BOB)).json() == []
     theirs, missing = (client.get(f"/api/v1/email-accounts/{item}", headers=auth(BOB)) for item in ("acc-1", "nope"))
     assert theirs.status_code == missing.status_code == 404 and theirs.json() == missing.json()

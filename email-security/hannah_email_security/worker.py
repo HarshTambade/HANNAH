@@ -22,7 +22,7 @@ from .intel.build import build as build_intel
 from .logs import configure_logging, correlation_id
 from .providers.http import ProviderError, ProviderHttp, ReauthorizationRequired, Rejected
 from .security.vault import Vault
-from .services import analysis, audit, push, queue, retention, sync
+from .services import analysis, audit, push, queue, response, retention, sync
 from .services.context import Context
 from .services.tokens import AccountGone
 
@@ -42,6 +42,7 @@ class Worker:
             push.PUSH: lambda payload: push.ensure_channel(context, payload["account_id"]),
             PURGE: lambda payload: retention.purge(context),
             analysis.ANALYZE: lambda payload: analysis.analyze_email(context, payload["email_id"]),
+            response.RESPOND: lambda payload: response.respond(context, payload["analysis_id"]),
         }
 
     def schedule(self) -> None:

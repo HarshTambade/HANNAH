@@ -51,12 +51,24 @@ class FakeProviders:
         self.jwks: dict = {"keys": []}
         # (message id, Gmail part number or Graph attachment id) -> bytes
         self.files: dict[tuple[str, str], bytes] = {}
+        self.labels: dict[str, str] = {}  # Gmail: name -> id
+        self.message_labels: dict[str, list[str]] = {}
+        self.filters: dict[str, dict] = {}
+        self.folders: dict[str, str] = {"inbox": "inbox-id", "deleteditems": "deleted-id"}  # Graph: name -> id
+        self.message_folder: dict[str, str] = {}
+        self.categories: dict[str, list[str]] = {}
+        self.rules: dict[str, dict] = {}
+        self.refresh_scopes: dict[str, str] = {}
+        self.ignore_moves = False
 
     # ---------- what a test does ----------
     def deliver_gmail(self, message_id: str, labels=("INBOX",), **message) -> None:
         self.history_id += 10
         self.gmail[message_id] = message or gmail_message(message_id)
         self.history.append((self.history_id, message_id, list(labels)))
+
+    def labels_of(self, message_id: str) -> list[str]:
+        return self.message_labels.setdefault(message_id, ["INBOX", "UNREAD"])
 
     def deliver_graph(self, message_id: str, **message) -> None:
         self.graph[message_id] = message or graph_message(message_id)
@@ -119,11 +131,16 @@ class FakeProviders:
         self.serial += 1
         access = f"access-{kind}-{self.serial}"
         self.access_tokens[access] = kind
-        body = {"access_token": access, "expires_in": 3600, "token_type": "Bearer", "scope": self.gmail_scopes if kind == "gmail" else self.graph_scopes}
+        default = GMAIL_SCOPES if kind == "gmail" else GRAPH_SCOPES
+        chosen = self.gmail_scopes if kind == "gmail" else self.graph_scopes
+        # What was asked for, unless the test unticks something on the consent screen.
+        scope = chosen if chosen != default else query["scope"] if form["grant_type"] == "authorization_code" else self.refresh_scopes.get(form["refresh_token"], default)
+        body = {"access_token": access, "expires_in": 3600, "token_type": "Bearer", "scope": scope}
         # Google gives a refresh token once; Microsoft replaces it every time.
         if self.give_refresh and (form["grant_type"] == "authorization_code" or kind == "outlook"):
             body["refresh_token"] = f"refresh-{kind}-{self.serial}"
             self.refresh_tokens[body["refresh_token"]] = kind
+            self.refresh_scopes[body["refresh_token"]] = scope
         return answer(200, body)
 
     def _gmail(self, request: httpx.Request) -> httpx.Response:
@@ -149,6 +166,31 @@ class FakeProviders:
             if offset + self.page_size < len(ids):
                 body["nextPageToken"] = str(offset + self.page_size)
             return answer(200, body)
+        if path == "/labels":
+            if request.method == "POST":
+                name = json.loads(request.content)["name"]
+                self.labels[name] = f"Label_{len(self.labels) + 1}"
+                return answer(200, {"id": self.labels[name], "name": name})
+            return answer(200, {"labels": [{"id": "INBOX", "name": "INBOX"}] + [{"id": value, "name": key} for key, value in self.labels.items()]})
+        if path.endswith("/modify"):
+            message_id = path.removeprefix("/messages/").removesuffix("/modify")
+            if message_id not in self.gmail:
+                return error(404, "notFound")
+            body = json.loads(request.content)
+            labels = self.labels_of(message_id)
+            labels[:] = [item for item in labels if item not in body.get("removeLabelIds", [])] + [item for item in body.get("addLabelIds", []) if item not in labels]
+            return answer(200, {"id": message_id, "labelIds": labels})
+        if path.endswith("/trash"):
+            message_id = path.removeprefix("/messages/").removesuffix("/trash")
+            self.labels_of(message_id)[:] = ["TRASH"]
+            return answer(200, {"id": message_id})
+        if path.startswith("/settings/filters"):
+            if request.method == "POST":
+                body = json.loads(request.content)
+                body["id"] = f"filter-{len(self.filters) + 1}"
+                self.filters[body["id"]] = body
+                return answer(200, body)
+            return answer(204) if self.filters.pop(path.rsplit("/", 1)[-1], None) else error(404, "notFound")
         if "/attachments/" in path:
             message_id, _, attachment_id = path.removeprefix("/messages/").partition("/attachments/")
             data = self.files.get((message_id, attachment_id.removeprefix("aid-")))
@@ -157,6 +199,8 @@ class FakeProviders:
             message = self.gmail.get(path.removeprefix("/messages/"))
             if not message:
                 return error(404, "notFound")
+            if query.get("format") == "minimal":
+                return answer(200, {"id": message["id"], "labelIds": list(self.labels_of(message["id"]))})
             self.serial += 1
             copy = json.loads(json.dumps(message))
             stack = [copy.get("payload", {})]
@@ -197,6 +241,35 @@ class FakeProviders:
             # %2B: the token must come back exactly as it was given.
             link = {"@odata.nextLink": f"{base}{path}?$skiptoken={end}"} if end < len(self.graph_order) else {"@odata.deltaLink": f"{base}{path}?$deltatoken={end}%2Bx"}
             return answer(200, {**body, **link})
+        if path == "/me/mailFolders":
+            if request.method == "POST":
+                name = json.loads(request.content)["displayName"]
+                self.folders[name] = f"folder-{len(self.folders) + 1}"
+                return answer(201, {"id": self.folders[name], "displayName": name})
+            name = query["$filter"].split("'")[1]
+            return answer(200, {"value": [{"id": self.folders[name]}] if name in self.folders else []})
+        if path.startswith("/me/mailFolders/inbox/messageRules"):
+            if request.method == "POST":
+                body = json.loads(request.content)
+                assert body["actions"]["moveToFolder"] == self.folders["HANNAH Quarantine"]
+                body["id"] = f"rule-{len(self.rules) + 1}"
+                self.rules[body["id"]] = body
+                return answer(201, body)
+            return answer(204) if self.rules.pop(path.rsplit("/", 1)[-1], None) else answer(404, {"error": {"code": "ErrorItemNotFound"}})
+        if path.startswith("/me/messages/") and (path.endswith("/move") or request.method == "PATCH" or query.get("$select") == "parentFolderId,categories"):
+            message_id = path.removeprefix("/me/messages/").removesuffix("/move")
+            if message_id not in self.graph:
+                return answer(404, {"error": {"code": "ErrorItemNotFound"}})
+            if path.endswith("/move"):
+                target = json.loads(request.content)["destinationId"]
+                target = self.folders.get(target, target)
+                if target not in self.folders.values():
+                    return answer(404, {"error": {"code": "ErrorItemNotFound"}})
+                if not self.ignore_moves:
+                    self.message_folder[message_id] = target
+            elif request.method == "PATCH":
+                self.categories[message_id] = json.loads(request.content)["categories"]
+            return answer(200, {"id": message_id, "parentFolderId": self.message_folder.get(message_id, "inbox-id"), "categories": self.categories.get(message_id, [])})
         if path.startswith("/me/messages/"):
             message_id, _, rest = path.removeprefix("/me/messages/").partition("/")
             message = self.graph.get(message_id)

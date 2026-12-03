@@ -15,6 +15,13 @@ _SCOPES = {
     Provider.GMAIL: ("openid", "email", GMAIL_READ),
     Provider.OUTLOOK: ("openid", "offline_access", "User.Read", "Mail.Read"),
 }
+# Asked for only when the person turns them on: moving and labelling messages, and the provider's own filters.
+PROTECTION = {Provider.GMAIL: ("https://www.googleapis.com/auth/gmail.modify",), Provider.OUTLOOK: ("Mail.ReadWrite",)}
+FILTERS = {Provider.GMAIL: ("https://www.googleapis.com/auth/gmail.settings.basic",), Provider.OUTLOOK: ("MailboxSettings.ReadWrite",)}
+
+
+def scopes(provider: Provider, *, protection: bool = False, filters: bool = False) -> tuple[str, ...]:
+    return _SCOPES[provider] + (PROTECTION[provider] if protection or filters else ()) + (FILTERS[provider] if filters else ())
 
 
 @dataclass(frozen=True)
@@ -43,10 +50,10 @@ def challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
 
 
-def authorize_url(config: Config, provider: Provider, *, state: str, verifier: str) -> str:
+def authorize_url(config: Config, provider: Provider, *, state: str, verifier: str, protection: bool = False, filters: bool = False) -> str:
     params = {
         "client_id": config.oauth_client(provider)[0], "redirect_uri": redirect_uri(config, provider), "response_type": "code",
-        "scope": " ".join(_SCOPES[provider]), "state": state, "code_challenge": challenge(verifier), "code_challenge_method": "S256",
+        "scope": " ".join(scopes(provider, protection=protection, filters=filters)), "state": state, "code_challenge": challenge(verifier), "code_challenge_method": "S256",
     }
     if provider is Provider.GMAIL:
         # Google gives a refresh token only for offline access with consent. Earlier, wider grants are left out.
@@ -83,7 +90,8 @@ def refresh(http: ProviderHttp, config: Config, provider: Provider, refresh_toke
 def missing_permission(provider: Provider, scopes: str) -> bool:
     """People can untick a permission on the consent screen."""
     granted = {item.rsplit("/", 1)[-1].lower() for item in scopes.split()}
-    return ("gmail.readonly" if provider is Provider.GMAIL else "mail.read") not in granted
+    reading = {"gmail.readonly", "gmail.modify"} if provider is Provider.GMAIL else {"mail.read", "mail.readwrite"}
+    return not granted & reading
 
 
 def owner(http: ProviderHttp, provider: Provider, access_token: str) -> MailboxOwner:

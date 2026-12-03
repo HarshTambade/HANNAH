@@ -39,7 +39,7 @@ def _hash(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def start(context: Context, person: Identity, provider: Provider) -> str:
+def start(context: Context, person: Identity, provider: Provider, *, protection: bool = False, filters: bool = False) -> str:
     if not oauth.configured(context.config, provider):
         raise ServiceError(503, f"Connecting {provider.value.title()} isn't set up on this server.", "provider-not-configured")
     if not context.vault.configured:
@@ -53,9 +53,9 @@ def start(context: Context, person: Identity, provider: Provider) -> str:
         row = OAuthRequest(id=new_id(), user_id=person.user_id, provider=provider.value, state_hash=_hash(state), expires_at=utcnow() + _LIFETIME, sealed_verifier="")
         row.sealed_verifier = context.vault.seal(verifier, owner=row.id, purpose="verifier")
         session.add(row)
-        audit.record(session, user_id=person.user_id, actor=audit.actor_of(person), action="account.connect_started", target_type="email_account", detail={"provider": provider.value})
+        audit.record(session, user_id=person.user_id, actor=audit.actor_of(person), action="account.connect_started", target_type="email_account", detail={"provider": provider.value, "protection": protection or filters, "filters": filters})
         session.commit()
-    return oauth.authorize_url(context.config, provider, state=state, verifier=verifier)
+    return oauth.authorize_url(context.config, provider, state=state, verifier=verifier, protection=protection, filters=filters)
 
 
 def callback(context: Context, provider: Provider, *, state: str, code: str) -> str:

@@ -261,12 +261,16 @@ class ThreatIndicator(Base):
     last_seen: Mapped[datetime] = _now()
     expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime, index=True)
     status: Mapped[str] = mapped_column(String(16), default=enums.IndicatorStatus.OBSERVED.value)
+    note: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    # Mailbox account id -> the provider's filter or rule made for this block.
+    provider_filters: Mapped[dict] = mapped_column(JSON, default=dict, server_default=text("'{}'"))
 
 
 class QuarantinedEmail(Base):
     __tablename__ = "quarantined_emails"
     __table_args__ = (
         one_of("quarantine_status", enums.QuarantineStatus),
+        CheckConstraint("kind IN ('automatic', 'review', 'manual')", name="kind"),
         # One open quarantine per email; released ones stay as history.
         unique_where("uq_quarantined_emails_open", "email_id", where="quarantine_status IN ('pending', 'quarantined')"),
     )
@@ -276,6 +280,10 @@ class QuarantinedEmail(Base):
     quarantine_timestamp: Mapped[datetime] = _now()
     quarantine_status: Mapped[str] = mapped_column(String(16), default=enums.QuarantineStatus.PENDING.value, index=True)
     released_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # automatic, review (held because HANNAH wasn't sure) or manual
+    kind: Mapped[str] = mapped_column(String(16), default="automatic", server_default="automatic")
+    # What quarantine changed in the mailbox, saved before it is changed, so release puts back exactly that.
+    provider_reference: Mapped[str | None] = mapped_column(Text)
     released_by: Mapped[str | None] = _fk("users.id", index=False, ondelete="SET NULL")
 
 

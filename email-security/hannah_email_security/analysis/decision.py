@@ -59,6 +59,10 @@ def decide(evidence: list[Evidence], opinion: ClassifierOpinion | None, *, auth:
     def result(classification: Classification, confidence: float, severity: Severity, action: str, reason: str) -> AnalysisResult:
         return AnalysisResult(classification=classification, confidence=round(confidence, 2), severity=severity, explanation=_explain(reason, evidence, opinion), evidence=tuple(evidence), recommended_action=action, model_version=version)
 
+    if "blocked_by_you" in codes:
+        # The person's own decision, made earlier: it needs no second opinion.
+        kind = _kind(codes - {"blocked_by_you"}, opinion) if len(codes) > 1 else Classification.SUSPICIOUS
+        return result(kind, 0.95, Severity.HIGH, QUARANTINE, "You blocked this sender, domain or file.")
     if len(strong) >= 2 or (strong and len(medium) >= 2):
         kind = _kind(codes, opinion)
         severity = Severity.CRITICAL if kind is Classification.MALWARE_DELIVERY and len(strong) >= 2 else Severity.HIGH

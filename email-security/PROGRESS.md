@@ -96,11 +96,31 @@ Evidence: **I** = `test_intel.py` with simulated reputation services, a simulate
 | Nothing found here makes a message look safer; an unchecked attachment blocks "legitimate" | VERIFIED | I |
 | Migration 0003 up, down, models match | VERIFIED | I |
 
+## Phase 5: automated response
+
+Evidence: **R** = `test_response.py` against simulated Gmail and Outlook mailboxes that check what they are sent; all phases on Windows (SQLite) and on Linux with Python 3.12 and PostgreSQL 16: 879 passed, 2 skipped. 34 deliberate breakages: all caught, seven only after tests were added for them. **L5** = the containers, 2026-12-03, upgrading a PostgreSQL database with blocks and quarantine rows to migration 0004.
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Response policy: quarantine, flag, review, nothing | VERIFIED | R |
+| Quarantine in Gmail (label) and Outlook (folder), verified after the change | IMPLEMENTED | R, simulated. Needs real mailboxes |
+| Exact release; a crash between change and record loses nothing | IMPLEMENTED | R, simulated |
+| Flags in Gmail and Outlook; HANNAH-only flags without permission | IMPLEMENTED | R, simulated |
+| Gmail filters and Outlook rules for blocks, removed on unblock | IMPLEMENTED | R, simulated |
+| Separate, opt-in permissions; read-only stays read-only | VERIFIED | R: the scopes asked for, and no change is sent without them |
+| A person's release is final; only a person releases, deletes, blocks | VERIFIED | R |
+| Never a permanent delete; the bin only | VERIFIED | R |
+| Blocks: what can't be blocked, IP blocks short and only a sign, expiry, per person | VERIFIED | R |
+| Automatic sender block after a confirmed threat, never a forged sender | VERIFIED | R |
+| Alerts recorded for every action and every failure to act | VERIFIED | R. Sending them is phase 6 |
+| Audit records for every change | VERIFIED | R |
+| Off switches: per person and for the server | VERIFIED | R |
+| Migration 0004 on a database with data | VERIFIED | R; L5 |
+
 ## Later phases
 
 | Phase | Status |
 | --- | --- |
-| 5 Automatic response | PROPOSED |
 | 6 Alerts | PROPOSED |
 | 7 Dashboard | PROPOSED |
 | 8 Advanced detection | PROPOSED |
@@ -126,6 +146,9 @@ Evidence: **I** = `test_intel.py` with simulated reputation services, a simulate
 - One dangerous attachment alone gets a warning. Quarantine needs a second kind of evidence, such as ClamAV or a reputation service.
 - Without a ClamAV or reputation key, attachments are "unverified": looked at, nothing found, nobody vouching.
 - Rate limits for reputation services are per worker process.
+- Related messages aren't searched for and quarantined yet (phase 8).
+- If a person moves a quarantined message themselves, HANNAH's record still says quarantined until they release it there.
+- Alerts are recorded, not yet delivered (phase 6).
 - While the model is unavailable, every retry downloads the attachments and asks the services again (answers are cached).
 - The brand list is short and the wording rules are English with a little Hindi. Other languages depend on the model.
 - Only the first 6,000 characters go to the model. The fixed checks read up to 200,000.

@@ -2,7 +2,7 @@
 
 A separate service that will watch authorized Gmail and Outlook accounts, explain what looks dangerous, and quarantine confirmed threats reversibly.
 
-**Phase 4 of 10. It connects mailboxes, read-only, and analyzes new messages: fixed checks, a local model, attachment contents, malware scanners and reputation services. It only recommends: nothing is quarantined or alerted yet, and it has not been run with a real mailbox or a real reputation key.** What is done and how it was checked: [PROGRESS.md](PROGRESS.md).
+**Phase 5 of 10. It connects mailboxes, analyzes new messages, and acts: it quarantines confirmed threats, flags suspicious ones and asks about uncertain ones, reversibly. Alerts are recorded but not yet sent anywhere. It has not been run with a real mailbox or a real reputation key.** What is done and how it was checked: [PROGRESS.md](PROGRESS.md).
 
 ## How it fits HANNAH
 
@@ -86,6 +86,23 @@ What these find can only add suspicion. A clean answer, a missing record or a fa
 
 **Measure it.** `python -m evaluation.run --model qwen3.5:9b`. The 50 emails are invented, by the same author as the rules, so the results say the parts work together. They don't say how well real mail is judged.
 
+## What happens to an email (phase 5)
+
+| The analysis says | HANNAH |
+| --- | --- |
+| Confirmed threat | Quarantines it, if automatic quarantine is on and protection is allowed; otherwise flags it. Alerts you. Blocks its sender for 90 days, unless the address may have been forged |
+| Suspicious | Flags it ("HANNAH Suspicious" label in Gmail, category in Outlook) and alerts you |
+| Uncertain | Flags it and asks you to review it; or holds it in quarantine for review, if you chose that (`uncertain_email_policy: review_quarantine`) |
+| Nothing found | Leaves it alone |
+
+**Quarantine** is a "HANNAH Quarantine" label that replaces the inbox (Gmail), or a "HANNAH Quarantine" folder (Outlook). What changed is saved before anything changes, so releasing puts back exactly that: labels, the original folder. HANNAH never deletes; "delete" moves to the mailbox's bin. Once you release an email, HANNAH won't quarantine it again by itself.
+
+**Permissions.** Connecting asks only to read. To let HANNAH act, connect again with `{"protection": true}`: Gmail `gmail.modify`, Outlook `Mail.ReadWrite`. With `{"filters": true}` it can also create Gmail filters or Outlook rules for blocked senders: `gmail.settings.basic`, `MailboxSettings.ReadWrite`. Without these, threats are flagged in HANNAH and you are told what wasn't done.
+
+**Blocks.** You can block a sender address, a domain, a link's host or a file. A domain everyone uses (gmail.com), a well-known company's domain and link shorteners can't be blocked, only single addresses. A sending server's address can be blocked for at most 30 days, and only counts as a sign: mail servers are shared.
+
+**Off switches.** `automatic_quarantine_enabled: false` in your settings; `EMAIL_SECURITY_AUTOMATION_DISABLED=true` for everyone on the server.
+
 ## Test
 
 ```
@@ -105,6 +122,9 @@ EMAIL_SECURITY_TEST_POSTGRES_URL=postgresql+psycopg://user:pass@127.0.0.1:5432/e
 | `GET /api/v1/emails`, `GET /api/v1/emails/{id}`, `GET /api/v1/emails/{id}/analysis` | Session or developer key |
 | `POST /api/v1/emails/{id}/analyze` | Signed-in person |
 | `GET /api/v1/integrations/local-model` | Session or developer key |
+| `GET /api/v1/quarantine`, `GET /api/v1/threats`, `GET /api/v1/threats/{email_id}`, `GET /api/v1/threat-indicators` | Session or developer key |
+| `POST /api/v1/quarantine/{id}/release`, `/report`, `/delete`; `POST /api/v1/emails/{id}/quarantine` | Signed-in person |
+| `POST /api/v1/threat-indicators/block`, `DELETE /api/v1/threat-indicators/{id}` | Signed-in person |
 | `GET /api/v1/oauth/{provider}/callback` | Single-use state |
 | `POST /api/v1/webhooks/gmail`, `POST /api/v1/webhooks/outlook` | Google's signature; the channel's secret |
 | `GET /api/v1/settings/security` | Session or developer key |
