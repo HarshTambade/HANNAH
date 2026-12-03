@@ -10,6 +10,7 @@ initServerSentry();
 
 const cors = require("cors");
 const express = require("express");
+const { createEmailSecurityRouter } = require("./email-security");
 const {
   assertProductionApiToken,
   createAddressRateLimiter,
@@ -469,6 +470,8 @@ app.use("/api", createRobotDeviceRouter({ robotics: () => operator.robotics, enr
 // A robot's black box uploads (event summaries; recordings only when its owner allows), signed the same way.
 app.use("/api", createBlackBoxDeviceRouter({ robotics: () => operator.robotics, blackbox: () => operator.blackbox }));
 // A device hub's own requests, the same way.
+// The email security service (email-security/), when EMAIL_SECURITY_URL is set. Before the JSON parser: bodies pass through untouched.
+app.use("/api", createEmailSecurityRouter());
 app.use("/api", createHubDeviceRouter({ devices: () => operator.devices, enrollLimiter: createAddressRateLimiter({ ...rateLimitSettings().robotEnrollPerAddress, name: "hub-enroll" }) }));
 
 // Opt-in onboard Robot OS bridge. Each envelope carries its own HMAC signature;

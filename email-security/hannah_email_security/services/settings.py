@@ -24,6 +24,8 @@ class AlertPreferences(_Strict):
     android: bool = False
     voice: bool = False
     daily_summary: bool = True
+    # The hour of the day, in UTC, after which the summary of the last 24 hours is written.
+    daily_summary_hour_utc: int = Field(default=8, ge=0, le=23)
     minimum_severity: Severity = Severity.MEDIUM
 
 
@@ -58,6 +60,7 @@ class AlertPreferencesPatch(_Strict):
     android: bool = None
     voice: bool = None
     daily_summary: bool = None
+    daily_summary_hour_utc: int = Field(default=None, ge=0, le=23)
     minimum_severity: Severity = None
 
 

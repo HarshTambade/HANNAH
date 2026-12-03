@@ -289,7 +289,7 @@ class QuarantinedEmail(Base):
 
 class SecurityAlert(Base):
     __tablename__ = "security_alerts"
-    __table_args__ = (one_of("severity", enums.Severity), one_of("notification_status", enums.NotificationStatus), Index("ix_security_alerts_user_time", "user_id", "created_at"))
+    __table_args__ = (one_of("severity", enums.Severity), one_of("notification_status", enums.NotificationStatus), CheckConstraint("kind IN ('email', 'daily_summary')", name="kind"), Index("ix_security_alerts_user_time", "user_id", "created_at"))
     id: Mapped[str] = _pk()
     user_id: Mapped[str] = _fk("users.id", index=False)
     email_id: Mapped[str | None] = _fk("emails.id")
@@ -297,6 +297,10 @@ class SecurityAlert(Base):
     title: Mapped[str] = mapped_column(String(300))
     description: Mapped[str] = mapped_column(Text)
     notification_status: Mapped[str] = mapped_column(String(16), default=enums.NotificationStatus.PENDING.value)
+    # email (about one email) or daily_summary
+    kind: Mapped[str] = mapped_column(String(16), default="email", server_default="email")
+    # When a device was given it to show. One device only, so nobody is told twice.
+    notified_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     created_at: Mapped[datetime] = _now()
     acknowledged_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 

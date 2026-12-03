@@ -2,7 +2,7 @@
 
 A separate service that will watch authorized Gmail and Outlook accounts, explain what looks dangerous, and quarantine confirmed threats reversibly.
 
-**Phase 5 of 10. It connects mailboxes, analyzes new messages, and acts: it quarantines confirmed threats, flags suspicious ones and asks about uncertain ones, reversibly. Alerts are recorded but not yet sent anywhere. It has not been run with a real mailbox or a real reputation key.** What is done and how it was checked: [PROGRESS.md](PROGRESS.md).
+**Phase 6 of 10. It connects mailboxes, analyzes new messages, acts on them reversibly, and alerts you in the HANNAH app: on screen, as a desktop or phone notification, and aloud if you choose. It has not been run with a real mailbox or a real reputation key.** What is done and how it was checked: [PROGRESS.md](PROGRESS.md).
 
 ## How it fits HANNAH
 
@@ -103,6 +103,24 @@ What these find can only add suspicion. A clean answer, a missing record or a fa
 
 **Off switches.** `automatic_quarantine_enabled: false` in your settings; `EMAIL_SECURITY_AUTOMATION_DISABLED=true` for everyone on the server.
 
+## Alerts (phase 6)
+
+The HANNAH app reaches this service through HANNAH's own server: set `EMAIL_SECURITY_URL` in `server/.env`, and here `EMAIL_SECURITY_TRUSTED_PROXIES` to the HANNAH server's address and `EMAIL_SECURITY_ALLOWED_ORIGINS` to the app's. The server passes on only the person's own HANNAH sign-in.
+
+Each alert says what the email was (subject, sender, the mailbox it reached), what it looks like, how sure HANNAH is, why, the evidence, what HANNAH did, and what to do next. You can acknowledge it, or release a quarantined email from it.
+
+| Severity | Shown in the app | Desktop or phone notification | Spoken |
+| --- | --- | --- | --- |
+| Critical, high | Yes | Yes | If you turned on voice alerts and the app's voice |
+| Medium | Yes | Yes | No |
+| Low, info | Yes | No | No |
+
+`alert_preferences` changes this: `minimum_severity`, `desktop`, `android` (off by default), `voice` (off by default), `daily_summary` and `daily_summary_hour_utc`. Each alert goes to one device only, so you aren't told twice.
+
+**What is never shown or said.** A notification on a lock screen and a spoken alert leave out every number of four digits or more, and the voice says neither the subject nor the address: a subject can hold a one-time code. The app shows the subject with codes hidden.
+
+**Daily summary**: once a day after `daily_summary_hour_utc`, what the last 24 hours brought. Also at `GET /api/v1/reports/daily`.
+
 ## Test
 
 ```
@@ -125,6 +143,8 @@ EMAIL_SECURITY_TEST_POSTGRES_URL=postgresql+psycopg://user:pass@127.0.0.1:5432/e
 | `GET /api/v1/quarantine`, `GET /api/v1/threats`, `GET /api/v1/threats/{email_id}`, `GET /api/v1/threat-indicators` | Session or developer key |
 | `POST /api/v1/quarantine/{id}/release`, `/report`, `/delete`; `POST /api/v1/emails/{id}/quarantine` | Signed-in person |
 | `POST /api/v1/threat-indicators/block`, `DELETE /api/v1/threat-indicators/{id}` | Signed-in person |
+| `GET /api/v1/alerts`, `POST /api/v1/alerts/claim`, `GET /api/v1/reports/daily` | Session or developer key |
+| `POST /api/v1/alerts/{id}/acknowledge` | Signed-in person |
 | `GET /api/v1/oauth/{provider}/callback` | Single-use state |
 | `POST /api/v1/webhooks/gmail`, `POST /api/v1/webhooks/outlook` | Google's signature; the channel's secret |
 | `GET /api/v1/settings/security` | Session or developer key |

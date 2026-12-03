@@ -33,6 +33,8 @@ class Config(BaseSettings):
     vault_key: SecretStr = SecretStr("")
     vault_previous_keys: SecretStr = SecretStr("")
     allowed_origins: str = ""
+    # Addresses of proxies, such as the HANNAH server, whose X-Forwarded-For names the real caller.
+    trusted_proxies: str = ""
     # Where people's browsers and the providers reach this service. https, except on this machine.
     public_url: str = ""
     # HANNAH's page that finishes a connection. Without it the callback shows a code to paste.
@@ -72,6 +74,10 @@ class Config(BaseSettings):
     @property
     def origins(self) -> frozenset[str]:
         return frozenset(item.strip().rstrip("/") for item in self.allowed_origins.split(",") if item.strip())
+
+    @property
+    def proxies(self) -> frozenset[str]:
+        return frozenset(item.strip() for item in self.trusted_proxies.split(",") if item.strip())
 
     @property
     def previous_keys(self) -> list[str]:

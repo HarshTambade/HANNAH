@@ -117,11 +117,26 @@ Evidence: **R** = `test_response.py` against simulated Gmail and Outlook mailbox
 | Off switches: per person and for the server | VERIFIED | R |
 | Migration 0004 on a database with data | VERIFIED | R; L5 |
 
+## Phase 6: alerts
+
+Evidence: **A6** = `test_alerts.py`; all phases on Windows with SQLite and PostgreSQL 16: 916 passed, 2 skipped. HANNAH's server: `server/email-security.test.js` (8 tests) pass; its whole suite on Windows fails the same 67 tests with and without this change (they start `python3` or need Linux), none new. The app: `EmailSecurity.test.ts` (4), typecheck and lint pass; its whole suite fails the same 5 Unix-socket tests with and without this change. Deliberate breakages: 23 in all, caught except one check that has a second check behind it (the forwarder's `..` test). **L6** = the real HANNAH server forwarding to the real email service with a real HANNAH sign-in, 2026-12-03.
+
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Alerts with every field the specification lists | VERIFIED | A6; L6 |
+| Severity and personal preferences decide where an alert goes | VERIFIED | A6 |
+| One device per alert, also when two ask at once | VERIFIED | A6, the race forced on PostgreSQL; L6 |
+| No codes or numbers on a lock screen or spoken; no subject or address spoken | VERIFIED | A6; L6 |
+| Acknowledging, by a signed-in person; releasing closes the alert | VERIFIED | A6; L6, through HANNAH's cookie check |
+| Daily summary and `/reports/daily` | VERIFIED | A6 |
+| HANNAH's server forwards only the person's own sign-in, only to /api/v1, no redirects | VERIFIED | server tests; L6 |
+| A forwarded caller address only from a named proxy | VERIFIED | A6 |
+| The app: toast, desktop and Android notifications, spoken alerts | IMPLEMENTED | Client tests and typecheck. Not yet seen in a running app on a desktop or a phone |
+
 ## Later phases
 
 | Phase | Status |
 | --- | --- |
-| 6 Alerts | PROPOSED |
 | 7 Dashboard | PROPOSED |
 | 8 Advanced detection | PROPOSED |
 | 9 Voice | PROPOSED |
@@ -148,7 +163,8 @@ Evidence: **R** = `test_response.py` against simulated Gmail and Outlook mailbox
 - Rate limits for reputation services are per worker process.
 - Related messages aren't searched for and quarantined yet (phase 8).
 - If a person moves a quarantined message themselves, HANNAH's record still says quarantined until they release it there.
-- Alerts are recorded, not yet delivered (phase 6).
+- The app asks for new alerts every 30 seconds while it is open; a closed app is told nothing. There is no push service.
+- Android notifications need the app's notification permission, which this never asks for on its own.
 - While the model is unavailable, every retry downloads the attachments and asks the services again (answers are cached).
 - The brand list is short and the wording rules are English with a little Hindi. Other languages depend on the model.
 - Only the first 6,000 characters go to the model. The fixed checks read up to 200,000.

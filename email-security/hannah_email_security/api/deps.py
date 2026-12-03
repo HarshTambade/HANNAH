@@ -32,11 +32,20 @@ def _credential(request: Request) -> str:
     return token if token.startswith("hs_") else ""
 
 
+def caller_address(request: Request) -> str:
+    """The connection's address. A forwarded one only from a proxy the operator named: anyone else could forge it."""
+    direct = request.client.host if request.client else "unknown"
+    if direct in request.app.state.config.proxies:
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        if forwarded:
+            return forwarded[:64]
+    return direct
+
+
 def current_identity(request: Request) -> Identity:
     """Anyone HANNAH recognizes. Limited by address before the sign-in check, and per person after it."""
     limiter = request.app.state.limiter
-    # The connection's own address. Forwarded headers can be forged, so they aren't read.
-    limiter.check(f"ip:{request.client.host if request.client else 'unknown'}")
+    limiter.check(f"ip:{caller_address(request)}")
     identity = request.app.state.identity.resolve(_credential(request), fresh=request.method not in _SAFE)
     limiter.check(f"user:{identity.user_id}")
     return identity

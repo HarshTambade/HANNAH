@@ -77,7 +77,9 @@ function accountMayUse(path) {
     // The AI workforce: teammates, computers, tasks, skills, routines, vault and approvals.
     || path === "/workforce" || path.startsWith("/workforce/")
     // Predictive maintenance and self-diagnostics for the account (server-wide recoveries check for an administrator themselves).
-    || path === "/maintenance" || path.startsWith("/maintenance/") || path === "/diagnostics" || path.startsWith("/diagnostics/");
+    || path === "/maintenance" || path.startsWith("/maintenance/") || path === "/diagnostics" || path.startsWith("/diagnostics/")
+    // The email security service checks the sign-in again itself (server/email-security.js).
+    || path.startsWith("/email-security/");
 }
 const GROQ_KEY_PATTERN = /^gsk_[A-Za-z0-9]{20,200}$/;
 

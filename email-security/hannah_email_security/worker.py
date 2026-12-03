@@ -22,7 +22,7 @@ from .intel.build import build as build_intel
 from .logs import configure_logging, correlation_id
 from .providers.http import ProviderError, ProviderHttp, ReauthorizationRequired, Rejected
 from .security.vault import Vault
-from .services import analysis, audit, push, queue, response, retention, sync
+from .services import alerts, analysis, audit, push, queue, response, retention, sync
 from .services.context import Context
 from .services.tokens import AccountGone
 
@@ -43,6 +43,7 @@ class Worker:
             PURGE: lambda payload: retention.purge(context),
             analysis.ANALYZE: lambda payload: analysis.analyze_email(context, payload["email_id"]),
             response.RESPOND: lambda payload: response.respond(context, payload["analysis_id"]),
+            alerts.SUMMARY: lambda payload: alerts.write_summary(context, payload["user_id"], payload["day"]),
         }
 
     def schedule(self) -> None:
@@ -60,6 +61,7 @@ class Worker:
                 if push.enabled(self.context.config, account.provider):
                     queue.enqueue(session, push.PUSH, f"{account.id}:push:{int(now.timestamp() // 300)}", {"account_id": account.id})
             analysis.request_waiting(session)
+            alerts.schedule_summaries(session, now)
             queue.enqueue(session, PURGE, f"purge:{int(now.timestamp() // _PURGE_EVERY.total_seconds())}", {})
             session.commit()
 

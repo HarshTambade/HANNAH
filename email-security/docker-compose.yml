@@ -8,7 +8,7 @@ name: hannah-email-security
 
 x-service: &service
   build: .
-  image: hannah-email-security:0.5.0
+  image: hannah-email-security:0.6.0
   environment:
     EMAIL_SECURITY_ENVIRONMENT: production
     EMAIL_SECURITY_DATABASE_URL: postgresql+psycopg://emailsec:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/emailsec
@@ -42,6 +42,8 @@ x-service: &service
     EMAIL_SECURITY_YARA_RULES_DIR: /app/rules
     EMAIL_SECURITY_POLL_SECONDS: ${EMAIL_SECURITY_POLL_SECONDS:-120}
     EMAIL_SECURITY_INITIAL_LOOKBACK_DAYS: ${EMAIL_SECURITY_INITIAL_LOOKBACK_DAYS:-1}
+    # The HANNAH server forwards the app's requests; its address is then the caller's.
+    EMAIL_SECURITY_TRUSTED_PROXIES: ${EMAIL_SECURITY_TRUSTED_PROXIES:-}
     EMAIL_SECURITY_LOG_LEVEL: ${EMAIL_SECURITY_LOG_LEVEL:-INFO}
   extra_hosts: ["host.docker.internal:host-gateway"]
   read_only: true
