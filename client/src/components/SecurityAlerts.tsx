@@ -64,9 +64,15 @@ export default function SecurityAlerts() {
     let stopped = false;
     let unavailable = false;
     const channel = Capacitor.getPlatform() === "android" ? "android" : "desktop";
+    let configured = false;
     const check = async () => {
       if (unavailable) return;
       try {
+        // Ask first whether the service is set up, so a server without it never sees a failing request.
+        if (!configured) {
+          if (!(await emailSecurity.configured())) { unavailable = true; return; }
+          configured = true;
+        }
         const fresh = await emailSecurity.claim(channel);
         if (stopped || !fresh.length) return;
         setAlerts((current) => [...current.filter((item) => !fresh.some((entry) => entry.id === item.id)), ...fresh].slice(-3));

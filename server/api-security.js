@@ -79,7 +79,7 @@ function accountMayUse(path) {
     // Predictive maintenance and self-diagnostics for the account (server-wide recoveries check for an administrator themselves).
     || path === "/maintenance" || path.startsWith("/maintenance/") || path === "/diagnostics" || path.startsWith("/diagnostics/")
     // The email security service checks the sign-in again itself (server/email-security.js).
-    || path.startsWith("/email-security/");
+    || path === "/email-security" || path.startsWith("/email-security/");
 }
 const GROQ_KEY_PATTERN = /^gsk_[A-Za-z0-9]{20,200}$/;
 

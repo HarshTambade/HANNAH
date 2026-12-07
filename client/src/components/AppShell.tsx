@@ -76,7 +76,7 @@ export default function AppShell({ active, onNavigate, onHome, children, fill = 
                   className={`flex shrink-0 items-center gap-1.5 rounded-xl px-2 py-2 text-[13px] font-medium transition ${selected ? "bg-ink text-white shadow-sm" : "text-slate-500 hover:bg-white hover:text-ink"}`}
                 >
                   <Icon size={16} aria-hidden="true" />
-                  {/* Icon-only navigation: seventeen sections never fit alongside their names in the bar. */}
+                  {/* Icon-only navigation: eighteen sections never fit alongside their names in the bar. */}
                   <span className="hidden">{label}</span>
                 </a>
               );

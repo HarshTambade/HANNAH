@@ -93,6 +93,8 @@ const query = (values: Record<string, string | number | undefined | null>) => {
 };
 
 export const emailSecurity = {
+  /** Whether this server has the email security service set up (answered by the server itself). */
+  configured: () => accountRequest<{ configured: boolean }>(BASE).then((answer) => answer.configured === true),
   /** Alerts this device should notify about. Each is given to one device only. */
   claim: (channel: "desktop" | "android") => accountRequest<SecurityAlert[]>(`${BASE}/alerts/claim`, { method: "POST", body: json({ channel }) }),
   alerts: (state: "open" | "all" = "open") => accountRequest<SecurityAlert[]>(`${BASE}/alerts?state=${state}`),

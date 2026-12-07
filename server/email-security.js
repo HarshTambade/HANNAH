@@ -10,6 +10,8 @@
  * other cookies and other headers are never forwarded.
  *
  * Without EMAIL_SECURITY_URL every route answers 404 "not set up".
+ * GET /api/email-security itself is answered here, never forwarded: whether the
+ * service is set up, so the app can ask before it polls.
  */
 
 const express = require("express");
@@ -32,6 +34,7 @@ function createEmailSecurityRouter({ baseUrl = process.env.EMAIL_SECURITY_URL, f
   const router = express.Router();
   // Before the app's JSON parser: the body is passed on exactly as it came.
   router.use("/email-security", express.raw({ type: () => true, limit: "256kb" }), async (req, res) => {
+    if (req.method === "GET" && req.path === "/") return res.set("cache-control", "no-store").json({ configured: Boolean(base) });
     if (!base) return res.status(404).json({ error: "Email security isn't set up on this server.", code: "not-configured" });
     if (!["GET", "POST", "PATCH", "DELETE"].includes(req.method)) return res.status(405).json({ error: "Not allowed.", code: "method" });
     const [path, query = ""] = req.url.split("?", 2);

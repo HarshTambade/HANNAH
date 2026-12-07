@@ -82,7 +82,7 @@ test("passes the origin, for the service's own cross-site check", async () => {
 
 test("refuses addresses that would leave /api/v1", async () => {
   const base = await proxy();
-  for (const path of ["/../health/live", "/%2e%2e/health/live", "/alerts/../../health", "/a b", "/"]) {
+  for (const path of ["/../health/live", "/%2e%2e/health/live", "/alerts/../../health", "/a b"]) {
     const answer = await fetch(`${base}/api/email-security${path}`);
     assert.ok([400, 404].includes(answer.status), `${path}: ${answer.status}`);
   }
@@ -104,6 +104,12 @@ test("dot segments sent as they are never leave /api/v1", async () => {
 test("answers plainly when the service is missing, down or odd", async () => {
   const unset = await proxy({ baseUrl: "" });
   assert.equal((await (await fetch(`${unset}/api/email-security/alerts`)).json()).code, "not-configured");
+  // Whether it's set up is answered here, so the app can ask without an error.
+  assert.deepEqual(await (await fetch(`${unset}/api/email-security`)).json(), { configured: false });
+  seen = [];
+  const set = await proxy();
+  assert.deepEqual(await (await fetch(`${set}/api/email-security/`)).json(), { configured: true });
+  assert.equal(seen.length, 0);
   const down = await proxy({ baseUrl: "http://127.0.0.1:9" });
   assert.equal((await fetch(`${down}/api/email-security/alerts`)).status, 502);
   const base = await proxy();
