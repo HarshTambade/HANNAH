@@ -178,11 +178,12 @@ class ActionArgvTest(unittest.TestCase):
         flat = install.build({"source": "flatpak", "id": "org.gimp.GIMP"})
         self.assertEqual(flat[-1], ["flatpak", "install", "-y", "--noninteractive", "--system", "flathub", "org.gimp.GIMP"])
         self.assertEqual(install.risk.value, "privileged")
-        self.assertEqual(install.check_params({"source": "apt", "id": "vlc"}), [])
-        self.assertTrue(install.check_params({"source": "apt", "id": "--allow-unauthenticated"}))
-        self.assertTrue(install.check_params({"source": "flatpak", "id": "gimp"}))
-        self.assertTrue(install.check_params({"source": "pip", "id": "requests"}))
-        self.assertTrue(install.check_params({"source": "apt", "id": "vlc", "extra": 1}))
+        with recording(tools=set()):   # the parameter rules only: the source checks have their own tests, not this host's apt
+            self.assertEqual(install.check_params({"source": "apt", "id": "vlc"}), [])
+            self.assertTrue(install.check_params({"source": "apt", "id": "--allow-unauthenticated"}))
+            self.assertTrue(install.check_params({"source": "flatpak", "id": "gimp"}))
+            self.assertTrue(install.check_params({"source": "pip", "id": "requests"}))
+            self.assertTrue(install.check_params({"source": "apt", "id": "vlc", "extra": 1}))
 
     def test_install_verifies_by_requerying(self):
         install = get("apps.install")
