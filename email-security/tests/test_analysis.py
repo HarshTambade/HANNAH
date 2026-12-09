@@ -558,11 +558,13 @@ def test_a_slow_model_doesnt_hold_up_new_mail(client, providers, sessions, conte
     try:
         assert entered.wait(15)
         providers.deliver_gmail("m2")
-        with sessions() as session:
-            session.execute(update(EmailAccount).values(last_synced_at=utcnow() - timedelta(hours=1)))
-            session.commit()
         deadline = time.monotonic() + 15
         while count(sessions, Email) < 2 and time.monotonic() < deadline:
+            # Made due on every pass: a sync still running from connecting (the push channel's catch-up)
+            # may have looked before m2 came and then stamp its own start over a single change.
+            with sessions() as session:
+                session.execute(update(EmailAccount).values(last_synced_at=utcnow() - timedelta(hours=1)))
+                session.commit()
             time.sleep(0.1)
         assert count(sessions, Email) == 2 and not release.is_set()
     finally:
