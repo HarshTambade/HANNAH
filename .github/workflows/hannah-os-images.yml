@@ -102,6 +102,10 @@ jobs:
             board: uefi-arm64
     steps:
       - uses: actions/checkout@v4
+      # The mkosi action runs `apt-get remove apparmor` with the runner image's package lists, which
+      # can name versions the archive no longer has (404, exit 100). Fresh lists first.
+      - name: Refresh apt package lists
+        run: sudo apt-get update
       - name: Install mkosi (pinned in hannah-os/images/mkosi/VERSIONS)
         uses: systemd/mkosi@v25.3
       - name: Install build and boot-check tools
