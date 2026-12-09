@@ -31,6 +31,7 @@
       "layers": ["layers/headless", "editions/robot"], "boards": ["uefi-x86-64", "uefi-arm64", "rpi"],
       "headless": true, "etc_overlay": false, "ssh": "enabled", "default_target": "multi-user.target",
       "root_size": "6G", "var_size": "2G", "ros": true, "rt": true,
+      "root_size_by_board": { "uefi-x86-64": "8G" },
       "components": ["robot-os", "robot-runtime"], "requires": [],
       "robot_profiles": { "uefi-x86-64": "robotos-dev-x86_64", "uefi-arm64": "robotos-dev-arm64", "rpi": "robotos-rpi5-arm64" }
     },

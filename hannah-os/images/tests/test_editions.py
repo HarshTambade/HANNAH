@@ -176,7 +176,7 @@ def test_every_edition_assembles_in_dry_run_on_each_board(tmp_path, platform, ed
         assert "@" not in repart.read_text(), "labels and sizes are filled in"
     root_a = parse_ini(project / "mkosi.repart/10-root-a.conf")
     assert values(root_a, "Partition", "Label") == [f"hannah-os-{edition_id}_1.2.3"]
-    assert values(root_a, "Partition", "SizeMinBytes") == [spec["root_size"]]
+    assert values(root_a, "Partition", "SizeMinBytes") == [spec.get("root_size_by_board", {}).get(board, spec["root_size"])]
     extra = project / "mkosi.extra"
     info = json.loads((extra / "etc/hannah/edition.json").read_text())
     assert info == {"edition": edition_id, "name": f"HANNAH OS {spec['name']}", "version": "1.2.3", "image_based": True,
@@ -200,6 +200,8 @@ def test_editions_json_names_existing_layers_and_boards():
             assert (MKOSI / "boards" / board / "mkosi.conf.d/50-board.conf").exists()
             assert board in EDITIONS["boards"]
         assert re.fullmatch(r"\d+G", spec["root_size"]) and re.fullmatch(r"\d+G", spec["var_size"])
+        for board, size in spec.get("root_size_by_board", {}).items():
+            assert board in spec["boards"] and re.fullmatch(r"\d+G", size), (spec["id"], board)
         assert spec["default_target"] == ("multi-user.target" if spec["headless"] else "graphical.target")
         assert spec["ssh"] == ("enabled" if spec["headless"] else "disabled"), "sshd off by default except on headless editions"
     assert set(EDITIONS["boards"]) == {p.name for p in (MKOSI / "boards").iterdir()}

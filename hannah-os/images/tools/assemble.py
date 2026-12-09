@@ -406,7 +406,9 @@ def assemble(*, edition_id: str, board_id: str, version: str, project_dir: Path,
     board_dir = MKOSI / "boards" / board_id
     for conf in sorted((board_dir / "mkosi.conf.d").glob("*.conf")):
         shutil.copy2(conf, confd / conf.name)
-    sizes = {"IMAGE_ID": image_id, "IMAGE_VERSION": version, "ROOT_SIZE": edition["root_size"], "VAR_SIZE": edition["var_size"]}
+    # A board may need a larger root: the x86-64 robot packages outgrew 6G (5.96 GB installed); the Pi keeps 6G for 16 GB cards.
+    root_size = edition.get("root_size_by_board", {}).get(board_id, edition["root_size"])
+    sizes = {"IMAGE_ID": image_id, "IMAGE_VERSION": version, "ROOT_SIZE": root_size, "VAR_SIZE": edition["var_size"]}
     (project_dir / "mkosi.repart").mkdir()
     for conf in sorted((board_dir / "mkosi.repart").glob("*.conf")):
         (project_dir / "mkosi.repart" / conf.name).write_text(substitute(conf.read_text(encoding="utf-8"), sizes), encoding="utf-8")
