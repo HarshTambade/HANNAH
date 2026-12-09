@@ -35,6 +35,8 @@ const screens: Array<[string, string, RegExp]> = [
 ];
 
 test("every app screen has a real address that survives a refresh", async ({ page }) => {
+  // Sixteen page loads, each drawing the avatar on a software GPU: about seven seconds a screen on CI.
+  test.setTimeout(180_000);
   await connected(page);
   for (const [path, label, title] of screens) {
     await page.goto(path);

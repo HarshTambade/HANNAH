@@ -151,7 +151,8 @@ test("signing in with an account opens the app", async ({ page }) => {
   await expect(page).toHaveURL(/\/chat$/);
   await page.goto("/settings");
   const account = page.getByRole("region", { name: "Account" });
-  await expect(account).toContainText("ada@example.com");
+  // A busy CI runner has taken over twenty seconds to start this page's first requests.
+  await expect(account).toContainText("ada@example.com", { timeout: 45_000 });
   await expect(account.getByRole("list", { name: "Saved provider keys" })).toContainText("gsk_…abcd");
 });
 
