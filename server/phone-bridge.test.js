@@ -204,4 +204,8 @@ test("contact lookup returns only the matches; revoking a phone cuts it off", as
   assert.equal((await phone.fetch()).status, 403, "a revoked phone gets nothing");
   assert.equal((await laptop.post("/phone/commands", { action: "call", number: "9876543210" })).status, 409, "no phone left to call from");
   assert.equal((await laptop.get("/phone/devices")).body.phones.length, 0);
+  // The history's limit is read as a whole number: 1.5 used to reach the SQL as "LIMIT 1.5".
+  const history = await laptop.get("/phone/commands?limit=1.5");
+  assert.equal(history.status, 200, JSON.stringify(history.body));
+  assert.equal(history.body.commands.length, 1);
 });

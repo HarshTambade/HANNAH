@@ -68,7 +68,7 @@ const { createTaskRunRouter } = require("./task-runs");
 const { createConnectionsRouter, publicBaseUrl } = require("./connections");
 const { createRuntime } = require("./workflows/runtime");
 const { createHookRouter, createWorkflowRouter } = require("./workflows/router");
-const { createWorkforceRouter, startWorker: startWorkforceWorker } = require("./workforce");
+const { createWorkforceRouter, startWorker: startWorkforceWorker, stopWorker: stopWorkforceWorker } = require("./workforce");
 const serverVersion = require("./package.json").version;
 const { activeBackup, assertWithinBudget, budgetStatus, classifyRequest, complete, hydrateSpend, normalizeProviderError, pickAutoModel, recordSpend, setSpendStore } = require("./gateway");
 const router = require("./router");
@@ -1398,6 +1398,32 @@ async function startServer() {
   server.on("close", () => {
     void closeFeedbackStores();
   });
+  // docker stop, systemd and most hosts send SIGTERM and wait a while before
+  // SIGKILL. Without a handler Node exited at once, cutting off requests in
+  // flight and leaving database connections open on the server side. Now new
+  // connections are refused, open requests get a grace period
+  // (HANNAH_SHUTDOWN_GRACE_MS, default 10 s), the workers stop and the
+  // database pool is closed.
+  let stopping = false;
+  const shutdown = (signal) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`HANNAH API received ${signal}; finishing open requests before exiting.`);
+    workflowRuntime.stopWorker();
+    stopWorkforceWorker();
+    const graceMs = Math.max(1_000, Math.min(120_000, Number(process.env.HANNAH_SHUTDOWN_GRACE_MS) || 10_000));
+    setTimeout(() => {
+      console.error("HANNAH API: open requests didn't finish in time; exiting.");
+      process.exit(process.exitCode ?? 0);
+    }, graceMs).unref();
+    server.close(async () => {
+      await require("./db").resetDatabase().catch(() => {});
+      process.exit(process.exitCode ?? 0);
+    });
+    server.closeIdleConnections?.();
+  };
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
   // Optional mutual-TLS listener for robots (server/trust/mtls.js): only where this process terminates TLS itself.
   const mtlsPort = Number(process.env.HANNAH_DEVICE_MTLS_PORT) || 0;
   if (mtlsPort && process.env.HANNAH_DEVICE_MTLS_KEY && process.env.HANNAH_DEVICE_MTLS_CERT) {

@@ -278,7 +278,8 @@ function createPhoneBridgeRouter({ now = () => Date.now(), hooks = {} } = {}) {
   }));
 
   router.get("/phone/commands", withAccount(async (req, res, db, account) => {
-    const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 30));
+    // A whole number: "LIMIT 5.5" is an SQL error.
+    const limit = Math.max(1, Math.min(100, Math.trunc(Number(req.query.limit)) || 30));
     const { rows } = await db.query(`SELECT * FROM hannah_phone_commands WHERE user_id = $1 ORDER BY created_at DESC LIMIT ${limit}`, [account.id]);
     res.json({ commands: rows.map((row) => publicCommand(row, now())) });
   }));

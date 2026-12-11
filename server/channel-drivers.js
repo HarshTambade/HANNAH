@@ -62,9 +62,15 @@ async function callJson(fetchImpl, url, { method = "GET", headers = {}, body, fo
 // ----- signed tokens (Teams, Google Chat) -----
 
 const keyCache = new Map(); // url → { at, keys: Map(kid → { key, endorsements }) }
-async function signingKeys(fetchImpl, url, kind) {
+/** How soon a cached key set may be fetched again for a token signed with a key it doesn't have. */
+const KEY_REFRESH_MS = 5 * 60_000;
+async function signingKeys(fetchImpl, url, kind, { refresh = false } = {}) {
   const cached = keyCache.get(url);
-  if (cached && Date.now() - cached.at < 3_600_000) return cached.keys;
+  if (cached && Date.now() - cached.at < 3_600_000) {
+    // Made-up key ids can't make every request fetch again: one refetch per few minutes.
+    if (!refresh || Date.now() - cached.checkedAt < KEY_REFRESH_MS) return cached.keys;
+    cached.checkedAt = Date.now();
+  }
   const keys = new Map();
   if (kind === "openid") {
     const config = await callJson(fetchImpl, url, { label: "Microsoft" });
@@ -78,8 +84,8 @@ async function signingKeys(fetchImpl, url, kind) {
       try { keys.set(kid, { key: crypto.createPublicKey(String(pem)), endorsements: null }); } catch { /* skip */ }
     }
   }
-  if (keys.size) keyCache.set(url, { at: Date.now(), keys });
-  return keys;
+  if (keys.size) keyCache.set(url, { at: Date.now(), checkedAt: Date.now(), keys });
+  return keys.size || !cached ? keys : cached.keys;
 }
 /** Verify an RS256 JWT against a key set; returns its claims or null. */
 async function verifyJwt(fetchImpl, token, { keysUrl, kind, issuer, audience, now = Date.now() }) {
@@ -94,8 +100,11 @@ async function verifyJwt(fetchImpl, token, { keysUrl, kind, issuer, audience, no
     return null;
   }
   if (header.alg !== "RS256" || !header.kid) return null;
-  const keys = await signingKeys(fetchImpl, keysUrl, kind);
-  const entry = keys.get(header.kid);
+  // Microsoft and Google rotate their signing keys: a key id the cached set doesn't
+  // have refetches it (at most every few minutes), instead of refusing every
+  // message until the hour-long cache runs out.
+  let entry = (await signingKeys(fetchImpl, keysUrl, kind)).get(header.kid);
+  if (!entry) entry = (await signingKeys(fetchImpl, keysUrl, kind, { refresh: true }).catch(() => new Map())).get(header.kid);
   if (!entry) return null;
   const valid = crypto.verify("RSA-SHA256", Buffer.from(`${parts[0]}.${parts[1]}`), entry.key, Buffer.from(parts[2], "base64url"));
   if (!valid) return null;

@@ -33,7 +33,13 @@ function validateSyncPayload(body) {
   if (bytes > MAX_BLOB_BYTES) {
     return { ok: false, error: "Encrypted payload is too large." };
   }
-  return { ok: true, value: { syncId, blob: body.blob, version: Number(body.version) || 0 } };
+  // A whole number from 0 up: a negative one was stored as the current version
+  // (so any later write passed the staleness check), and 1.5 broke the BIGINT column.
+  const version = body.version === undefined || body.version === null ? 0 : Number(body.version);
+  if (!Number.isSafeInteger(version) || version < 0) {
+    return { ok: false, error: "version must be a whole number, 0 or more." };
+  }
+  return { ok: true, value: { syncId, blob: body.blob, version } };
 }
 
 function createSyncHandler(store = defaultStore) {

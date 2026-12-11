@@ -306,6 +306,8 @@ function createAccountRouter({ isOperator, verifyProviderKey }) {
   async function startSession(req, res, db, user) {
     const token = `hs_${randomBytes(32).toString("base64url")}`;
     const now = Date.now();
+    // Expired sessions are refused but were never removed; clear this user's on each sign-in.
+    await db.query("DELETE FROM hannah_sessions WHERE user_id = $1 AND expires_at <= $2", [user.id, now]);
     await db.query("INSERT INTO hannah_sessions (id, user_id, created_at, expires_at, last_seen_at, user_agent) VALUES ($1, $2, $3, $4, $5, $6)", [sha256(token), user.id, now, now + SESSION_TTL_MS, now, String(req.get("user-agent") || "").slice(0, 200)]);
     res.setHeader("Set-Cookie", sessionCookie(req, token, SESSION_TTL_MS));
     const wantsBearer = req.get("x-hannah-session") === "bearer";
@@ -473,8 +475,15 @@ function createAccountRouter({ isOperator, verifyProviderKey }) {
       const { rows } = await query("SELECT version FROM hannah_user_data WHERE user_id = $1 AND namespace = $2", [account.id, namespace]);
       const current = rows[0] ? Number(rows[0].version) : 0;
       if (current !== baseVersion) return { conflict: current };
-      if (rows[0]) await query("UPDATE hannah_user_data SET value = $1, version = $2, updated_at = $3 WHERE user_id = $4 AND namespace = $5", [serialized, current + 1, now, account.id, namespace]);
-      else await query("INSERT INTO hannah_user_data (user_id, namespace, value, version, updated_at) VALUES ($1, $2, $3, 1, $4)", [account.id, namespace, serialized, now]);
+      // Conditional writes: under Postgres's default isolation two devices can both read the
+      // same version, and an unconditional write let the second silently replace the first.
+      const written = rows[0]
+        ? await query("UPDATE hannah_user_data SET value = $1, version = $2, updated_at = $3 WHERE user_id = $4 AND namespace = $5 AND version = $6", [serialized, current + 1, now, account.id, namespace, current])
+        : await query("INSERT INTO hannah_user_data (user_id, namespace, value, version, updated_at) VALUES ($1, $2, $3, 1, $4) ON CONFLICT (user_id, namespace) DO NOTHING", [account.id, namespace, serialized, now]);
+      if (written.rowCount !== 1) {
+        const { rows: [latest] } = await query("SELECT version FROM hannah_user_data WHERE user_id = $1 AND namespace = $2", [account.id, namespace]);
+        return { conflict: latest ? Number(latest.version) : 0 };
+      }
       return { version: current + 1 };
     });
     if (result.conflict !== undefined) return res.status(409).json({ error: "This changed on another device. Pull and merge first.", version: result.conflict });

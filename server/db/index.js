@@ -39,8 +39,13 @@ function databaseUrl() {
   return source ? String(process.env[source]).trim() : "";
 }
 
+/**
+ * The URL with its password hidden, for logs. The credentials run to the last
+ * "@" before the query: a password pasted without percent-encoding (with "/"
+ * or "@" in it) used to slip past the old pattern and be logged whole.
+ */
 function redact(url) {
-  return String(url).replace(/\/\/([^:@/]+)(:[^@/]*)?@/, "//$1:***@");
+  return String(url).replace(/^([a-z][a-z0-9+.-]*:\/\/)([^?#]*)@/i, (_match, scheme, userinfo) => `${scheme}${userinfo.split(":")[0]}:***@`);
 }
 
 /** Which hosted provider a Postgres URL points at, for display only. */

@@ -236,18 +236,25 @@ function addressKey(address) {
  * The caller's network address for rate limiting:
  * - on Vercel, x-real-ip, which Vercel's edge sets (a client can't forge it);
  * - behind a reverse proxy on this machine or a private network (Docker with
- *   Caddy or nginx), the first X-Forwarded-For entry; also anywhere when
- *   HANNAH_TRUST_PROXY=true says a trusted proxy always sets it;
+ *   Caddy or nginx), the address that proxy appended to X-Forwarded-For; also
+ *   anywhere when HANNAH_TRUST_PROXY=true says a trusted proxy always sets it;
  * - otherwise the connection's own address. A forged X-Forwarded-For from
  *   the internet changes nothing.
+ *
+ * Proxies append to X-Forwarded-For, so its first entries are whatever the
+ * client sent. The entry used is the rightmost one that isn't a private hop
+ * (another proxy on the same network): reading the first one let a client
+ * pick a new address on every request and walk around each per-address limit.
  */
 function clientAddress(req) {
   if (process.env.VERCEL && req.get("x-real-ip")) return String(req.get("x-real-ip")).trim();
   const peer = req.socket?.remoteAddress || "unknown";
   const trustForwarded = String(process.env.HANNAH_TRUST_PROXY || "").toLowerCase() === "true" || isPrivateAddress(peer);
   if (trustForwarded) {
-    const forwarded = String(req.get("x-forwarded-for") || "").split(",")[0].trim();
-    if (forwarded && net.isIP(forwarded.replace(/^::ffff:/, ""))) return forwarded;
+    const hops = String(req.get("x-forwarded-for") || "").split(",").map((item) => item.trim()).filter((item) => net.isIP(item.replace(/^::ffff:/, "")));
+    // A visitor on the proxy's own network has only private hops: the one the proxy wrote is theirs.
+    const forwarded = [...hops].reverse().find((item) => !isPrivateAddress(item)) || hops.at(-1);
+    if (forwarded) return forwarded;
   }
   return peer;
 }

@@ -102,6 +102,10 @@ test("database URLs are recognized by provider", () => {
   assert.equal(parseDatabaseUrl("sqlite:./data/hannah.db").kind, "sqlite");
   assert.throws(() => parseDatabaseUrl("mysql://x"), /postgres/);
   assert.equal(redact("postgres://user:hunter2@host/db"), "postgres://user:***@host/db");
+  // Passwords pasted without percent-encoding never reach the log either.
+  assert.equal(redact("postgres://user:pa/ss@host/db"), "postgres://user:***@host/db");
+  assert.equal(redact("postgres://user:p@ss@host/db?sslmode=require"), "postgres://user:***@host/db?sslmode=require");
+  assert.equal(redact("postgres://host/db"), "postgres://host/db");
 });
 
 test("status is public and reports the database", async () => {
@@ -236,6 +240,11 @@ test("sync documents use optimistic versions", async () => {
   assert.deepEqual(read.value, [{ id: "r1" }]);
   const unknown = await fetch(`${baseUrl}/api/account/data/secrets`, { headers });
   assert.equal(unknown.status, 404);
+  // Two devices writing on the same version at once: exactly one wins, the other is told to merge.
+  const racing = await Promise.all([1, 2].map((n) => fetch(`${baseUrl}/api/account/data/reminders`, { method: "PUT", headers, body: JSON.stringify({ baseVersion: 1, value: [{ id: `device-${n}` }] }) })));
+  assert.deepEqual(racing.map((response) => response.status).sort(), [200, 409]);
+  const after = await fetch(`${baseUrl}/api/account/data/reminders`, { headers }).then((r) => r.json());
+  assert.equal(after.version, 2);
 });
 
 test("encrypted memory sync blobs persist in the database", async () => {

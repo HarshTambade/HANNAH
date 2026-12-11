@@ -260,3 +260,19 @@ test("the per-credential limiter stays bounded when every request brings a new m
   // A credential still in the map keeps its count.
   for (let index = 0; index < 5; index += 1) assert.equal(call("byok:999"), index < 4 ? 200 : 429);
 });
+
+test("behind a proxy the address is the one the proxy appended, not one the client wrote first", () => {
+  const { clientAddress } = require("./api-security");
+  const request = (peer, forwarded) => ({ get: (name) => (name === "x-forwarded-for" ? forwarded : undefined), socket: { remoteAddress: peer } });
+  // nginx's $proxy_add_x_forwarded_for keeps what the client sent and appends the real address.
+  assert.equal(clientAddress(request("127.0.0.1", "203.0.113.9, 198.51.100.20")), "198.51.100.20");
+  assert.equal(clientAddress(request("127.0.0.1", "1.1.1.1, 2.2.2.2, 198.51.100.20")), "198.51.100.20", "a client can't rotate the leading entries to get a fresh allowance");
+  // Another proxy on the private network in between is skipped.
+  assert.equal(clientAddress(request("10.0.0.2", "198.51.100.20, 10.0.0.5")), "198.51.100.20");
+  // A visitor on the same network as the proxy.
+  assert.equal(clientAddress(request("127.0.0.1", "192.168.1.40")), "192.168.1.40");
+  // Garbage entries are ignored; no usable entry falls back to the connection.
+  assert.equal(clientAddress(request("127.0.0.1", "not-an-ip")), "127.0.0.1");
+  // From the internet, X-Forwarded-For isn't trusted at all.
+  assert.equal(clientAddress(request("198.51.100.7", "203.0.113.50")), "198.51.100.7");
+});

@@ -596,7 +596,7 @@ function createConnectionsRouter({ fetchImpl = (...args) => fetch(...args), now 
     const to = isoTime(req.query.to || new Date(now() + 7 * 86_400_000).toISOString(), "to");
     if (Date.parse(to) <= Date.parse(from)) throw fail(400, "to must be after from.");
     if (Date.parse(to) - Date.parse(from) > 92 * 86_400_000) throw fail(400, "Ask for at most 92 days at a time.");
-    const max = Math.min(50, Math.max(1, Number(req.query.max) || 20));
+    const max = Math.min(50, Math.max(1, Math.trunc(Number(req.query.max)) || 20));
     const ids = await target(db, account.id, req.query.provider);
     const lists = await Promise.all(ids.map(async (id) => listEvents(fetchImpl, id, await tokenFor(db, account.id, id), { from, to, max })));
     const events = lists.flat().sort((a, b) => String(a.start).localeCompare(String(b.start))).slice(0, max);
@@ -618,7 +618,7 @@ function createConnectionsRouter({ fetchImpl = (...args) => fetch(...args), now 
 
   router.get("/account/mail/messages", withUser(async (req, res, db, account) => {
     const query = String(req.query.q || "").slice(0, 200);
-    const max = Math.min(20, Math.max(1, Number(req.query.max) || 10));
+    const max = Math.min(20, Math.max(1, Math.trunc(Number(req.query.max)) || 10));
     const ids = await target(db, account.id, req.query.provider);
     const lists = await Promise.all(ids.map(async (id) => searchMail(fetchImpl, id, await tokenFor(db, account.id, id), { query, max })));
     res.json({ messages: lists.flat().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, max) });

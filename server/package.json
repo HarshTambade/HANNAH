@@ -17,14 +17,14 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.8.0",
+    "@anthropic-ai/sdk": "^1.20.0",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@modelcontextprotocol/node": "^2.1.2",
-    "@modelcontextprotocol/server": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@sentry/node": "^10.78.0",
-    "acorn": "8.19.0",
+    "acorn": "8.19.1",
     "cors": "^2.8.5",
-    "croner": "11.0.0",
+    "croner": "11.1.0",
     "docx": "9.15.2",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",
