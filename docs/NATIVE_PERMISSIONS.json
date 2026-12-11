@@ -7,7 +7,13 @@
     "android.permission.READ_CONTACTS": "Phone Bridge: when you ask your computer to call or text someone by name, look the name up on this phone and send back only the matching names and numbers. Asked the first time; calls and SMS themselves need no permission because the dialer and messaging app do them after you tap.",
     "android.permission.FOREGROUND_SERVICE": "'Hey HANNAH' in the background, only after you turn it on in Settings → Voice: the listener runs as a foreground service with an always-visible notification and a Stop button.",
     "android.permission.FOREGROUND_SERVICE_MICROPHONE": "Android 14+ requires this type for a foreground service that uses the microphone ('Hey HANNAH' in the background). Detection stays on the phone; no audio is sent.",
-    "android.permission.POST_NOTIFICATIONS": "Android 13+: show the 'Listening for Hey HANNAH' notification with Stop, the 'Tap to talk' notification after the phrase is heard, and reminders. Asked when you turn those on."
+    "android.permission.POST_NOTIFICATIONS": "Android 13+: show the 'Listening for Hey HANNAH' notification with Stop, the 'Tap to talk' notification after the phrase is heard, reminders, and (sideload build) the 'HANNAH is using your phone' notification with Stop. Asked when you turn those on."
+  },
+  "androidSourceSets": {
+    "_about": "Permissions declared only by one Android build flavor or source set (client/android/app/src/<name>), including the permission that guards a <service>.",
+    "sideload": {
+      "android.permission.BIND_ACCESSIBILITY_SERVICE": "Phone control, sideload build only (not on Google Play, which allows AccessibilityService only for accessibility tools). Guards HannahControlService so only Android can bind it, after you turn 'HANNAH phone control' on in Accessibility settings. It reads the screen and taps, types, scrolls and opens apps only during a session you agree to in a native dialog, with a notification and Stop the whole time; it never acts in banking, payment, password or authenticator apps, on security settings, or on code, PIN and CAPTCHA screens. Not a <uses-permission>: the app doesn't hold it, the system does."
+    }
   },
   "ios": {
     "NSMicrophoneUsageDescription": "Voice turns and calls.",

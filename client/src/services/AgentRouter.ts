@@ -43,6 +43,8 @@ const TOOL_FAMILIES: Array<{ match: RegExp; tools: RegExp }> = [
   { match: /\b(click|double[- ]?click|right[- ]?click|press|tap|type|fill (in|out)|enter (the|my|a)|select|scroll|drag|drop|switch to|bring up|minimi[sz]e|maximi[sz]e|full ?screen|close (this|the|that)|quit|go to the|in (this|the) (app|window)|on my (screen|computer|mac|pc)|control|for me in|menu|button|tab\b|dialog)\b/i, tools: /^desktop_(control_start|observe|act|switch_app|window|quit_app|control_finish)$/ },
   { match: /startup|start ?up|log ?in|sign ?in|boot|every (morning|day|time)|when(ever)? i (start|turn on|log|open)|(laptop|computer|pc|mac) (starts|boots|turns on)|routine/i, tools: /^desktop_(startup_routine|set_startup_routine|list_apps|folders)$/ },
   { match: /\bcall\b|dial|\bphone\b|\btext\b|\bsms\b|message|contact|whatsapp/i, tools: /^(phone_|make_call$|send_message$)/ },
+  // Using this phone's apps for the user (the Android sideload build, services/PhoneControl.ts).
+  { match: /\b(tap|click|press|type|fill (in|out)|scroll|swipe|long[- ]?press|go back|home screen|recent apps|open|launch|in (the|this|my) app|on my phone|for me in|button|instagram|youtube|spotify|maps|chrome|settings)\b/i, tools: /^phone_(control_start|observe|act|control_stop)$/ },
   { match: /\bfiles?\b|folder|project|\bcode\b|\brun\b|\btest|build|repo|script|read|write|save/i, tools: /^(desktop_(folders|list_files|read_file|write_file|run_command)|list_app_files|read_app_file|write_app_file|delete_app_file)$/ },
   { match: /remind|reminder|alarm|later|tomorrow|tonight|\bat \d/i, tools: /^(create_reminder|list_reminders|cancel_reminder)$/ },
   { match: /remember|memory|memories|forget|my (favou?rite|preference)/i, tools: /^(search_memories|save_memory)$/ },

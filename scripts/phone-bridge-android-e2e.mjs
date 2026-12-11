@@ -8,7 +8,7 @@
 // Setup (see docs/DEVICE_INTELLIGENCE.md, section 5):
 //   1. A HANNAH server on port 3311 with a database: DATABASE_URL=sqlite:/tmp/h.db PORT=3311 node server/index.js
 //   2. A debug build pointed at it: VITE_API_BASE_URL=http://localhost:3311 npm run build (client), npx cap sync android,
-//      ./gradlew assembleDebug (JDK 17+), adb install -r -g app/build/outputs/apk/debug/app-debug.apk
+//      ./gradlew assemblePlayDebug (JDK 17+), adb install -r -g app/build/outputs/apk/play/debug/app-play-debug.apk
 //      (debug builds allow HTTP to localhost only: android/app/src/debug)
 //   3. node scripts/phone-bridge-android-e2e.mjs "$PWD" /tmp/phone-e2e-out
 import { execFileSync } from "node:child_process";

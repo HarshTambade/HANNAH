@@ -326,6 +326,42 @@ Electron main process ─ plugins/desktop-tools/electron/dist/
 
 **Not built:** the Windows and Linux adapters (they report that clearly); computer control requested from HANNAH Web; continuous observation (observation is on request, during a session); drag and drop between apps beyond a straight drag.
 
+## 2d. Built (Android, sideload build only): phone control
+
+In the Android app, HANNAH can use the phone's other apps for a task you ask for: read the screen, tap, long-press, put text in a field, scroll, go back, home or to recent apps, and open an app by name. It's the phone's counterpart of computer control (section 2c), with the same shape: observe, act on what was observed, observe again to verify.
+
+**Sideload build only.** Google Play allows `AccessibilityService` only for apps whose main purpose is helping people with disabilities, so everything for phone control is in the Gradle product flavor `sideload` (`client/android/app/src/sideload`): the service, its manifest entry and accessibility config, and the Capacitor plugin. The `play` flavor has none of it; `scripts/check-native-permissions.mjs` fails CI if an accessibility service shows up anywhere the Play build compiles. Both flavors share the app id, so installing one replaces the other.
+
+```
+cd client && npm run build && npx cap sync android && npm run cap:patch:android
+cd android && ./gradlew assembleSideloadDebug     # app/build/outputs/apk/sideload/debug/app-sideload-debug.apk
+adb install -r app/build/outputs/apk/sideload/debug/app-sideload-debug.apk
+# or, with a device attached: npm run cap:run:android:sideload
+```
+
+For a signed APK, `./gradlew assembleSideloadRelease` with the same signing properties CI uses. The Play build is `assemblePlayRelease` / `bundlePlayRelease`; release staging publishes only the `play` APK and bundle.
+
+**Architecture**
+
+```
+chat / voice ─▶ phone_control_start, phone_observe, phone_act, phone_control_stop (client/src/services/PhoneControl.ts)
+                  │  Capacitor plugin HannahControl (registered only in the sideload flavor)
+                  ▼
+HannahControlPlugin ─▶ HannahControlService (AccessibilityService) ─▶ HannahControlPolicy (plain Java, unit-tested)
+```
+
+- **Turning it on:** Settings → Phone → Phone control opens Android's Accessibility settings, where you turn on "HANNAH phone control". Off there means HANNAH can't use it at all.
+- **A session per task:** `phone_control_start` shows a native dialog with the request; it lasts 10 minutes by default and 30 at most. While it runs, a notification says "HANNAH is using your phone" with the last step and **Stop**. Stop, swiping the notification away, Stop in Settings, turning the service off, or turning notifications off ends it before the next action; without notifications a session doesn't start.
+- **Observe → act → verify:** an observation lists the elements on screen (text, description, hint, view id, bounds, what each can do) with a ref. An action names the latest observation (at most 30 seconds old) and a ref; if the app or the element changed, nothing happens (`CHANGED`, `STALE`). Afterwards HANNAH observes again: `action-confirmed` only when the screen shows it (the field holds the text, the app opened, the screen changed).
+- **Never, in any mode:** HANNAH herself; Android's permission, install, lock-screen and account prompts; password managers and authenticator apps; banking, payment and crypto apps; Settings pages about security, privacy, accounts or accessibility; screens with a CAPTCHA, a one-time or verification code, a passkey prompt, a PIN or card details; password fields. Those screens come back to the model as `blocked` with nothing from them: a code or a balance never leaves the phone. Going back, home or to recent apps still works, to leave them.
+- **Asked every time, in any mode:** buttons that pay, buy, delete or uninstall, and any step in Settings or the Play Store.
+- **Ask mode (default):** also asks before opening an app, the first typing in each app per session, and buttons that send, post, sign in, accept or change something. **Autopilot** skips those; only you can turn it on, in a native dialog from Settings → Phone control.
+- **Approvals:** an AlertDialog the service draws as an accessibility overlay, above whatever app is open. It belongs to HANNAH's package, which the service never acts on, and ignores taps through other overlays, so neither the web page nor the model can press it. Autopilot's confirmation is a native dialog too.
+- **Log:** every observation and step (app, action, target, result) is listed in Settings → Phone control; typed text is logged by its length only.
+- **No network:** the service has no listener; it answers only HANNAH's own app.
+
+**Verified:** both flavors compile and assemble (`./gradlew assembleDebug`); the Play APK's manifest and code have no accessibility service; the policy unit tests pass (`./gradlew testSideloadDebugUnitTest`); the web tools and Settings view are tested (`client/src/__tests__/PhoneControl.test.ts`). **Not run yet on a phone or emulator:** turning the service on, the dialogs, the notification, and acting in real apps.
+
 ## 3. Backlog, in dependency order
 
 ### Phase 2: Desktop vision and action
@@ -383,8 +419,9 @@ Items 1 to 3 are built (section 2a). Next are 4 and 5.
 | Screen Recording (macOS) | System Settings → Privacy & Security | macOS asks the first time HANNAH looks; HANNAH's own dialog asks before every look or 15-minute session |
 | Opening an app | Desktop app, a system dialog | Each time, unless you chose "always" for that app |
 | Start at sign-in (login item or XDG autostart) | Desktop app, Settings → Desktop access | When you turn it on |
+| Phone control (accessibility service, guarded by `BIND_ACCESSIBILITY_SERVICE`) | Android sideload build, Android's Accessibility settings | When you turn it on; then a native dialog for each session, and a notification with Stop while it runs |
 
-The register CI checks is `docs/NATIVE_PERMISSIONS.json`.
+The register CI checks is `docs/NATIVE_PERMISSIONS.json`. Permissions that only one build flavor declares (such as the sideload build's accessibility service) are listed there under `androidSourceSets`.
 
 ## 5. Android end-to-end run
 

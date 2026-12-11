@@ -6,6 +6,8 @@ All notable changes to HANNAH. Versions follow [Semantic Versioning](https://sem
 
 ### Added
 
+- **Phone control on Android (sideload build only):** HANNAH can use the phone's other apps for a task: read the screen's accessibility tree, tap, long-press, put text in fields, scroll, go back, home or to recent apps, and open apps by name (`phone_control_start`, `phone_observe`, `phone_act`, `phone_control_stop`). An AccessibilityService (`HannahControlService`) in a new `sideload` Gradle flavor does it; the `play` flavor has none of it, since Google Play allows that API only for accessibility tools. Each task needs your yes in a native dialog and shows a notification with Stop; ask mode (default) asks before opening apps, typing and sending, autopilot only after a native confirmation; paying, deleting, Settings and the Play Store ask every time; banking, payment, password and authenticator apps, security settings and code, PIN or CAPTCHA screens are never used or read. Every step is listed in Settings → Phone control. Compiled and unit-tested, not yet run on a phone. See `docs/DEVICE_INTELLIGENCE.md` §2d.
+- **Native permission audit covers Android flavors:** `scripts/check-native-permissions.mjs` also checks the manifests of other source sets (`androidSourceSets` in `docs/NATIVE_PERMISSIONS.json`, including permissions that guard a service) and fails if an accessibility service appears anywhere the Play build compiles. It has its own tests, run in CI.
 - **Project health files:** `CONTRIBUTING.md` (setup, the rules that don't bend, test commands for every area), `SECURITY.md` (private reporting, scope, response targets), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), issue and pull request templates, `CODEOWNERS` and `.editorconfig`.
 - **Supply-chain checks in CI:** CodeQL (JavaScript/TypeScript, Python, workflows), OpenSSF Scorecard, dependency review on pull requests, weekly grouped Dependabot updates (npm, pip, Docker, GitHub Actions), and a workflow that builds the Docker image and checks that it starts. New workflows pin actions to commit SHAs.
 
@@ -21,6 +23,7 @@ All notable changes to HANNAH. Versions follow [Semantic Versioning](https://sem
 
 ### Changed
 
+- **Android builds have two flavors.** `assembleDebug`/`assembleRelease` now build `play` and `sideload`; APKs are under `apk/play/…` and `apk/sideload/…`. Release staging publishes the `play` APK and bundle as before; `npm run cap:run:android` runs the `play` flavor and `cap:run:android:sideload` the other.
 - `agent_profiles.yaml` now matches the task profiles the app uses (`AgentRouter.ts`), and the README no longer says the file overrides them: nothing loads it at runtime.
 
 ## 1.9.0 — 2026-12-01
