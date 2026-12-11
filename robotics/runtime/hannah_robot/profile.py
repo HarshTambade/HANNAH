@@ -29,6 +29,8 @@ def load_profile(path: str) -> dict:
         raise ProfileError(f"The profile {path} can't be read ({type(error).__name__}).") from None
     except ValueError:
         raise ProfileError(f"The profile {path} isn't valid JSON.") from None
+    if not isinstance(profile, dict):
+        raise ProfileError(f"The profile {path} must be a JSON object.")
     if profile.get("adapter") not in ("kinematic", "arm-kinematic", "ros2"):
         raise ProfileError("The profile's adapter must be 'kinematic', 'arm-kinematic' or 'ros2'.")
     profile["_dir"] = os.path.dirname(os.path.abspath(path))

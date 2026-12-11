@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import platform
 import re
+import select
 import shutil
 import subprocess
 import time
@@ -54,16 +55,26 @@ def run_command(cmd: list[str], timeout: float) -> str:
 
 
 def first_line(cmd: list[str], timeout: float) -> str:
-    """Read one line from a streaming tool (tegrastats prints until stopped)."""
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    """Read one line from a streaming tool (tegrastats prints until stopped), waiting no longer than `timeout`."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + timeout
-        line = ""
-        while time.monotonic() < deadline and proc.stdout is not None:
-            line = proc.stdout.readline()
-            if line.strip():
-                return line
-        return line
+        pending = b""
+        fd = proc.stdout.fileno() if proc.stdout is not None else None
+        while fd is not None:
+            remaining = deadline - time.monotonic()
+            # A blocking readline() would wait as long as the tool stays silent: wait only until the deadline.
+            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                break
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break  # the tool exited
+            pending += chunk
+            *lines, pending = pending.split(b"\n")
+            for line in lines:
+                if line.strip():
+                    return line.decode("utf-8", "replace") + "\n"
+        return pending.decode("utf-8", "replace")
     finally:
         proc.kill()
         proc.wait(timeout=2)

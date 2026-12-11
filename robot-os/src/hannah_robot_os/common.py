@@ -4,6 +4,7 @@ import hashlib
 import json
 import time
 import uuid
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
@@ -51,8 +52,12 @@ class AuditEvent:
 
 
 class AuditLog:
-    def __init__(self, sinks: list | None = None) -> None:
-        self._events: list[AuditEvent] = []
+    # A service runs for months and emits on every command, so only the newest
+    # events stay in memory; the sinks (the black box) keep the full record.
+    MAX_EVENTS = 10_000
+
+    def __init__(self, sinks: list | None = None, max_events: int = MAX_EVENTS) -> None:
+        self._events: deque[AuditEvent] = deque(maxlen=max_events)
         # Listeners such as the black box (blackbox/recorder.py). A sink that fails never stops an emit.
         self.sinks: list = list(sinks or [])
 

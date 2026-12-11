@@ -81,6 +81,9 @@ def main(argv=None) -> int:
                 parser.error("enroll needs --server and --code")
             server = check_server_url(args.server, args.allow_insecure)
             answer = enroll(server, args.code, descriptor(profile, adapter, suite))
+            if not isinstance(answer.get("robotId"), str) or not answer["robotId"] or not isinstance(answer.get("secret"), str) or not answer["secret"]:
+                print("HANNAH's answer to the enrollment carried no robot id and secret; nothing was stored.", file=sys.stderr)
+                return 1
             path = _credentials_path(state_dir)
             handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(handle, "w", encoding="utf-8") as out:
@@ -97,6 +100,8 @@ def main(argv=None) -> int:
         try:
             with open(_credentials_path(state_dir), "r", encoding="utf-8") as handle:
                 credentials = json.load(handle)
+            if not isinstance(credentials, dict) or not all(isinstance(credentials.get(key), str) and credentials[key] for key in ("server", "robotId", "secret")):
+                raise ValueError("incomplete credentials")
         except (OSError, ValueError):
             print("This robot isn't enrolled yet. Run: python3 -m hannah_robot enroll --server … --code …", file=sys.stderr)
             return 2

@@ -1,8 +1,21 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+import os
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
+
+
+def write_json_atomic(path: str | Path, data: dict) -> None:
+    """Write, flush to disk, then rename over the old file: a power cut leaves the old file or the new one, never half of one."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    temporary = p.with_name(f".{p.name}.tmp")
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, indent=2))
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, p)
 
 
 @dataclass
@@ -22,12 +35,14 @@ class UpdateState:
         if not p.exists():
             return UpdateState()
         data = json.loads(p.read_text(encoding="utf-8"))
-        return UpdateState(**data)
+        if not isinstance(data, dict):
+            raise ValueError("update state must be a JSON object")
+        # A field a newer or older version wrote is ignored rather than making the state unreadable.
+        known = {item.name for item in fields(UpdateState)}
+        return UpdateState(**{key: value for key, value in data.items() if key in known})
 
     def save(self, path: str | Path) -> None:
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        write_json_atomic(path, asdict(self))
 
     def stage(self, version: str) -> None:
         self.pending_slot = "b" if self.current_slot == "a" else "a"

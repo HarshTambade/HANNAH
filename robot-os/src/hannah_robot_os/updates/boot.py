@@ -84,7 +84,10 @@ def gate(safety_dir: str | Path, stale_after_ms: int, now: int | None = None) ->
     data = shared.read(Path(safety_dir))
     if not data:
         return False, "the safety gateway hasn't published its state"
-    written = int(data.get("written_at_ms") or 0)
+    try:
+        written = int(data.get("written_at_ms") or 0)
+    except (TypeError, ValueError, OverflowError):
+        written = 0
     if written <= 0 or abs(now - written) > stale_after_ms:
         return False, "the safety gateway's state is stale"
     if not data.get("estop_active"):

@@ -27,6 +27,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import tempfile
 from dataclasses import dataclass
@@ -61,6 +62,11 @@ def fingerprint(secret: str) -> str:
     return " ".join(digest[index:index + 4] for index in range(0, 16, 4))
 
 
+def _finite(value: Any) -> bool:
+    """A JSON number that is a real number: Python's json reads NaN and Infinity, which compare false with every bound."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def sign_command(secret: str, payload: str) -> str:
     return hmac.new(derive_key(secret, COMMAND_LABEL), payload.encode("utf-8"), hashlib.sha256).hexdigest()
 
@@ -82,7 +88,8 @@ class CommandGuard:
         self._path = state_path
         self._last_seq = 0
         self._nonces: list[str] = []
-        self._missions: set[str] = set()
+        # Insertion-ordered, so what is kept on disk is the newest missions, not the first ones alphabetically.
+        self._missions: dict[str, None] = {}
         # The operating mode the robot last took, and its number: kept on disk so a restart keeps it.
         self._last_mode_seq = 0
         self.saved_mode: str | None = None
@@ -94,10 +101,10 @@ class CommandGuard:
                     saved = json.load(handle)
                 self._last_seq = int(saved.get("lastSeq", 0))
                 self._nonces = [str(item) for item in saved.get("nonces", [])][-200:]
-                self._missions = set(str(item) for item in saved.get("missions", [])[-200:])
+                self._missions = dict.fromkeys(str(item) for item in saved.get("missions", [])[-200:])
                 self._last_mode_seq = int(saved.get("modeSeq", 0))
                 self.saved_mode = saved.get("mode") if isinstance(saved.get("mode"), str) else None
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError, AttributeError, OverflowError):
                 # An unreadable file must not reopen the replay window: refuse everything older than now.
                 self._last_seq = 2**62
                 self._last_mode_seq = 2**62
@@ -113,7 +120,7 @@ class CommandGuard:
         folder = os.path.dirname(self._path) or "."
         handle, temporary = tempfile.mkstemp(dir=folder, prefix=".guard-")
         with os.fdopen(handle, "w", encoding="utf-8") as out:
-            json.dump({"lastSeq": self._last_seq, "nonces": self._nonces[-200:], "missions": sorted(self._missions)[-200:], "modeSeq": self._last_mode_seq, "mode": self.saved_mode}, out)
+            json.dump({"lastSeq": self._last_seq, "nonces": self._nonces[-200:], "missions": list(self._missions)[-200:], "modeSeq": self._last_mode_seq, "mode": self.saved_mode}, out)
         os.replace(temporary, self._path)
 
     @property
@@ -151,7 +158,7 @@ class CommandGuard:
         if kind == "teleop":
             # Manual control: a short life (judged on the server's clock, as estimated from the exchanges) and a number that only goes up.
             session, seq, expires = command.get("session"), command.get("seq"), command.get("expiresAt")
-            if not isinstance(session, str) or not session or not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(expires, (int, float)):
+            if not isinstance(session, str) or not session or not isinstance(seq, int) or isinstance(seq, bool) or not _finite(expires):
                 return Verdict(False, command, "malformed")
             if expires <= (server_now_ms if server_now_ms is not None else now_ms):
                 return Verdict(False, command, "expired")
@@ -172,7 +179,7 @@ class CommandGuard:
             if mission_id not in self._missions:
                 return Verdict(False, command, "unknown-mission")
             nonce, expires = command.get("nonce"), command.get("expiresAt")
-            if not isinstance(nonce, str) or not nonce or not isinstance(expires, (int, float)):
+            if not isinstance(nonce, str) or not nonce or not _finite(expires):
                 return Verdict(False, command, "malformed")
             if expires <= now_ms:
                 return Verdict(False, command, "expired")
@@ -187,7 +194,7 @@ class CommandGuard:
             return Verdict(True, command, duplicate=True)
         seq, nonce = command.get("seq"), command.get("nonce")
         issued, expires = command.get("issuedAt"), command.get("expiresAt")
-        if not all(isinstance(value, (int, float)) for value in (seq, issued, expires)) or not isinstance(nonce, str):
+        if not all(_finite(value) for value in (seq, issued, expires)) or not isinstance(nonce, str):
             return Verdict(False, command, "malformed")
         if expires <= now_ms:
             return Verdict(False, command, "expired")
@@ -197,6 +204,6 @@ class CommandGuard:
             return Verdict(False, command, "replayed")
         self._last_seq = int(seq)
         self._nonces.append(nonce)
-        self._missions.add(mission_id)
+        self._missions[mission_id] = None
         self._save()
         return Verdict(True, command)

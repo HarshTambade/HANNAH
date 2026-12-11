@@ -173,6 +173,8 @@ class RobotOSCommandDispatcher:
             health = self.health_snapshot() or {}
             if not health.get("robot_ready"):
                 return self._settle(command, command_id, False, "robot not ready; activation refused")
+            if not self.update_state.pending_version:
+                return self._settle(command, command_id, False, "no update is staged; activation refused")
             if params.get("version") and params["version"] != self.update_state.pending_version:
                 return self._settle(command, command_id, False, "pending version mismatch")
             self.update_state.mark_verifying()

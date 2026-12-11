@@ -10,6 +10,7 @@ than old numbers as current.
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 
@@ -38,8 +39,9 @@ class ResourceReportReader:
             return None
         if not isinstance(report, dict) or report.get("schema") != SCHEMA:
             return None
-        measured = report.get("snapshot", {}).get("measured_at_ms")
-        if not isinstance(measured, (int, float)) or now * 1000 - measured > self.stale_after_s * 1000:
+        snapshot = report.get("snapshot")
+        measured = snapshot.get("measured_at_ms") if isinstance(snapshot, dict) else None
+        if not isinstance(measured, (int, float)) or isinstance(measured, bool) or not math.isfinite(measured) or now * 1000 - measured > self.stale_after_s * 1000:
             return None
         if report.get("report_id") == self._last_id:
             return None

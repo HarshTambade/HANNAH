@@ -85,7 +85,10 @@ def mirror(gateway: SafetyGateway, safety_dir: Path, stale_after_ms: int, now: i
     """Copy the published state into this process's gateway. Returns True when motion may continue."""
     now = now_ms() if now is None else now
     data = read(safety_dir)
-    written = int(data.get("written_at_ms") or 0) if data else 0
+    try:
+        written = int(data.get("written_at_ms") or 0) if data else 0
+    except (TypeError, ValueError, OverflowError):
+        written = 0  # an unreadable time is a gateway that isn't reporting, never a crash of the motor service
     if not data or written <= 0 or now - written > stale_after_ms or written - now > stale_after_ms:
         gateway.mirror(estop_active=gateway.estop_active, estop_latched=gateway.estop_latched, fault=NOT_REPORTING)
         return False

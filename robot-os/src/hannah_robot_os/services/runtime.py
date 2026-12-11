@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import signal
 import time
 from dataclasses import dataclass
@@ -64,4 +65,8 @@ class ServiceRuntime:
                 payload.update({key: value for key, value in (self.extra() or {}).items() if key not in payload})
             except Exception as error:  # noqa: BLE001 - a report section must never stop the service
                 payload["extra_error"] = type(error).__name__
-        self.status_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        # Other processes read this file every tick (the READY gate, the edge resource manager):
+        # written beside it and renamed, so a reader never sees a half-written file.
+        temporary = self.status_path.with_name(f".{self.status_path.name}.tmp")
+        temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(temporary, self.status_path)

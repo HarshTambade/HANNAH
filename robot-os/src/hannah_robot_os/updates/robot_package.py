@@ -30,6 +30,7 @@ import binascii
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -38,6 +39,11 @@ from . import ed25519
 from .package import PackageError, canonical
 
 REVOCATIONS_SCHEMA = "hannah-revocations/1"
+# The id and version become folder names under the store, so they are held to
+# what the server's review accepts (server/robotics/packages.js ID and SEMVER):
+# a signed manifest naming "../.." must not write outside the store.
+PACKAGE_ID = re.compile(r"^[a-z0-9]+(\.[a-z0-9-]+)+$")
+PACKAGE_VERSION = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
 
 
 def package_hash(manifest: dict) -> str:
@@ -105,6 +111,10 @@ def verify_robot_package(manifest: Any, files: dict[str, bytes], trusted_keys: d
     for name in ("id", "version", "kind", "files", "signature"):
         if name not in manifest:
             raise PackageError(f"the manifest has no {name}")
+    if not isinstance(manifest["id"], str) or not PACKAGE_ID.fullmatch(manifest["id"]):
+        raise PackageError("the package id must be a reverse-domain name such as org.example.lidar-driver")
+    if not isinstance(manifest["version"], str) or not PACKAGE_VERSION.fullmatch(manifest["version"]):
+        raise PackageError("the package version must be an exact version such as 1.2.0")
     signature = manifest.get("signature")
     if not isinstance(signature, dict) or signature.get("algorithm") != "ed25519":
         raise PackageError("the manifest isn't signed with Ed25519")

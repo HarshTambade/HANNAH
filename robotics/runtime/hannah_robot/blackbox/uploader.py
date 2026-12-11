@@ -100,7 +100,8 @@ class Uploader:
         if isinstance(answer.get("policy"), dict):
             self.policy = {**self.policy, **answer["policy"]}
         segment = body.get("segment")
-        if segment and answer.get("segment", {}).get("stored") in (True, "duplicate"):
+        answered = answer.get("segment")
+        if segment and isinstance(answered, dict) and answered.get("stored") in (True, "duplicate"):
             self._uploaded.add(segment["id"])
             with open(self._uploaded_path, "w", encoding="utf-8") as handle:
                 json.dump(sorted(self._uploaded), handle)

@@ -125,7 +125,11 @@ class Runtime:
             self._reports, self._events = [], []
             body = {"runtime": {"version": __version__, "protocol": PROTOCOL, "adapter": self.adapter.name}, "state": dict(self._state), "reports": reports, "events": events}
             # The onboard Edge Resource Manager's measurements, when Robot OS runs beside this runtime.
-            resources = self.resources.due() if self.resources is not None else None
+            try:
+                resources = self.resources.due() if self.resources is not None else None
+            except Exception as error:  # noqa: BLE001 - another program's file must not cost this exchange its reports
+                resources = None
+                self.log("resources-unreadable", error=type(error).__name__)
             if resources is not None:
                 body["resources"] = resources
             if self._descriptor_pending:
@@ -427,7 +431,8 @@ class Runtime:
         elif self._link_lost or self._revoked:
             problem = "the link to HANNAH is down"
         linear, angular = command.get("linear"), command.get("angular")
-        if not problem and (not isinstance(linear, (int, float)) or not isinstance(angular, (int, float)) or isinstance(linear, bool) or isinstance(angular, bool)):
+        # NaN or infinity would pass the clamp below as the full speed limit (min() and max() skip a NaN): refused.
+        if not problem and not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in (linear, angular)):
             problem = "the command has no valid speeds"
         if problem:
             self.adapter.hold()
@@ -698,17 +703,12 @@ def run(runtime: Runtime, link: Link, sync_interval: float | None = None, tick_h
 
     def exchanges() -> None:
         while runtime.running:
-            body = runtime.outbox()
+            body = None
             try:
+                body = runtime.outbox()
                 sent = int(time.time() * 1000)
                 response = link.sync(body)
                 runtime.link_ok(response)
-                if uploader is not None:
-                    uploader.observe(response, sent, int(time.time() * 1000))
-                    uploader.maybe_upload(link)
-                suggested = response.get("intervalMs")
-                if sync_interval is None and isinstance(suggested, (int, float)) and suggested >= 100:
-                    pace["seconds"] = suggested / 1000.0
             except LinkError as error:
                 runtime.requeue(body)
                 runtime.log("link-error", status=error.status, reason=error.reason or str(error))
@@ -716,8 +716,20 @@ def run(runtime: Runtime, link: Link, sync_interval: float | None = None, tick_h
                     runtime.link_refused(error.reason)
                     time.sleep(5.0)
             except Exception as error:  # noqa: BLE001 - the link thread must outlive one bad exchange, or the robot never reconnects
-                runtime.requeue(body)
+                if body is not None:
+                    runtime.requeue(body)
                 runtime.log("link-error", status=0, reason=f"{type(error).__name__}: {error}")
+            else:
+                # The server has the reports now: whatever goes wrong below must not send them again.
+                suggested = response.get("intervalMs")
+                if sync_interval is None and isinstance(suggested, (int, float)) and not isinstance(suggested, bool) and math.isfinite(suggested) and suggested >= 100:
+                    pace["seconds"] = suggested / 1000.0
+                if uploader is not None:
+                    try:
+                        uploader.observe(response, sent, int(time.time() * 1000))
+                        uploader.maybe_upload(link)
+                    except Exception as error:  # noqa: BLE001 - the black box only listens; it never stops the exchanges
+                        runtime.log("blackbox-upload-failed", reason=f"{type(error).__name__}: {error}")
             time.sleep(max(0.1, pace["seconds"]))
 
     runtime.tick(0.0)  # so the first exchange already carries a real state

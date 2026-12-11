@@ -113,7 +113,8 @@ def main() -> int:
         return 2
 
     try:
-        bpf = BPF(text=program)
+        # Leave out this process's own openat calls, so forwarding an event never generates more events.
+        bpf = BPF(text=program, cflags=[f"-DHANNAH_SELF_PID={os.getpid()}"])
     except Exception as exc:
         # Compilation, permissions, kernel configuration, and attach errors are
         # reported as a short diagnostic. Never dump the C source or env here.

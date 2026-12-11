@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..common import now_ms
+from .state import write_json_atomic
 
 
 @dataclass
@@ -28,9 +29,7 @@ class RecoveryState:
         ) if key in data})
 
     def save(self, path: str | Path) -> None:
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        write_json_atomic(path, asdict(self))
 
 
 class RecoveryManager:
