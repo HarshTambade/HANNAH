@@ -13,18 +13,30 @@ on:
         type: choice
         options: [image, ros2, signing, live-ai]
 
+permissions:
+  contents: read
+
+# One acceptance run at a time on the robot runner.
+concurrency:
+  group: robot-os-external-acceptance
+  cancel-in-progress: false
+
 jobs:
   acceptance:
     runs-on: [self-hosted, linux, robot-os]
+    timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Check required host tools
+        # The input goes through the environment, never into the script text.
+        env:
+          TARGET: ${{ inputs.target }}
         run: |
           for tool in python3 git; do command -v "$tool" || { echo "missing $tool" >&2; exit 1; }; done
-          if [ "${{ inputs.target }}" = "image" ]; then
+          if [ "$TARGET" = "image" ]; then
             for tool in mkosi qemu-system-x86_64; do command -v "$tool" || { echo "missing $tool (mkosi: see hannah-os/images/mkosi/VERSIONS)" >&2; exit 1; }; done
           fi
-          if [ "${{ inputs.target }}" = "ros2" ]; then
+          if [ "$TARGET" = "ros2" ]; then
             command -v colcon || { echo "missing colcon" >&2; exit 1; }
           fi
 
@@ -71,7 +83,7 @@ jobs:
 
       - name: Upload evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: robot-os-${{ inputs.target }}-evidence
           path: |

@@ -376,10 +376,15 @@ def format_summary(result: ScanResult, selected_days: list[str], *, show_path: b
     return "\n".join(lines)
 
 
+def _utc_today() -> str:
+    # Records are grouped by UTC day, so "today" must be the UTC date too, not the local one.
+    return datetime.now(timezone.utc).date().isoformat()
+
+
 def _selected_days(result: ScanResult, requested: str | None, all_days: bool) -> list[str]:
     if all_days:
-        return sorted(result.summaries) or [requested or date.today().isoformat()]
-    day = requested or date.today().isoformat()
+        return sorted(result.summaries) or [requested or _utc_today()]
+    day = requested or _utc_today()
     return [day]
 
 

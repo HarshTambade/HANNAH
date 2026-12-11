@@ -37,6 +37,10 @@ class UndoRequest(BaseModel):
     id: str | None = None
 
 
+# In memory and bounded: settled entries (executed or undone) are dropped
+# oldest first once the ledger is full.
+MAX_ENTRIES = 1000
+
 _ENTRIES: dict[str, SideEffectEntry] = {}
 _LOCK = threading.RLock()
 
@@ -53,6 +57,11 @@ def record(action: str, target: str, delay_seconds: int = DEFAULT_DELAY_SECONDS)
         undoable_until=now + delay_seconds,
     )
     with _LOCK:
+        if len(_ENTRIES) >= MAX_ENTRIES:
+            settled = [item for item in _ENTRIES.values() if item.status != "pending"]
+            if not settled:
+                raise HTTPException(status_code=429, detail="Too many side effects are still pending.")
+            del _ENTRIES[min(settled, key=lambda item: item.timestamp).id]
         _ENTRIES[entry.id] = entry
     return entry
 

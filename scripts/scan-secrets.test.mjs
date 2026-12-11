@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -44,4 +44,17 @@ test("a file named with --file that can't be read fails the scan instead of pass
   const result = scan(join(tmpdir(), "scan-secrets-does-not-exist", "missing.env"));
   assert.equal(result.code, 1);
   assert.match(result.output, /could not be read/);
+});
+
+test("committed build output (a dist/ or build/ folder) is scanned, not skipped", () => {
+  const key = ["gsk", "Q7m2Rk9Vw4Lp8Zt3Nc6Hy1Bd5Fj0Gs"].join("_");
+  for (const folder of ["dist", "build"]) {
+    const dir = join(mkdtempSync(join(tmpdir(), "scan-secrets-")), folder);
+    mkdirSync(dir);
+    const file = join(dir, "bundle.mjs");
+    writeFileSync(file, `const key = "${key}";\n`);
+    const result = scan(file);
+    assert.equal(result.code, 1, folder);
+    assert.match(result.output, /groq-key/);
+  }
 });

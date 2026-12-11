@@ -43,7 +43,8 @@ const RULES = [
 // Obvious placeholders never fail the scan.
 const PLACEHOLDER = /(?:example|placeholder|your[_-]?|xxxx|0123456789|abcdefghij|changeme|dummy|sample|fake|test|redacted|\$\{|<[a-z-]+>|\*{4,}|\.{3})/i;
 const SKIP_EXTENSIONS = /\.(?:png|jpg|jpeg|gif|webp|ico|icns|svg|glb|gltf|bin|wasm|woff2?|ttf|otf|mp3|wav|ogg|mp4|zip|gz|tgz|jar|keystore|jks|p12|pdf|lock|lockb|tsbuildinfo|map)$/i;
-const SKIP_PATHS = /(?:^|\/)(?:node_modules|dist|build|\.git|coverage|playwright-report|test-results|__pycache__)(?:\/|$)|(?:^|\/)package-lock\.json$/;
+// Only folders that are never source. Build output that is committed (a plugin's dist/, say) ships, so it's scanned.
+const SKIP_PATHS = /(?:^|\/)(?:node_modules|\.git|__pycache__)(?:\/|$)|(?:^|\/)package-lock\.json$/;
 
 function loadAllowlist() {
   const file = resolve(root, ".secretscan-allow");

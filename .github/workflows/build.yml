@@ -21,6 +21,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request replaces the run in progress. Pushes to
+# main, tags and dispatches each get their own group: GitHub keeps only one
+# pending run per group, so a shared group could drop a queued release dispatch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   NODE_VERSION: "24"
   VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
@@ -33,9 +40,10 @@ jobs:
   quality:
     name: Security and test gates
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -86,7 +94,7 @@ jobs:
           npm sbom --sbom-format cyclonedx --omit dev --package-lock-only --prefix client > sbom/hannah-client.cdx.json
           npm sbom --sbom-format cyclonedx --omit dev --package-lock-only --prefix server > sbom/hannah-server.cdx.json
           node -e 'for (const f of ["client","server"]) { const b = require(`./sbom/hannah-${f}.cdx.json`); console.log(`${f}: ${b.components.length} components`); }'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: hannah-sbom
           path: sbom
@@ -105,7 +113,7 @@ jobs:
       - name: Server tests (API, accounts on SQLite and Postgres, routing)
         run: npm test
         working-directory: server
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -134,9 +142,10 @@ jobs:
   e2e:
     name: Browser end-to-end
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -154,12 +163,12 @@ jobs:
         working-directory: client
       - run: npx playwright install --with-deps
       # The "Hey HANNAH" test builds the 41 MB speech model from its pinned archive; keep it between runs.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: client/.cache/wake-model
           key: wake-model-vosk-small-en-us-0.15-v1
       - run: npm run test:e2e --prefix client
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: playwright-report
@@ -169,9 +178,10 @@ jobs:
   web:
     name: Web and PWA
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -188,7 +198,7 @@ jobs:
         working-directory: client
       - run: npm run bundle:size -- --strict
         working-directory: client
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: hannah-web-pwa
           path: |
@@ -197,17 +207,17 @@ jobs:
 
   electron:
     name: Electron (${{ matrix.os }})
-    permissions:
-      contents: write
+    # Read-only: packaging runs with --publish never; the release job below publishes.
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         # macos-15, not macos-latest: on 2026-11-18 GitHub left macos-latest jobs unassigned ("not acquired by Runner", capacity) while macos-15 ran.
         os: [macos-15, windows-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -333,17 +343,21 @@ jobs:
           found=0
           while IFS= read -r helper; do
             found=1
-            echo "$helper: $(lipo -archs "$helper")"
-            lipo -archs "$helper" | grep -q arm64
-            lipo -archs "$helper" | grep -q x86_64
+            # Here-strings, not pipes: with pipefail, grep -q exiting early can fail the step at random.
+            archs="$(lipo -archs "$helper")"
+            echo "$helper: $archs"
+            grep -qw arm64 <<< "$archs"
+            grep -qw x86_64 <<< "$archs"
             # It answers (Accessibility is off on the runner, which it must report, not hide).
-            echo '{}' | "$helper" status | tee /dev/stderr | grep -q '"ok":true'
+            status="$(echo '{}' | "$helper" status)"
+            echo "$status" >&2
+            grep -q '"ok":true' <<< "$status"
           done < <(find client/electron/dist -path '*HANNAH.app/Contents/Resources/app.asar.unpacked/assets/hannah-control' -type f)
           if [ "$found" = 0 ]; then echo "::error::The packaged app has no control helper (app.asar.unpacked/assets/hannah-control)."; exit 1; fi
       - name: Enforce renderer and installer size targets
         working-directory: client/electron
         run: node ../scripts/check-bundle-size.mjs --strict --package-dir dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: hannah-electron-${{ matrix.os }}
           path: client/electron/dist/**
@@ -352,14 +366,15 @@ jobs:
   redteam:
     name: Red-team suite
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: server/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Run red-team suite
@@ -383,18 +398,19 @@ jobs:
   android:
     name: Android
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: client/package-lock.json
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd  # v4.0.4
         with:
           packages: "platform-tools platforms;android-36 build-tools;36.0.0 ndk;29.0.13113456 cmake;3.22.1"
       - name: Require Android release signing credentials
@@ -441,7 +457,7 @@ jobs:
           else
             ./gradlew assembleDebug
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: hannah-android
           path: |
@@ -451,8 +467,9 @@ jobs:
   ios:
     name: iOS
     runs-on: macos-15
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Require iOS release signing credentials
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
         env:
@@ -467,7 +484,7 @@ jobs:
           if [ "$IOS_SIGNING_ENABLED" != "true" ] || [ -z "$IOS_CERTIFICATE_BASE64" ] || [ -z "$IOS_CERTIFICATE_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPSTORE_ISSUER_ID" ] || [ -z "$APPSTORE_API_KEY_ID" ] || [ -z "$APPSTORE_API_PRIVATE_KEY" ]; then
             echo "iOS signing secrets are not configured; skipping signed iOS release artifacts." >&2
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -506,7 +523,7 @@ jobs:
           rm -f "$certificate_path"
       - name: Install provisioning profile
         if: vars.IOS_SIGNING_ENABLED == 'true'
-        uses: apple-actions/download-provisioning-profiles@v7
+        uses: apple-actions/download-provisioning-profiles@233aa54e59082c0e8a8cf8b0b02c72dea2422ef9  # v7.1.0
         with:
           profile-type: IOS_APP_STORE
           bundle-id: com.hannah.companion
@@ -574,7 +591,7 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/hannah-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/hannah-signing.p12"
           rm -f "$RUNNER_TEMP/ExportOptions.plist"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: hannah-ios-archive
           path: |
@@ -587,6 +604,7 @@ jobs:
     # Nothing is published unless the tests and every platform build passed.
     needs: [quality, e2e, electron, android, ios]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
       # Build provenance attestations for every published package (verify with `gh attestation verify`).
@@ -602,11 +620,11 @@ jobs:
             echo "Invalid release tag '$RELEASE_TAG'; use vMAJOR.MINOR.PATCH (optionally with a prerelease suffix)." >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - run: node scripts/check-versions.mjs --tag "$RELEASE_TAG"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: hannah-*
           path: release-input
@@ -647,7 +665,7 @@ jobs:
       - name: Inspect the packages before anything is published
         run: bash scripts/inspect-release-assets.sh release/assets release/notes.md
       - name: Attest build provenance for every package
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v3
         with:
           subject-path: release/assets/*
       - name: Publish GitHub Release

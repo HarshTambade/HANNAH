@@ -2,7 +2,7 @@
 /**
  * hannah: HANNAH from the terminal. No dependencies; Node 20+.
  *
- *   hannah login [--server URL] (--groq-key KEY | --email EMAIL [--password-stdin] | --token TOKEN)
+ *   hannah login [--server URL] [--allow-http] (--groq-key KEY | --email EMAIL [--password-stdin] | --token TOKEN)
  *   hannah logout
  *   hannah status
  *   hannah ask "question"          one answer, streamed
@@ -14,9 +14,11 @@
  * Credentials: a Groq key (sent as x-groq-api-key, chat only), an account
  * session from email and password (POST /api/account/login), or a developer
  * key / operator token (Bearer). They're kept in ~/.config/hannah/config.json
- * (or $HANNAH_CONFIG) with permissions 0600, and never printed.
+ * (or $HANNAH_CONFIG) with permissions 0600, and never printed. A plain
+ * http:// server is accepted only on this computer (localhost) unless
+ * --allow-http says the network is trusted, since credentials would cross it unencrypted.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import readline from "node:readline";
@@ -34,6 +36,8 @@ function writeConfig(config) {
   const file = configPath();
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  // mode only applies when the file is created; tighten a config that already existed.
+  chmodSync(file, 0o600);
 }
 const hint = (secret) => (secret ? `${secret.slice(0, 4)}…${secret.slice(-4)}` : "");
 
@@ -126,7 +130,11 @@ async function readSecretLine(prompt) {
 const commands = {
   async login({ flags }) {
     const server = String(flags.server || readConfig()?.server || DEFAULT_SERVER).replace(/\/$/, "");
-    if (!/^https?:\/\//.test(server)) fail("--server must be an http(s) address.");
+    let url;
+    try { url = new URL(server); } catch { fail("--server must be an http(s) address."); }
+    if (!["http:", "https:"].includes(url.protocol)) fail("--server must be an http(s) address.");
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol === "http:" && !loopback && !flags["allow-http"]) fail(`${server} isn't https, so your credentials would cross the network unencrypted. Use https, or add --allow-http on a network you trust.`);
     if (flags["groq-key"]) {
       const key = String(flags["groq-key"]).trim();
       if (!/^gsk_[A-Za-z0-9]{20,200}$/.test(key)) fail("That isn't a Groq key (it starts with gsk_).");
@@ -135,8 +143,9 @@ const commands = {
     }
     if (flags.token) {
       const token = String(flags.token).trim();
-      writeConfig({ server, kind: "token", secret: token });
+      // Check the token before saving it, so a rejected one doesn't replace a working sign-in.
       const status = await request({ server, kind: "token", secret: token }, "GET", "/api/account/status");
+      writeConfig({ server, kind: "token", secret: token });
       return out(`Saved the token for ${server}${status.user?.email ? ` (signed in as ${status.user.email})` : ""}.`);
     }
     if (flags.email) {
@@ -144,7 +153,7 @@ const commands = {
       const password = flags.password ? fail("Don't put passwords on the command line; use --password-stdin or the prompt.") : await readSecretLine("Password: ");
       let response;
       try {
-        response = await fetch(`${server}/api/account/login`, { method: "POST", headers: { "Content-Type": "application/json", "x-hannah-session": "bearer" }, body: JSON.stringify({ email, password }) });
+        response = await fetch(`${server}/api/account/login`, { method: "POST", headers: { "Content-Type": "application/json", "x-hannah-session": "bearer" }, body: JSON.stringify({ email, password }), signal: AbortSignal.timeout(60_000) });
       } catch (error) {
         fail(`Couldn't reach ${server}: ${error.cause?.code || error.message}`);
       }

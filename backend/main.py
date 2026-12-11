@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 load_dotenv()
@@ -88,6 +88,49 @@ def _local_bind_host() -> str:
 HANNAH_HOST = _local_bind_host()
 WORKSPACE.mkdir(parents=True, exist_ok=True)
 
+_LOOPBACK_HOST_NAMES = {"localhost", "127.0.0.1", "::1"}
+
+
+def _allowed_host_names() -> set[str]:
+    # Read per request so tests and launchers can extend it without a reload.
+    extra = {name.strip().lower() for name in os.getenv("HANNAH_ALLOWED_HOSTS", "").split(",") if name.strip()}
+    return _LOOPBACK_HOST_NAMES | extra
+
+
+def _host_name(header: str) -> str:
+    value = header.strip().lower()
+    if value.startswith("["):
+        end = value.find("]")
+        return value[1:end] if end > 0 else ""
+    # host:port; a bare IPv6 address (several colons) has no port to strip.
+    return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
+class LoopbackHostMiddleware:
+    """Refuse requests whose Host header is not a loopback name.
+
+    Binding to 127.0.0.1 does not stop DNS rebinding: a web page on
+    attacker.example can re-point its own name at 127.0.0.1 and then call this
+    API same-origin, with no CORS check, from the user's browser. Its requests
+    still carry Host: attacker.example, so only loopback names (plus any listed
+    in HANNAH_ALLOWED_HOSTS) are served.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            host = next((value.decode("latin-1") for key, value in scope.get("headers", []) if key == b"host"), "")
+            if _host_name(host) not in _allowed_host_names():
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                await PlainTextResponse("Invalid Host header.", status_code=400)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="Project HANNAH API", version="1.0.0")
 configured_origins = [origin.strip() for origin in os.getenv(
     "HANNAH_CORS_ORIGINS",
@@ -114,6 +157,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
+app.add_middleware(LoopbackHostMiddleware)
 
 
 class ToolSpec(BaseModel):
@@ -389,6 +433,15 @@ def _tool_call_for_history(call: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _client_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The conversation to hand back to the client, without the server's system prompt.
+
+    The client sends this history with its next turn, and AgentMessageInput
+    refuses a system role, so returning it would make every follow-up a 422.
+    """
+    return [message for message in history if message.get("role") != "system"]
+
+
 async def _run_agent(messages: list[dict[str, Any]], preferred_model: str | None, session_id: str) -> dict[str, Any]:
     history = _safe_messages(
         messages,
@@ -408,7 +461,7 @@ async def _run_agent(messages: list[dict[str, Any]], preferred_model: str | None
         last_provider, last_model = response.provider, response.model
         if not response.tool_calls:
             reply, emotion = _parse_reply(response.content)
-            return {"status": "complete", "reply": reply, "emotion": emotion, "provider": last_provider, "model": last_model, "messages": history}
+            return {"status": "complete", "reply": reply, "emotion": emotion, "provider": last_provider, "model": last_model, "messages": _client_history(history)}
 
         normalized_calls = [_tool_call_for_history(call) for call in response.tool_calls]
         history.append({"role": "assistant", "content": response.content or "", "tool_calls": normalized_calls})
@@ -463,7 +516,7 @@ async def _run_agent(messages: list[dict[str, Any]], preferred_model: str | None
             "approvals": [proposal],
             "provider": last_provider,
             "model": last_model,
-            "messages": history,
+            "messages": _client_history(history),
         }
 
     raise HTTPException(status_code=502, detail="The agent reached its tool-call limit. Ask it to continue with a shorter task.")

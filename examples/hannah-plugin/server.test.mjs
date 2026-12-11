@@ -46,3 +46,13 @@ test("refuses calls without the token, from other web origins, or outside a sess
   const stale = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Mcp-Session-Id": "gone", "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list" }) });
   assert.equal(stale.status, 404, "an unknown session answers 404, so clients start a new one");
 });
+
+test("a JSON body that isn't an object is a 400, not a crash", async () => {
+  for (const body of ["null", "42", '"text"']) {
+    const response = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body });
+    assert.equal(response.status, 400, body);
+    assert.equal((await response.json()).error.code, -32600);
+  }
+  const still = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "initialize", params: {} }) });
+  assert.equal(still.status, 200, "the server is still up");
+});

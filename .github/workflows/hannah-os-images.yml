@@ -48,9 +48,10 @@ jobs:
   checks:
     name: Image input checks
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install pytest
@@ -101,7 +102,7 @@ jobs:
           - edition: developer
             board: uefi-arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # The mkosi action runs `apt-get remove apparmor` with the runner image's package lists, which
       # can name versions the archive no longer has (404, exit 100). Fresh lists first.
       - name: Refresh apt package lists
@@ -171,7 +172,7 @@ jobs:
           ls -lh
       - name: Upload image
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: hannah-os-${{ matrix.edition }}-${{ matrix.board }}
           path: |
@@ -185,7 +186,7 @@ jobs:
           if-no-files-found: warn
       - name: Upload serial console log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: hannah-os-${{ matrix.edition }}-${{ matrix.board }}-serial-console
           path: ${{ runner.temp }}/image/output/serial-console.log

@@ -27,7 +27,8 @@ def api_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(main, "audit_logger", AuditLogger(tmp_path / "hannah_audit.jsonl"))
     main.pending_approvals.clear()
     main.approval_sockets.clear()
-    with TestClient(main.app) as client:
+    # A loopback Host: the API refuses any other (DNS rebinding).
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         yield client
     main.pending_approvals.clear()
     main.approval_sockets.clear()
@@ -142,7 +143,8 @@ def test_tool_proposal_waits_for_hitl_approval_and_writes_a_valid_hash_chain(
 
     with api_client.websocket_connect(
         f"/api/ws/approvals/{session_id}",
-        headers={"origin": "http://localhost"},
+        # websocket_connect always uses ws://testserver; give it a loopback Host.
+        headers={"origin": "http://localhost", "host": "127.0.0.1:8000"},
     ) as websocket:
         assert websocket.receive_json() == {"type": "ready"}
         response = api_client.post(

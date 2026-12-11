@@ -22,9 +22,10 @@ import { relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const args = process.argv.slice(2);
-const dir = resolve(process.cwd(), args.find((arg) => !arg.startsWith("--")) ?? ".");
 const levelIndex = args.indexOf("--level");
 const level = levelIndex >= 0 ? args[levelIndex + 1] : "high";
+// The folder is the first argument that isn't a flag or the --level value ("--level moderate client" audits client).
+const dir = resolve(process.cwd(), args.find((arg, index) => !arg.startsWith("--") && !(levelIndex >= 0 && index === levelIndex + 1)) ?? ".");
 const omitDev = args.includes("--omit-dev");
 const ORDER = ["info", "low", "moderate", "high", "critical"];
 const threshold = ORDER.indexOf(level);

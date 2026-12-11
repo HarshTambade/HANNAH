@@ -21,6 +21,8 @@ import { pathToFileURL } from "node:url";
 
 const PROTOCOL_VERSION = "2025-06-18";
 const MAX_BODY = 256 * 1024;
+// Sessions are kept in memory; the oldest is forgotten past this many (it re-initializes).
+const MAX_SESSIONS = 1000;
 
 export const TOOLS = [
   {
@@ -117,9 +119,12 @@ export function createPluginServer({ token = process.env.PLUGIN_TOKEN || "", all
       let message;
       try { message = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return send(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error." } }); }
       if (Array.isArray(message)) return send(400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Batches aren't supported." } });
+      // A body of `null`, a number or a string is valid JSON; reading .method from it would throw and stop the server.
+      if (!message || typeof message !== "object") return send(400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } });
       if (message.method === "initialize") {
         const fresh = randomUUID();
         sessions.add(fresh);
+        if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.values().next().value);
         return send(200, handleMessage(message, fresh), { "Mcp-Session-Id": fresh });
       }
       if (sessionId && !sessions.has(sessionId)) return send(404, { jsonrpc: "2.0", id: message.id ?? null, error: { code: -32001, message: "Session not found; initialize again." } });

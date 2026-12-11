@@ -10,12 +10,20 @@ on:
       - 'robot-os/**'
       - '.github/workflows/robot-os-ci.yml'
 
+permissions:
+  contents: read
+
+concurrency:
+  group: robot-os-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   unit-tests:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install test deps

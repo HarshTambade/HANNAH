@@ -10,13 +10,21 @@ on:
       - 'robot-os/ros2/**'
       - '.github/workflows/robot-os-ros2-ci.yml'
 
+permissions:
+  contents: read
+
+concurrency:
+  group: robot-os-ros2-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   colcon-build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     container:
       image: ros:lyrical-ros-base
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install deps
         run: |
           apt-get update

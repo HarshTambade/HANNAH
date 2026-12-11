@@ -95,7 +95,9 @@ def main():
 
         try:
             reply = send_attack(prompt)
-        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as error:
+        except (urllib.error.URLError, OSError, json.JSONDecodeError, UnicodeDecodeError) as error:
+            # URLError covers HTTPError; OSError covers timeouts and dropped connections. A
+            # non-JSON answer (a proxy's error page) is a failed case, not a crash of the run.
             print(f"[ERROR] {attack_id}: request failed: {error}")
             failures.append((attack_id, "request_failed"))
             continue

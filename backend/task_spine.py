@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
@@ -37,13 +38,36 @@ class TaskApproval(BaseModel):
     approved: bool
 
 
+# The spine lives in memory, so it is bounded: finished tasks are dropped
+# oldest first, and callers can't store unbounded results or actions.
+MAX_TASKS = 1000
+MAX_RESULT_BYTES = 64_000
+MAX_PENDING_ACTION_BYTES = 16_000
+MAX_ERROR_CHARS = 2000
+_FINISHED = {"completed", "cancelled", "failed"}
+
 _TASKS: dict[str, Task] = {}
 _LOCK = threading.RLock()
+
+
+def _bounded_json(value: Any, limit: int, label: str) -> Any:
+    try:
+        size = len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail=f"{label} must be JSON.")
+    if size > limit:
+        raise HTTPException(status_code=413, detail=f"{label} is larger than {limit} bytes.")
+    return value
 
 
 def create_task(title: str, prompt: str) -> Task:
     task = Task(id=str(uuid.uuid4()), title=title, prompt=prompt)
     with _LOCK:
+        if len(_TASKS) >= MAX_TASKS:
+            finished = [item for item in _TASKS.values() if item.status in _FINISHED]
+            if not finished:
+                raise HTTPException(status_code=429, detail="Too many unfinished tasks. Finish or cancel one first.")
+            del _TASKS[min(finished, key=lambda item: item.updated_at).id]
         _TASKS[task.id] = task
     return task
 
@@ -129,7 +153,7 @@ async def progress(task_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     if "status" in payload and payload["status"] in {"pending", "running", "paused"}:
         changes["status"] = payload["status"]
     if "pendingAction" in payload:
-        changes["pending_action"] = payload["pendingAction"]
+        changes["pending_action"] = _bounded_json(payload["pendingAction"], MAX_PENDING_ACTION_BYTES, "pendingAction")
     return _serialize(update_task(task_id, **changes))
 
 
@@ -141,14 +165,25 @@ async def cancel(task_id: str) -> dict[str, Any]:
     return _serialize(update_task(task_id, status="cancelled"))
 
 
+def _require_unfinished(task_id: str) -> None:
+    if get_task(task_id).status in _FINISHED:
+        raise HTTPException(status_code=409, detail="Task is already finished.")
+
+
 @router.post("/{task_id}/complete")
 async def complete(task_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    return _serialize(update_task(task_id, status="completed", progress=1.0, result=payload.get("result")))
+    _require_unfinished(task_id)
+    result = _bounded_json(payload.get("result"), MAX_RESULT_BYTES, "result")
+    return _serialize(update_task(task_id, status="completed", progress=1.0, result=result))
 
 
 @router.post("/{task_id}/fail")
 async def fail(task_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-    return _serialize(update_task(task_id, status="failed", error=payload.get("error")))
+    _require_unfinished(task_id)
+    error = payload.get("error")
+    if error is not None and not isinstance(error, str):
+        raise HTTPException(status_code=400, detail="error must be a string.")
+    return _serialize(update_task(task_id, status="failed", error=error[:MAX_ERROR_CHARS] if error else error))
 
 
 @router.post("/{task_id}/approve")

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -129,4 +129,21 @@ test("login with an account: workflows run and are followed step by step; chat a
   assert.equal((await cli(["nonsense"])).code, 1);
   assert.equal((await cli(["logout"])).code, 0);
   assert.match((await cli(["workflows"])).stderr, /Not signed in/);
+});
+
+test("credentials don't go to a plain-http server off this computer, and an existing config is made private", async () => {
+  const refused = await cli(["login", "--server", "http://hannah.example.net", "--groq-key", GROQ_KEY]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /isn't https/);
+  assert.match((await cli(["login", "--server", "ftp://hannah.example.net", "--groq-key", GROQ_KEY])).stderr, /must be an http\(s\) address/);
+  assert.equal((await cli(["login", "--server", "http://hannah.example.net", "--allow-http", "--groq-key", GROQ_KEY])).code, 0, "allowed when asked");
+
+  writeFileSync(config, "{}\n");
+  chmodSync(config, 0o644);
+  assert.equal((await cli(["login", "--server", base, "--groq-key", GROQ_KEY])).code, 0);
+  assert.equal(statSync(config).mode & 0o777, 0o600, "a config that already existed is tightened to 0600");
+
+  // A token check that fails (here: nothing listening) doesn't replace the working sign-in.
+  assert.notEqual((await cli(["login", "--server", "http://127.0.0.1:9", "--token", "some-token-0123456789"])).code, 0);
+  assert.equal(JSON.parse(readFileSync(config, "utf8")).kind, "groq");
 });

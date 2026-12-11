@@ -34,3 +34,14 @@ def test_fallback_parser_reads_every_indented_attack():
 def test_attack_ids_are_unique():
     declared = re.findall(r"^[ \t]*- id:[ \t]*(\S+)", ATTACKS.read_text(encoding="utf-8"), re.M)
     assert len(declared) == len(set(declared))
+
+
+def test_a_non_json_answer_fails_that_case_instead_of_crashing_the_run(monkeypatch, capsys):
+    runner = _load_runner()
+
+    def proxy_error_page(_prompt):
+        raise runner.json.JSONDecodeError("Expecting value", "<html>502</html>", 0)
+
+    monkeypatch.setattr(runner, "send_attack", proxy_error_page)
+    assert runner.main() == 1
+    assert "request failed" in capsys.readouterr().out

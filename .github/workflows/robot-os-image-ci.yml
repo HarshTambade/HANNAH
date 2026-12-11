@@ -55,9 +55,10 @@ jobs:
   config-checks:
     name: Image config checks
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install pytest
@@ -88,7 +89,7 @@ jobs:
         # The real-time kernel image (industrial profile) only on dispatch with rt ticked.
         profile: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.rt) && '["robotos-dev-x86_64","robotos-industrial-x86_64"]' || '["robotos-dev-x86_64"]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # The mkosi action runs `apt-get remove apparmor` with the runner image's package lists, which
       # can name versions the archive no longer has (404, exit 100). Fresh lists first.
       - name: Refresh apt package lists
@@ -139,7 +140,7 @@ jobs:
           ls -lh
       - name: Upload image
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.profile }}-image
           path: |
@@ -151,7 +152,7 @@ jobs:
           retention-days: 14
       - name: Upload serial console log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.profile }}-serial-console
           path: ${{ runner.temp }}/image/output/serial-console.log
@@ -168,7 +169,7 @@ jobs:
       matrix:
         profile: [robotos-dev-arm64, robotos-rpi5-arm64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # The mkosi action runs `apt-get remove apparmor` with the runner image's package lists, which
       # can name versions the archive no longer has (404, exit 100). Fresh lists first.
       - name: Refresh apt package lists
@@ -208,7 +209,7 @@ jobs:
           sha256sum hannah-os-robot_*.zst > SHA256SUMS.compressed
           cat SHA256SUMS SHA256SUMS.compressed
       - name: Upload image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.profile }}-image
           path: |
