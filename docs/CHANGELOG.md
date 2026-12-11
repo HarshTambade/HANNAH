@@ -20,11 +20,12 @@ All notable changes to HANNAH. Versions follow [Semantic Versioning](https://sem
 
 ### Security
 
+- **Sync keeps connector sign-ins and plugin switches on their device.** A connector's tokens are only used with the address that device signed in to, so an address changed on another device asks to sign in again instead of sending the tokens there. A connector added by address that needs no sign-in, or whose address has a query, `#` part or user name, doesn't sync, since its address can be its key. A plugin installed on another device that asks for any permission arrives switched off.
 - **The website can't be framed.** `vercel.json` sends `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and a `strict-origin-when-cross-origin` referrer policy on every page, so another site can't load HANNAH in a hidden frame and trick a click on an approval.
 
 ### Changed
 
-- Account sync keeps going when one namespace fails (each has its own status), and trims a list over the 1 MB sync limit to its newest items instead of failing; what doesn't fit stays on the device.
+- Account sync keeps going when one namespace fails (each has its own status), and trims a list over the 1 MB sync limit instead of failing: it keeps what the account already holds, then this device's newest items that fit; what doesn't fit stays on the device. When a device's storage is full, sync reports it and leaves that namespace alone rather than treating what it couldn't save as deleted. Two devices with old chat messages that have no ids no longer overwrite each other in turn.
 - `agent_profiles.yaml` now matches the task profiles the app uses (`AgentRouter.ts`), and the README no longer says the file overrides them: nothing loads it at runtime.
 
 ### Removed

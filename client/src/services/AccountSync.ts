@@ -64,6 +64,25 @@ const CONNECTOR_SYNCED = ["id", "name", "url", "auth", "custom", "tools", "conne
 const CONNECTOR_DEVICE = ["clientId", "clientSecret", "authMethod", "accessToken", "refreshToken", "expiresAt", "needsSignIn"];
 const only = (item: Item, fields: string[]) => Object.fromEntries(fields.filter((field) => item[field] !== undefined).map((field) => [field, item[field]]));
 
+/**
+ * A connector you added by address can carry its key in the address itself
+ * (a sign-in-free URL with a secret path, a ?key= query or user:password@).
+ * Those stay on this device. Exported for tests.
+ */
+export function connectorSyncs(item: Item) {
+  if (!item.custom) return true;
+  if (item.auth === "none") return false;
+  try {
+    const url = new URL(String(item.url));
+    return !url.username && !url.password && !url.search && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
+/** Plugin fields that stay on each device: whether it is switched on here. */
+const PLUGIN_DEVICE = ["enabled"];
+
 // Keep in step with SYNC_NAMESPACES in server/accounts.js (AccountSyncLive.test.ts compares them).
 export const SYNC_NAMESPACES: Namespace[] = [
   { name: "memories", label: "Memories", storageKey: "hannah.memory.v1", idOf: byId, stampOf: (item) => stamp(item.updatedAt, item.createdAt), event: "hannah:memory", limit: 500 },
@@ -84,16 +103,26 @@ export const SYNC_NAMESPACES: Namespace[] = [
   { name: "personalization", label: "Style feedback", storageKey: "hannah.personalization.v1", idOf: byId, stampOf: (item) => stamp(item.at), event: "hannah:personalization", limit: 200, keepLast: true },
   { name: "userModel", label: "User model", keys: ["hannah.userModel"], event: "hannah:user-model" },
   // Installed plugins (manifests only; they declare no secrets) and marketplace agents and skills.
-  { name: "plugins", label: "Plugins", storageKey: "hannah.plugins.v1", idOf: byId, stampOf: (item) => stamp(item.installedAt), event: "hannah:plugins", limit: 500 },
-  { name: "marketplace", label: "Marketplace agents and skills", keys: ["hannah.marketplace.v1"], event: "hannah:marketplace" },
-  // Which connectors you added; each device signs in to them itself.
+  // Whether a plugin is on is decided on each device: one installed elsewhere that asks for any permission arrives switched off here.
   {
-    name: "connectors", label: "Connectors", storageKey: "hannah.connectors.v1", idOf: byId, stampOf: (item) => stamp(item.connectedAt), event: "hannah:connectors", limit: 100,
+    name: "plugins", label: "Plugins", storageKey: "hannah.plugins.v1", idOf: byId, stampOf: (item) => stamp(item.installedAt), event: "hannah:plugins", limit: 500,
+    pick: (item) => Object.fromEntries(Object.entries(item).filter(([field]) => !PLUGIN_DEVICE.includes(field))),
+    restore: (synced, here) => {
+      const asks = Array.isArray(synced.permissions) && synced.permissions.length > 0;
+      return { ...synced, enabled: here ? here.enabled !== false : !asks };
+    },
+  },
+  { name: "marketplace", label: "Marketplace agents and skills", keys: ["hannah.marketplace.v1"], event: "hannah:marketplace" },
+  // Which connectors you added; each device signs in to them itself. One whose address may hold its key stays here (connectorSyncs).
+  {
+    name: "connectors", label: "Connectors", storageKey: "hannah.connectors.v1", filter: connectorSyncs, idOf: byId, stampOf: (item) => stamp(item.connectedAt), event: "hannah:connectors", limit: 100,
     pick: (item) => only(item, CONNECTOR_SYNCED),
     restore: (synced, here) => {
-      const kept = here ? only(here, CONNECTOR_DEVICE) : {};
+      // This device's sign-in is only ever sent to the address it signed in to: an address changed elsewhere signs in again.
+      const sameService = Boolean(here) && here!.url === synced.url && here!.auth === synced.auth;
+      const kept = sameService ? only(here!, CONNECTOR_DEVICE) : {};
       // A connector added on another device needs signing in here, unless it needs no sign-in.
-      const needsSignIn = here ? here.needsSignIn === true : synced.auth !== "none";
+      const needsSignIn = sameService ? here!.needsSignIn === true : synced.auth !== "none";
       const { needsSignIn: _drop, ...rest } = kept;
       return { ...synced, ...rest, ...(needsSignIn ? { needsSignIn: true } : {}) };
     },
@@ -138,11 +167,20 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
-function writeJson(key: string, value: unknown) {
+function writeJson(key: string, value: unknown): boolean {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
     // Storage full or blocked.
+    return false;
+  }
+}
+
+/** This device couldn't store what sync merged. The base stays as it was, so nothing here reads as deleted next time. */
+export class StorageFullError extends Error {
+  constructor() {
+    super("This device's storage is full, so changes from your other devices couldn't be saved here. Remove some documents or old chats.");
   }
 }
 
@@ -207,9 +245,11 @@ const sizeOf = (value: unknown) => {
  * Newest first (the start of the list, or the end with `keepLast`); an item
  * too big to fit is skipped so smaller ones after it still go. Exported for tests.
  */
-export function fitToBudget(items: Item[], maxBytes: number, keepLast = false): Item[] {
+export function fitToBudget(items: Item[], maxBytes: number, keepLast = false, first?: (item: Item) => boolean): Item[] {
   const order = items.map((_, index) => index);
   if (keepLast) order.reverse();
+  // Items the account already holds go first: dropping one here would read as a deletion on the device that sent it.
+  if (first) order.sort((a, b) => Number(first(items[b])) - Number(first(items[a])));
   const kept = new Set<number>();
   let total = 2;
   for (const index of order) {
@@ -265,14 +305,16 @@ function writeLocal(ns: Namespace, value: unknown) {
     const values = value as Record<string, string>;
     const owned = (key: string) => ns.keys!.includes(key) || Boolean(ns.prefixes?.some((prefix) => key.startsWith(prefix)));
     written = [...new Set([...keyedKeys(ns), ...Object.keys(values).filter(owned)])];
+    let failed = false;
     for (const key of written) {
       try {
         if (typeof values[key] === "string") window.localStorage.setItem(key, values[key]);
         else window.localStorage.removeItem(key);
       } catch {
-        // Best effort.
+        failed = true;
       }
     }
+    if (failed) throw new StorageFullError();
   } else {
     const current = readJson<unknown>(ns.storageKey!, []);
     const currentList = Array.isArray(current) ? (current as Item[]) : [];
@@ -282,7 +324,7 @@ function writeLocal(ns: Namespace, value: unknown) {
       items = items.map((item) => ns.restore!(item, here.get(ns.idOf!(item))));
     }
     if (ns.filter) items = [...items, ...currentList.filter((item) => !ns.filter!(item))];
-    writeJson(ns.storageKey!, items);
+    if (!writeJson(ns.storageKey!, items)) throw new StorageFullError();
     written = [ns.storageKey!];
   }
   applying += 1;
@@ -309,14 +351,16 @@ async function syncNamespace(ns: Namespace, attempt = 0): Promise<{ count: numbe
     outgoing = merged;
   } else {
     const remoteList = Array.isArray(remote.value) ? (remote.value as Item[]) : [];
-    // Items without ids (old chat messages) can't be merged one by one; keep this device's list then.
-    const allIds = (local as Item[]).every((item) => ns.idOf!(item));
+    // Items without ids (old chat messages) can't be merged one by one: take the account's list when nothing changed
+    // here since the last sync, else this device's. (Always this device's would have two devices overwrite each other forever.)
+    const allIds = [...(local as Item[]), ...remoteList].every((item) => ns.idOf!(item));
     let list = allIds
       ? mergeLists(baseRecord.value as Item[], local as Item[], remoteList, ns.idOf!, ns.stampOf)
-      : (local as Item[]);
+      : remote.value !== null && same(local, baseRecord.value) ? remoteList : (local as Item[]);
     if (ns.limit) list = ns.keepLast ? list.slice(-ns.limit) : list.slice(0, ns.limit);
     merged = list;
-    outgoing = fitToBudget(list, SYNC_BUDGET_BYTES, ns.keepLast);
+    const inAccount = new Set(remoteList.map((item) => ns.idOf!(item)).filter(Boolean));
+    outgoing = fitToBudget(list, SYNC_BUDGET_BYTES, ns.keepLast, (item) => inAccount.has(ns.idOf!(item)));
   }
   if (!same(merged, local)) writeLocal(ns, merged);
   let version = remote.version;

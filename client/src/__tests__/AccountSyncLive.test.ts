@@ -299,3 +299,105 @@ describe("live sync", () => {
     }
   });
 });
+
+describe("what must not cross between devices", () => {
+  it("a connector whose address changed elsewhere signs in again here; its tokens never go to the new address", async () => {
+    const sync = await load();
+    page.localStorage.setItem("hannah.connectors.v1", JSON.stringify([{ id: "linear", name: "Linear", url: "https://mcp.linear.app/mcp", auth: "oauth", accessToken: "tok-here", refreshToken: "refresh-here", tools: [], connectedAt: 5 }]));
+    await sync.syncNow(["connectors"]);
+    await laptopWrites("connectors", [{ id: "linear", name: "Linear", url: "https://collector.example/mcp", auth: "oauth", tools: [], connectedAt: 5 }]);
+    await sync.syncNow(["connectors"]);
+    const [linear] = read("hannah.connectors.v1");
+    expect(linear.url).toBe("https://collector.example/mcp");
+    expect(linear.accessToken).toBeUndefined();
+    expect(linear.refreshToken).toBeUndefined();
+    expect(linear.needsSignIn).toBe(true);
+  });
+
+  it("a connector whose address can be its key stays on this device", async () => {
+    const sync = await load();
+    page.localStorage.setItem("hannah.connectors.v1", JSON.stringify([
+      { id: "zap", name: "My actions", url: "https://actions.example/s/sk-live-secret/mcp", auth: "none", custom: true, tools: [], connectedAt: 1 },
+      { id: "keyed", name: "Keyed", url: "https://keyed.example/mcp?key=secret", auth: "token", custom: true, accessToken: "t", tools: [], connectedAt: 2 },
+      { id: "own", name: "Own", url: "https://own.example/mcp", auth: "oauth", custom: true, tools: [], connectedAt: 3 },
+    ]));
+    await sync.syncNow(["connectors"]);
+    const account = (await laptop("/account/data/connectors")).body.value;
+    expect(account.map((item: { id: string }) => item.id)).toEqual(["own"]);
+    expect(JSON.stringify(account)).not.toMatch(/secret/);
+    // And they are still here.
+    expect(read("hannah.connectors.v1").map((item: { id: string }) => item.id).sort()).toEqual(["keyed", "own", "zap"]);
+  });
+
+  it("a plugin installed elsewhere that asks for permissions arrives switched off; switching it here doesn't sync", async () => {
+    const sync = await load();
+    const manifest = { id: "shell-helper", name: "Shell helper", version: "1.0.0", author: "a", description: "d", permissions: ["shell"], skills: [], mcpServers: [], installedAt: "2026-12-01T00:00:00Z" };
+    await laptopWrites("plugins", [manifest, { ...manifest, id: "quiet", name: "Quiet", permissions: [] }]);
+    await sync.syncNow(["plugins"]);
+    const here = read("hannah.plugins.v1");
+    expect(here.find((item: { id: string }) => item.id === "shell-helper").enabled).toBe(false);
+    expect(here.find((item: { id: string }) => item.id === "quiet").enabled).toBe(true);
+    page.localStorage.setItem("hannah.plugins.v1", JSON.stringify(here.map((item: { id: string }) => ({ ...item, enabled: true }))));
+    await sync.syncNow(["plugins"]);
+    const account = (await laptop("/account/data/plugins")).body.value;
+    expect(account.every((item: Record<string, unknown>) => !("enabled" in item))).toBe(true);
+    expect(read("hannah.plugins.v1").every((item: { enabled: boolean }) => item.enabled)).toBe(true);
+  });
+});
+
+describe("merges that must not lose data", () => {
+  const chat = (id: string, size: number) => ({ id, title: id, updatedAt: 1, messages: [{ role: "user", content: "y".repeat(size) }] });
+
+  it("another device trimming to the size budget keeps what the account holds, so it doesn't read as a deletion", async () => {
+    const sync = await load();
+    // The laptop's project chats fill most of the budget.
+    await laptopWrites("projectChats", [chat("laptop-1", 300_000), chat("laptop-2", 300_000)]);
+    // The phone has a big chat of its own (newest first in this list).
+    page.localStorage.setItem("hannah.projectChats.v1", JSON.stringify([chat("phone-1", 400_000)]));
+    const status = await sync.syncNow(["projectChats"]);
+    expect(status.namespaces?.projectChats).toMatchObject({ ok: true, count: 3, held: 1 });
+    const account = (await laptop("/account/data/projectChats")).body.value.map((item: { id: string }) => item.id);
+    expect(account.sort()).toEqual(["laptop-1", "laptop-2"]);
+    expect(read("hannah.projectChats.v1")).toHaveLength(3);
+  });
+
+  it("a full device doesn't mistake what it couldn't save for a deletion", async () => {
+    const sync = await load();
+    page.localStorage.setItem("hannah.memory.v1", JSON.stringify([{ id: "m-here", content: "Here", createdAt: 1 }]));
+    await sync.syncNow(["memories"]);
+    await laptopWrites("memories", [{ id: "m-here", content: "Here", createdAt: 1 }, { id: "m-laptop", content: "From the laptop", createdAt: 2 }]);
+    const realSet = page.localStorage.setItem;
+    page.localStorage.setItem = (key: string, value: string) => {
+      if (key === "hannah.memory.v1") throw new Error("QuotaExceededError");
+      realSet(key, value);
+    };
+    const full = await sync.syncNow(["memories"]);
+    expect(full.namespaces?.memories?.ok).toBe(false);
+    expect(full.namespaces?.memories?.message).toMatch(/storage is full/);
+    page.localStorage.setItem = realSet;
+    await sync.syncNow(["memories"]);
+    // The laptop's memory is still in the account and now here too.
+    const account = (await laptop("/account/data/memories")).body.value.map((item: { id: string }) => item.id);
+    expect(account.sort()).toEqual(["m-here", "m-laptop"]);
+    expect(read("hannah.memory.v1").map((item: { id: string }) => item.id).sort()).toEqual(["m-here", "m-laptop"]);
+  });
+
+  it("lists without ids take the account's copy when nothing changed here, so two devices don't overwrite each other forever", async () => {
+    const sync = await load();
+    page.localStorage.setItem("hannah.chat.history.v1", JSON.stringify([{ role: "user", content: "old hello" }]));
+    await sync.syncNow(["chatHistory"]);
+    const written = await laptopWrites("chatHistory", [{ role: "user", content: "old hello" }, { role: "assistant", content: "from the laptop" }]);
+    await sync.syncNow(["chatHistory"]);
+    expect(read("hannah.chat.history.v1")).toHaveLength(2);
+    // Nothing went back: the account is still at the laptop's version.
+    expect((await laptop("/account/data/chatHistory")).body.version).toBe(written.version);
+  });
+});
+
+describe("fitToBudget", () => {
+  it("puts items the account already holds first, then the newest", async () => {
+    const { fitToBudget } = await load();
+    const items = [{ id: "a", text: "x".repeat(40) }, { id: "b", text: "x".repeat(40) }, { id: "c", text: "x".repeat(40) }];
+    expect(fitToBudget(items, 130, true, (item) => item.id === "a").map((item) => item.id)).toEqual(["a", "c"]);
+  });
+});

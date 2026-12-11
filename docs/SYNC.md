@@ -13,7 +13,7 @@ Sync needs an account on a server with a database (see [Accounts and your own da
   - It pauses while HANNAH is in the background or offline, and catches up at once when you come back. After an error it waits 2, 5, 15, 30, then 60 seconds before trying again.
 - **Pushing changes.** A change made on a device is sent about 1.5 seconds after it happens (at most 10 seconds when changes keep coming).
 - **Fallback.** A full sync still runs at start, every 5 minutes while HANNAH is visible, and when you leave it. On a server without the change feed (an older version) this is all that runs.
-- **Size.** The server takes up to 1 MB per namespace. A list that grows past that (knowledge documents, project chats) sends its newest items that fit; the rest stay on the device that has them and are shown as "kept on this device only".
+- **Size.** The server takes up to 1 MB per namespace. A list that grows past that (knowledge documents, project chats) keeps what the account already holds and adds this device's newest items that fit; the rest stay on the device that has them and are shown as "kept on this device only". If a device's own storage is full, sync says so and leaves that namespace as it was instead of treating what it couldn't save as deleted.
 - **Status.** Settings → Account → Sync shows whether live sync is connected, when each namespace last synced, how many items it has, and any error.
 
 ## What syncs, and what stays on this device
@@ -36,9 +36,9 @@ Every `hannah.*` key the web app keeps in browser storage is in one of three gro
 | `userModel` | `hannah.userModel` | per key | what HANNAH has learned about you from long-term memories |
 | `settings` | `hannah.budget.dailyUsd`, `hannah.guardian.strictness.v1`, `hannah.cloudProvider`, `hannah.cloudModel:*`, `hannah.cloudModel.chosen:*`, `hannah.voiceEnabled`, `hannah.voice.settings.v1`, `hannah.speechLanguage`, `hannah.specialists.v1`, `hannah.chat.team`, `hannah.routing.v1`, `hannah.chat.current.v1` | per key | the cloud provider and the model you chose for each provider |
 | `preferences` | `hannah.memory.settings.v1`, `hannah.companion.prefs`, `hannah.companion.lastShown`, `hannah.briefing.v1` | per key | memory on/off and categories, how the companion shows, the daily briefing's sections and place |
-| `plugins` | `hannah.plugins.v1` | by plugin id | manifests only; a manifest declares no secrets |
+| `plugins` | `hannah.plugins.v1` | by plugin id | manifests only; a manifest declares no secrets. Whether a plugin is switched on is decided on each device: one installed elsewhere that asks for any permission arrives switched off |
 | `marketplace` | `hannah.marketplace.v1` | per key | installed marketplace agents and skills, the active agent |
-| `connectors` | `hannah.connectors.v1` | by id | **only** id, name, address, sign-in type, tool list and when it was added. Client ids, client secrets and tokens stay on the device that signed in; on another device the connector shows **Sign in again** (one that needs no sign-in works at once) |
+| `connectors` | `hannah.connectors.v1` | by id | **only** id, name, address, sign-in type, tool list and when it was added. Client ids, client secrets and tokens stay on the device that signed in; on another device the connector shows **Sign in again** (one that needs no sign-in works at once). A device's sign-in is only used with the address it signed in to: if the address changes on another device, this one signs in again. A connector you added by address that needs no sign-in, or whose address has a query, `#` part or user name, stays on its device, because its address can be its key |
 | `researchHistory` | `hannah.research.history.v1` | by id | the newest 30 research results |
 
 Tasks across devices and approvals (`/api/account/tasks`, [`server/device-tasks.js`](../server/device-tasks.js)) and run records (`/api/account/runs`) live in the account database already. Live sync tells your other devices the moment a task or approval changes, so an approval asked on the laptop shows on the phone within seconds; run records are still checked on their own schedule.
