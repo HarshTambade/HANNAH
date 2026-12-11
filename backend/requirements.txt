@@ -8,6 +8,6 @@ sentry-sdk[fastapi]>=2.20,<3
 docker>=7.2.0,<8
 playwright>=1.50,<2
 pyautogui>=0.9.54,<1
-llama-cpp-python>=0.3,<1
+llama-cpp-python>=0.3.38,<1
 # Install BCC and matching kernel headers from the Linux distribution package
 # manager; there is no portable PyPI package for the kernel bindings.
