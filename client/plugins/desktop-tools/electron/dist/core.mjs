@@ -25,6 +25,7 @@ import { inspectPdf, notesDocument, pdfFileName } from "./notes.mjs";
 import { ASK_EVERY_ACTION, CONTROL_METHODS, createControlTools, createUnsupportedAdapter, NEVER_CONTROL } from "./control.mjs";
 import { createLocalChannels, LOCAL_CHANNEL_METHODS } from "./messages.mjs";
 import { createPolicy, POLICY_METHODS } from "./policy.mjs";
+import { createMcpServers, MCP_METHODS } from "./mcp.mjs";
 
 export const LIMITS = Object.freeze({
   readBytes: 256 * 1024,
@@ -439,6 +440,32 @@ export function createDesktopTools(deps) {
     home,
     now,
   });
+  // ----- MCP servers the person added (mcp.mjs): started or reached from here; every call decided by the policy -----
+  const mcp = createMcpServers({
+    storePath: deps.mcpStorePath ?? path.join(path.dirname(deps.storePath), "mcp-servers.json"),
+    confirm: deps.confirm,
+    policy,
+    record,
+    secrets: deps.secrets,
+    connect: deps.mcpConnect,
+    now,
+  });
+  const { findMcpServers, ...mcpMethods } = mcp;
+
+  /**
+   * The one Stop, from Settings, the autopilot banner, the MCP section, the
+   * HANNAH menu or the emergency shortcut. Autopilot ends first and
+   * synchronously, so nothing more runs without asking; MCP calls in flight
+   * are cancelled and new ones refused until the person turns them back on in
+   * a system dialog; computer control stops.
+   */
+  async function stopEverything(reason) {
+    const ended = policy.stopAutopilot({ reason });
+    const tools = mcp.stopMcpTools();
+    const controlled = control.stopControl({ emergency: reason === "emergency-stop" });
+    const [result] = await Promise.all([ended, tools, controlled.catch(() => undefined)]);
+    return result;
+  }
 
   const publicFolder = (folder) => ({ id: folder.id, name: folder.name, path: folder.path, access: folder.access, addedAt: folder.addedAt, sandbox: folder.sandbox?.enabled ? { image: folder.sandbox.image, network: folder.sandbox.network === true } : null });
 
@@ -609,6 +636,7 @@ export function createDesktopTools(deps) {
   return {
     ...control,
     ...localChannels,
+    ...mcpMethods,
 
     async listFolders() {
       const state = await load();
@@ -1291,9 +1319,11 @@ export function createDesktopTools(deps) {
 
     /**
      * Autopilot for one task: folders by name or id (shared ones only), apps
-     * by name (password managers refused), HANNAH's browser, and minutes.
+     * by name (password managers refused), HANNAH's browser, the person's MCP
+     * servers by name (their ordinary tools; tools that always ask still ask),
+     * and minutes.
      */
-    async startAutopilot({ task, folders, apps, browser, minutes } = {}) {
+    async startAutopilot({ task, folders, apps, browser, servers, minutes } = {}) {
       const state = await load();
       const granted = [];
       for (const wanted of (Array.isArray(folders) ? folders : []).slice(0, 10)) {
@@ -1313,11 +1343,28 @@ export function createDesktopTools(deps) {
         if (found && NEVER_CONTROL.some((rule) => rule.test({ name: found.name, bundleId: found.id }))) fail("REFUSED_APP", `HANNAH never controls ${found.name}, so it can't be part of autopilot.`);
         if (found && found.name.toLowerCase() !== given.toLowerCase()) names.push(found.name);
       }
-      return policy.startAutopilot({ task, folders: granted.map(publicFolder), apps: names, browser: browser === true, minutes });
+      const serverNames = await findMcpServers((Array.isArray(servers) ? servers : []).slice(0, 10));
+      return policy.startAutopilot({ task, folders: granted.map(publicFolder), apps: names, browser: browser === true, servers: serverNames, minutes });
     },
 
-    /** Stop now (the person) or finish (the task is done). */
-    stopAutopilot: (options = {}) => policy.stopAutopilot(options),
+    /** Finish (the task is done): autopilot only. Stop (the person): the one Stop, everything at once. */
+    async stopAutopilot(options = {}) {
+      if (options.reason === "stopped" || options.reason === "emergency-stop") return stopEverything(options.reason);
+      return policy.stopAutopilot(options);
+    },
+
+    /** The MCP section's Stop is the same one Stop. */
+    async stopMcpTools() {
+      await stopEverything("stopped");
+      return { stopped: true };
+    },
+
+    /** The emergency stop (shortcut, menu) is the one Stop; an ordinary stop ends only the control session. */
+    async stopControl(options = {}) {
+      if (!options.emergency) return control.stopControl(options);
+      await stopEverything("emergency-stop");
+      return control.stopControl({ emergency: true });
+    },
 
     // ----- notes as a PDF -----
 
@@ -1482,4 +1529,5 @@ export const BRIDGED_METHODS = Object.freeze([
   ...CONTROL_METHODS,
   ...LOCAL_CHANNEL_METHODS,
   ...POLICY_METHODS,
+  ...MCP_METHODS,
 ]);

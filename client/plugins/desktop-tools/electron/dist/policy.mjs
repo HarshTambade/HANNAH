@@ -15,19 +15,35 @@
 //             "control"    acts in an app or HANNAH's browser (scope.app or scope.browser)
 //             "send"       sends, posts or submits something to someone else
 //             "open-app"   opens an app (scope.app)
+//             "mcp"        calls a tool on an MCP server the person added (mcp.mjs;
+//                          scope.server, scope.serverId, scope.tool)
 //             "grant"      changes what HANNAH may do (sharing a folder, turning
 //                          a channel on, a startup routine): always "ask"
 //   risk    "low" | "normal" (default) | "high" | "never". "high" asks in every
 //           mode, autopilot included; "never" is refused. decide raises the risk
 //           itself for what it recognises (destructive commands, commands that
 //           reach outside the granted folder), so a caller can't lower it.
-//   scope   Where: { folderId, app, bundleId, browser: true, host, server, remote: true }.
+//   scope   Where: { folderId, app, bundleId, browser: true, host, server, serverId, tool, remote: true }.
 //           remote: the request came from outside the person's own chat (a
 //           server workflow, a teammate's task): always "ask". server: an MCP
-//           server's name; autopilot covers it only if the person granted it.
+//           server's name; autopilot covers it only if the person granted it
+//           ("MCP tools" in the autopilot dialog). A "read" with scope.server
+//           is a tool its server marks read-only (readOnlyHint): it runs
+//           without asking in every mode, like reading a shared folder.
 //   detail  What, for the dialog and the log: { summary, command, path, why }.
 //           why: the reason a "high" action is high, shown if autopilot is on.
 //           It's redacted before it's logged, but don't put secrets in it.
+//
+//   MCP tools (mcp.mjs) map onto this like everything else:
+//     readOnlyHint                      kind "read", scope.server: "allow"
+//     an ordinary tool                  kind "mcp": "ask" in both modes, unless the
+//                                       person's "always allow this tool" rule
+//                                       (kind "mcp-tool") or an autopilot whose
+//                                       scope names the server covers it
+//     destructiveHint, paying, deleting,
+//     overwriting, commands, System
+//     Settings, password managers       risk "high": "ask", autopilot included
+//     CAPTCHAs, passkeys, codes         risk "never": refused, never called
 //
 //   decide shows nothing and changes nothing, so it can be called to preview.
 //   "allow" means run without a dialog, "ask" means show the person a native
@@ -39,6 +55,10 @@
 //   when the policy allowed it without asking, and -1 when it's denied. Every
 //   decision is written to the activity log, and to autopilot's live log while
 //   it runs.
+//
+//   await policy.confirmDetailed(request, dialog) → { choice, by }
+//   confirm, and why: by is "autopilot", "rule", "mode", "read-only", "asked"
+//   (the dialog was shown) or "refused".
 //
 // ----- Modes --------------------------------------------------------------
 //
@@ -66,7 +86,7 @@ import path from "node:path";
 export const PERMISSION_MODES = Object.freeze({ ask: "Ask every time", "risky-only": "Ask for risky only" });
 export const POLICY_LIMITS = Object.freeze({ autopilotMinutes: 30, maxAutopilotMinutes: 120, rules: 100, logEntries: 200, scopeItems: 10 });
 
-const KINDS = new Set(["read", "observe", "navigate", "write", "command", "control", "send", "open-app", "grant"]);
+const KINDS = new Set(["read", "observe", "navigate", "write", "command", "control", "send", "open-app", "mcp", "grant"]);
 const LOOKING = new Set(["read", "observe", "navigate"]);
 const RISKS = ["low", "normal", "high", "never"];
 
@@ -222,6 +242,7 @@ export function alwaysAsk(confirm) {
   return {
     decide: async ({ risk } = {}) => (risk === "never" ? "deny" : "ask"),
     confirm: async (request, dialog) => (request?.risk === "never" ? -1 : confirm(dialog)),
+    confirmDetailed: async (request, dialog) => (request?.risk === "never" ? { choice: -1, by: "refused" } : { choice: await confirm(dialog), by: "asked" }),
     autopilotCovers: () => false,
     note: () => undefined,
   };
@@ -244,13 +265,17 @@ export function createPolicy(deps) {
   const stopShortcut = deps.stopShortcut || "Control+Option+Shift+Escape";
   let autopilot = null; // { id, task, folders: [{id,name}], apps: [names], browser, servers, startedAt, expiresAt, actions, asked, log }
   let timer = null;
+  // Bumped by every Stop (and lock, sleep, quit), autopilot on or not: an autopilot dialog open at that moment doesn't start it.
+  let stops = 0;
 
   async function settings() {
     const state = await deps.load();
     const stored = state.permissions && typeof state.permissions === "object" ? state.permissions : {};
     state.permissions = {
       mode: PERMISSION_MODES[stored.mode] ? stored.mode : "ask",
-      rules: Array.isArray(stored.rules) ? stored.rules.filter((rule) => rule && typeof rule.id === "string" && (rule.kind === "command" || rule.kind === "write") && typeof rule.folderId === "string") : [],
+      rules: Array.isArray(stored.rules) ? stored.rules.filter((rule) => rule && typeof rule.id === "string" && (
+        ((rule.kind === "command" || rule.kind === "write") && typeof rule.folderId === "string")
+        || (rule.kind === "mcp-tool" && typeof rule.serverId === "string" && typeof rule.tool === "string"))) : [],
     };
     return state;
   }
@@ -316,51 +341,53 @@ export function createPolicy(deps) {
     return { risk: level, why };
   }
 
-  async function decide(request = {}) {
+  /** The decision and why: "refused", "read-only", "autopilot", "mode", "rule", or null when it asks. */
+  async function evaluate(request = {}) {
     const kind = KINDS.has(request.kind) ? request.kind : "grant";
     const scope = request.scope ?? {};
     const { risk } = assess({ ...request, kind });
-    if (risk === "never") return "deny";
-    if (risk === "high" || kind === "grant" || scope.remote) return "ask";
-    if (autopilotState() && covers({ kind, scope })) return "allow";
+    if (risk === "never") return { decision: "deny", by: "refused" };
+    if (risk === "high" || kind === "grant" || scope.remote) return { decision: "ask", by: null };
+    // A tool its MCP server marks read-only: free in every mode, like reading a shared folder.
+    if (LOOKING.has(kind) && scope.server) return { decision: "allow", by: "read-only" };
+    if (autopilotState() && covers({ kind, scope })) return { decision: "allow", by: "autopilot" };
     const state = await settings();
-    if (LOOKING.has(kind) && state.permissions.mode === "risky-only" && !scope.server) return "allow";
+    if (LOOKING.has(kind) && state.permissions.mode === "risky-only") return { decision: "allow", by: "mode" };
     if (kind === "command" && scope.folderId) {
       const command = request.detail?.command;
-      if (state.allowedCommands?.some((item) => item.folderId === scope.folderId && item.command === String(command ?? "").trim())) return "allow";
-      if (state.permissions.rules.some((rule) => rule.kind === "command" && rule.folderId === scope.folderId && ruleMatches(rule, command))) return "allow";
+      if (state.allowedCommands?.some((item) => item.folderId === scope.folderId && item.command === String(command ?? "").trim())) return { decision: "allow", by: "rule" };
+      if (state.permissions.rules.some((rule) => rule.kind === "command" && rule.folderId === scope.folderId && ruleMatches(rule, command))) return { decision: "allow", by: "rule" };
     }
-    if (kind === "write" && scope.folderId && state.permissions.rules.some((rule) => rule.kind === "write" && rule.folderId === scope.folderId)) return "allow";
-    return "ask";
+    if (kind === "write" && scope.folderId && state.permissions.rules.some((rule) => rule.kind === "write" && rule.folderId === scope.folderId)) return { decision: "allow", by: "rule" };
+    // "Always allow this tool" from an MCP call dialog: that one tool of that one server.
+    if (kind === "mcp" && scope.serverId && scope.tool && state.permissions.rules.some((rule) => rule.kind === "mcp-tool" && rule.serverId === scope.serverId && rule.tool === scope.tool)) return { decision: "allow", by: "rule" };
+    return { decision: "ask", by: null };
   }
 
-  /** Why the decision went the way it did, for the log. */
-  async function reasonFor(request, decision) {
-    if (decision !== "allow") return decision;
-    if (autopilot && covers({ kind: request.kind, scope: request.scope ?? {} })) return "autopilot";
-    const state = await settings();
-    return LOOKING.has(request.kind) && state.permissions.mode === "risky-only" ? "mode" : "rule";
-  }
+  const decide = async (request = {}) => (await evaluate(request)).decision;
 
-  async function confirm(request = {}, dialog) {
-    let decision = await decide(request);
+  const ALLOWED_BY = { autopilot: "autopilot", mode: "Ask for risky only", rule: "your rule", "read-only": "its server says it only reads" };
+
+  async function confirmDetailed(request = {}, dialog) {
+    const evaluated = await evaluate(request);
+    let decision = evaluated.decision;
     // Autopilot's yes holds only while the same autopilot runs: Stop pressed
     // while this was being logged means the action asks instead.
-    const session = decision === "allow" && autopilot && covers({ kind: request.kind, scope: request.scope ?? {} }) ? autopilot.id : null;
+    const session = decision === "allow" && evaluated.by === "autopilot" && autopilot ? autopilot.id : null;
     const stillOn = () => session !== null && autopilotState()?.id === session;
     const summary = request.detail?.summary || dialog?.message || request.kind;
     if (decision === "deny") {
       logLine({ decision: "refused", detail: summary });
       await deps.record({ kind: "policy-refused", detail: redact(summary, 160) }).catch(() => undefined);
-      return -1;
+      return { choice: -1, by: "refused" };
     }
     if (decision === "allow") {
-      const by = session ? "autopilot" : await reasonFor(request, decision);
+      const by = evaluated.by;
       if (autopilot && by === "autopilot") autopilot.actions += 1;
       logLine({ decision: "allowed", by, detail: summary });
-      await deps.record({ kind: "allowed-without-asking", detail: `${redact(summary, 160)} (${by === "autopilot" ? "autopilot" : by === "mode" ? "Ask for risky only" : "your rule"})` }).catch(() => undefined);
+      await deps.record({ kind: "allowed-without-asking", detail: `${redact(summary, 160)} (${ALLOWED_BY[by] ?? by})` }).catch(() => undefined);
       // Checked last, after the awaits above: a Stop in between wins, and this asks.
-      if (!session || stillOn()) return 0;
+      if (!session || stillOn()) return { choice: 0, by };
       logLine({ decision: "stopped first", detail: summary });
       decision = "ask";
     }
@@ -372,12 +399,15 @@ export function createPolicy(deps) {
     if (autopilot) autopilot.asked += 1;
     const choice = await deps.confirm(note ? { ...dialog, detail: `${dialog.detail || ""}${note}` } : dialog);
     logLine({ decision: choice === 0 ? "you allowed" : choice < 0 || choice === dialog.buttons.length - 1 ? "you declined" : "you chose", detail: summary });
-    return choice;
+    return { choice, by: "asked" };
   }
+
+  const confirm = async (request, dialog) => (await confirmDetailed(request, dialog)).choice;
 
   const api = {
     decide,
     confirm,
+    confirmDetailed,
     /** The risk decide will use, and why it's high: callers use it to word a dialog. */
     assess,
     autopilotCovers: (request) => Boolean(autopilotState()) && covers(request),
@@ -461,8 +491,37 @@ export function createPolicy(deps) {
         state.permissions.rules = state.permissions.rules.filter((item) => item.id !== id);
       }
       await deps.save();
-      if (rule) await deps.record({ kind: "permission-rule-removed", folder: rule.folder, detail: rule.command || "write files" });
+      if (rule) await deps.record({ kind: "permission-rule-removed", folder: rule.folder, detail: rule.kind === "mcp-tool" ? `${rule.server} · ${rule.tool}` : rule.command || "write files" });
       return api.permissionStatus();
+    },
+
+    /**
+     * "Always Allow This Tool", pressed in an MCP call's native dialog (mcp.mjs).
+     * Not bridged to the page: only that dialog adds it. Tools that always ask
+     * never get one, and autopilot or a remote request never adds one.
+     */
+    async allowMcpTool({ serverId, server, tool } = {}) {
+      if (typeof serverId !== "string" || !serverId || typeof tool !== "string" || !tool) fail("INVALID", "Which MCP tool?");
+      const state = await settings();
+      if (state.permissions.rules.some((rule) => rule.kind === "mcp-tool" && rule.serverId === serverId && rule.tool === tool)) return;
+      if (state.permissions.rules.length >= POLICY_LIMITS.rules) fail("LIMIT", `Up to ${POLICY_LIMITS.rules} rules.`);
+      state.permissions.rules = [{ id: randomUUID(), kind: "mcp-tool", serverId, server: String(server || serverId).slice(0, 80), tool: tool.slice(0, 200), addedAt: now() }, ...state.permissions.rules];
+      await deps.save();
+      await deps.record({ kind: "permission-rule-added", detail: `${server || serverId} · ${tool}` });
+    },
+
+    /** The MCP tools the person always allows: [{ serverId, tool }]. */
+    async mcpToolRules() {
+      const state = await settings();
+      return state.permissions.rules.filter((rule) => rule.kind === "mcp-tool").map((rule) => ({ serverId: rule.serverId, tool: rule.tool }));
+    },
+
+    /** "Ask again" for one MCP tool, or every tool of a server that was removed (tool omitted). */
+    async forgetMcpTool({ serverId, tool } = {}) {
+      const state = await settings();
+      const before = state.permissions.rules.length;
+      state.permissions.rules = state.permissions.rules.filter((rule) => !(rule.kind === "mcp-tool" && rule.serverId === serverId && (tool === undefined || rule.tool === tool)));
+      if (state.permissions.rules.length !== before) await deps.save();
     },
 
     /** Rules for a folder that's no longer shared go with it. */
@@ -483,24 +542,28 @@ export function createPolicy(deps) {
       const appNames = [...new Set((Array.isArray(apps) ? apps : []).map((name) => String(name || "").replace(/\s+/g, " ").trim().slice(0, 80)).filter(Boolean))].slice(0, POLICY_LIMITS.scopeItems);
       const serverNames = [...new Set((Array.isArray(servers) ? servers : []).map((name) => String(name || "").trim().slice(0, 80)).filter(Boolean))].slice(0, POLICY_LIMITS.scopeItems);
       const granted = folders.slice(0, POLICY_LIMITS.scopeItems);
-      if (!granted.length && !appNames.length && !browser && !serverNames.length) fail("INVALID", "Give autopilot something to work in: a shared folder, an app or HANNAH's browser.");
+      if (!granted.length && !appNames.length && !browser && !serverNames.length) fail("INVALID", "Give autopilot something to work in: a shared folder, an app, HANNAH's browser or an MCP server.");
       const length = Math.max(1, Math.min(POLICY_LIMITS.maxAutopilotMinutes, Math.round(Number(minutes) || POLICY_LIMITS.autopilotMinutes)));
+      const stopsBefore = stops;
       const lines = [
         granted.length ? `Folders: ${granted.map((folder) => `${folder.name} (${folder.access === "read-write" ? "read and write" : "read only"})`).join(", ")}` : "Folders: none",
         `Apps: ${appNames.length ? appNames.join(", ") : "none"}`,
         `HANNAH's browser: ${browser ? "yes" : "no"}`,
-        ...(serverNames.length ? [`Connected tools: ${serverNames.join(", ")}`] : []),
+        `MCP tools: ${serverNames.length ? serverNames.join(", ") : "none"}`,
       ];
       const choice = await deps.confirm({
         title: "Put HANNAH on autopilot for this task?",
         message: `HANNAH wants to work on this without asking at each step: “${what}”`,
-        detail: `For up to ${length} minutes, until the task is done or you press Stop:\n\n${lines.join("\n")}\n\nInside these she reads and writes files, runs commands${appNames.length || browser ? ", looks at the screen" : ""}, and uses these apps without asking. Tasks a workflow or teammate sends still ask. She still asks before paying or buying, deleting or overwriting anything outside these folders, destructive commands (rm -rf, sudo, git push --force, curl | sh, disk tools), and anything in System Settings, a terminal or a security panel. 2FA codes, CAPTCHAs and passkeys are handed back to you, and password managers are never touched.\n\nEvery action is listed in HANNAH's window. Stop at once from the menu bar, the banner in HANNAH, or ${stopShortcut}. Autopilot also ends when the screen locks, the computer sleeps or HANNAH quits.`,
+        detail: `For up to ${length} minutes, until the task is done or you press Stop:\n\n${lines.join("\n")}\n\nInside these she reads and writes files, runs commands${appNames.length || browser ? ", looks at the screen" : ""}, and uses these apps${serverNames.length ? " and these MCP servers' tools" : ""} without asking. Tasks a workflow or teammate sends still ask. She still asks before paying or buying, deleting or overwriting anything outside these folders, destructive commands (rm -rf, sudo, git push --force, curl | sh, disk tools), MCP tools their server marks destructive, and anything in System Settings, a terminal or a security panel. 2FA codes, CAPTCHAs and passkeys are handed back to you, and password managers are never touched.\n\nEvery action is listed in HANNAH's window. Stop at once from the menu bar, the banner in HANNAH, or ${stopShortcut}. Autopilot also ends when the screen locks, the computer sleeps or HANNAH quits.`,
         buttons: [`Allow for ${length} minutes`, "Don't allow"],
       });
       if (choice !== 0) {
         await deps.record({ kind: "autopilot-declined", detail: redact(what, 120) });
         fail("DENIED", "You declined. HANNAH will keep asking at each step.");
       }
+      // Stop pressed while this dialog was open: the Stop wins.
+      if (stops !== stopsBefore) fail("STOPPED", "You pressed Stop, so autopilot stays off.");
+      if (autopilotState()) fail("AUTOPILOT_ACTIVE", `Autopilot is already on for “${autopilot.task}”. Finish or stop it first.`);
       const ms = length * 60_000;
       autopilot = { id: randomUUID(), task: what, folders: granted.map((folder) => ({ id: folder.id, name: folder.name })), apps: appNames, browser: browser === true, servers: serverNames, startedAt: now(), expiresAt: now() + ms, actions: 0, asked: 0, log: [] };
       timer = setTimeout(() => end("expired"), ms);
@@ -513,7 +576,9 @@ export function createPolicy(deps) {
     /** The task is done (the model says so) or the person pressed Stop: autopilot ends at once. */
     async stopAutopilot({ reason } = {}) {
       const known = ["finished", "stopped", "emergency-stop", "quit", "lock-screen", "suspend", "expired"];
-      const ended = end(known.includes(reason) ? reason : "stopped");
+      const why = known.includes(reason) ? reason : "stopped";
+      if (why !== "finished" && why !== "expired") stops += 1;
+      const ended = end(why);
       return { stopped: Boolean(ended), autopilot: null };
     },
 

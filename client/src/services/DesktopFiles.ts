@@ -108,8 +108,25 @@ export interface HannahDesktopPlugin {
   setPermissionMode(options: { mode: PermissionMode }): Promise<PermissionStatus>;
   addPermissionRule(options: { kind: "command" | "write"; folderId: string; pattern?: string }): Promise<PermissionStatus>;
   removePermissionRule(options: { id: string }): Promise<PermissionStatus>;
-  startAutopilot(options: { task: string; folders?: string[]; apps?: string[]; browser?: boolean; minutes?: number }): Promise<AutopilotState>;
+  /** servers: the person's MCP servers whose ordinary tools autopilot may use (tools that always ask still ask). */
+  startAutopilot(options: { task: string; folders?: string[]; apps?: string[]; browser?: boolean; servers?: string[]; minutes?: number }): Promise<AutopilotState>;
+  /** "finished" ends autopilot; "stopped" is the one Stop: autopilot, MCP calls in flight and computer control together. */
   stopAutopilot(options?: { reason?: "finished" | "stopped" }): Promise<{ stopped: boolean; autopilot: null }>;
+  /** MCP servers the person adds (mcp.mjs): added after a system dialog; each call decided by the same policy as above. */
+  mcpServers(): Promise<McpOverview>;
+  addMcpServer(options: McpServerInput): Promise<{ server: UserMcpServer }>;
+  importMcpServers(options: { json: string }): Promise<{ added: UserMcpServer[]; skipped: Array<{ name: string; reason: string }> }>;
+  setMcpServerEnabled(options: { id: string; enabled: boolean }): Promise<{ server: UserMcpServer }>;
+  reconnectMcpServer(options: { id: string }): Promise<{ server: UserMcpServer }>;
+  removeMcpServer(options: { id: string }): Promise<{ removed: boolean }>;
+  forgetMcpToolApproval(options: { id: string; tool: string }): Promise<{ server: UserMcpServer }>;
+  mcpTools(): Promise<{ tools: UserMcpTool[]; stopped: boolean; servers: Array<{ id: string; name: string; status: McpServerStatus; error: string | null }> }>;
+  /** origin "workflow" or "teammate": always asks, with no "always allow". */
+  callMcpTool(options: { serverId: string; tool: string; arguments: Record<string, unknown>; origin?: "workflow" | "teammate" }): Promise<McpCallResult>;
+  /** The same one Stop as stopAutopilot({ reason: "stopped" }). */
+  stopMcpTools(): Promise<{ stopped: boolean }>;
+  /** Asks in a system dialog. */
+  resumeMcpTools(): Promise<{ stopped: boolean }>;
   /** The desktop app itself: version, update channel and checks, tray, shortcut, hannah:// links. */
   desktopInfo(): Promise<DesktopInfo>;
   setUpdateChannel(options: { channel: UpdateChannel }): Promise<DesktopInfo>;
@@ -159,10 +176,29 @@ export type LocalChannel = { kind: LocalChannelKind; label: string; available: b
 export type LocalMessage = { kind: LocalChannelKind; id: string; from: string; name: string; text: string };
 
 export type PermissionMode = "ask" | "risky-only";
-export type PermissionRule = { id: string; kind: "command" | "write"; match?: "exact" | "prefix"; command?: string; folderId: string; folder: string; addedAt: number; legacy?: boolean };
+/** mcp-tool: "Always Allow This Tool" from an MCP call dialog (serverId, server, tool); the others are per folder. */
+export type PermissionRule =
+  | { id: string; kind: "command" | "write"; match?: "exact" | "prefix"; command?: string; folderId: string; folder: string; addedAt: number; legacy?: boolean }
+  | { id: string; kind: "mcp-tool"; serverId: string; server: string; tool: string; addedAt: number };
 export type AutopilotLogEntry = { at: number; decision: string; by?: string; detail: string };
 export type AutopilotState = { state: "active"; id: string; task: string; folders: string[]; apps: string[]; browser: boolean; servers: string[]; startedAt: number; expiresAt: number; actions: number; asked: number; log: AutopilotLogEntry[]; stopShortcut: string };
 export type PermissionStatus = { mode: PermissionMode; modes: Record<PermissionMode, string>; rules: PermissionRule[]; autopilot: AutopilotState | null; stopShortcut: string };
+export type McpServerStatus = "off" | "not-started" | "connecting" | "connected" | "error";
+/** never: read-only, runs without asking; once: asks (unless "always allow" or an autopilot that names the server); always: asks every time; refused: never called. */
+export type McpToolAsks = "never" | "once" | "always" | "refused";
+export type UserMcpTool = { serverId: string; server: string; name: string; title: string | null; description: string; inputSchema: { type: "object"; properties?: Record<string, unknown>; required?: string[] }; readOnly: boolean; destructive: boolean; asks: McpToolAsks; alwaysAllowed?: boolean };
+export type UserMcpServer = {
+  id: string; name: string; type: "stdio" | "http"; enabled: boolean; addedAt: number;
+  command?: string; envNames?: string[]; cwd?: string | null; url?: string; headerNames?: string[];
+  status: McpServerStatus; error: string | null; tools: UserMcpTool[];
+};
+export type McpCallRecord = { at: number; server: string; tool: string; decision: string; ok: boolean };
+/** autopilotServers: the servers a running autopilot covers (policy.mjs), by name. */
+export type McpOverview = { servers: UserMcpServer[]; autopilotServers: string[]; stopped: boolean; secureStorage: boolean; recentCalls: McpCallRecord[] };
+export type McpServerInput =
+  | { type: "stdio"; name: string; command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
+  | { type: "http"; name: string; url: string; headerName?: string; token?: string };
+export type McpCallResult = { server: string; tool: string; decision: string; isError: boolean; text: string; truncated: boolean };
 
 export type UpdateChannel = "stable" | "beta";
 export type DesktopInfo = {

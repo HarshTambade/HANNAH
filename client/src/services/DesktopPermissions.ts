@@ -25,6 +25,7 @@ export function describePermissions(status: PermissionStatus, at = Date.now()): 
       autopilot.folders.length ? `folders ${autopilot.folders.join(", ")}` : "",
       autopilot.apps.length ? `apps ${autopilot.apps.join(", ")}` : "",
       autopilot.browser ? "HANNAH's browser" : "",
+      autopilot.servers?.length ? `the user's MCP servers ${autopilot.servers.join(", ")}` : "",
     ].filter(Boolean).join("; ");
     return `[Desktop permissions: autopilot is on for “${autopilot.task}” for about ${minutes} more minutes, covering ${scope || "nothing"}. Inside that scope, actions run without a dialog; anything outside it asks. ${ALWAYS_ASKS} The user can press Stop at any moment: if a tool result says it was declined or stopped, stop and tell them. When the task is done, call desktop_autopilot_finish.]`;
   }
@@ -55,7 +56,7 @@ const tools: HANNAHTool[] = [
   {
     name: "desktop_autopilot_start",
     asksUser: true,
-    description: "Ask the user to let HANNAH work on one task without a dialog at every step (autopilot). Name the task, the shared folders and the apps it needs (only those), whether HANNAH's browser is needed, and minutes (default 30). The user approves or declines in a system dialog that shows all of it. Inside that scope, file writes, commands and app actions then run without asking until the task is done, the time is up or the user presses Stop. Paying, deleting outside the folders, destructive commands, 2FA codes, CAPTCHAs, passkeys, password managers, terminals and System Settings still ask. Use it only for multi-step tasks the user asked for; never to get around a dialog they declined.",
+    description: "Ask the user to let HANNAH work on one task without a dialog at every step (autopilot). Name the task, the shared folders, the apps and the user's MCP servers it needs (only those), whether HANNAH's browser is needed, and minutes (default 30). The user approves or declines in a system dialog that shows all of it. Inside that scope, file writes, commands, app actions and the named MCP servers' ordinary tools then run without asking until the task is done, the time is up or the user presses Stop. Paying, deleting outside the folders, destructive commands, MCP tools that always ask (destructive, paying, deleting, commands, settings), 2FA codes, CAPTCHAs, passkeys, password managers, terminals and System Settings still ask. Use it only for multi-step tasks the user asked for; never to get around a dialog they declined.",
     inputSchema: {
       type: "object",
       properties: {
@@ -63,6 +64,7 @@ const tools: HANNAHTool[] = [
         folders: { type: "array", items: { type: "string" }, description: "Names of shared folders the task needs (see desktop_folders)." },
         apps: { type: "array", items: { type: "string" }, description: "Names of apps the task needs, such as “Visual Studio Code”." },
         browser: { type: "boolean", description: "Whether the task needs HANNAH's own browser." },
+        servers: { type: "array", items: { type: "string" }, description: "Names of the user's own MCP servers whose tools the task needs (Settings → Desktop access → MCP servers)." },
         minutes: { type: "number", description: "Time limit, default 30, at most 120." },
       },
       required: ["task"],
@@ -73,9 +75,10 @@ const tools: HANNAHTool[] = [
         folders: list(args.folders),
         apps: list(args.apps),
         browser: args.browser === true,
+        servers: list(args.servers),
         minutes: typeof args.minutes === "number" ? args.minutes : undefined,
       });
-      return { started: true, task: state.task, folders: state.folders, apps: state.apps, browser: state.browser, until: new Date(state.expiresAt).toISOString(), note: "Autopilot is on. Work inside this scope; anything outside it, and anything risky, still asks. Call desktop_autopilot_finish when the task is done." };
+      return { started: true, task: state.task, folders: state.folders, apps: state.apps, browser: state.browser, servers: state.servers, until: new Date(state.expiresAt).toISOString(), note: "Autopilot is on. Work inside this scope; anything outside it, and anything risky, still asks. Call desktop_autopilot_finish when the task is done." };
     },
   },
   {

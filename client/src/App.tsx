@@ -40,6 +40,7 @@ import { Account } from "./services/Account";
 import { resetSyncState, startAccountSync } from "./services/AccountSync";
 import { refreshMcpTools } from "./services/McpTools";
 import { installConnectorTools } from "./services/Connectors";
+import { installUserMcpTools } from "./services/UserMcp";
 import { startLocalChannelLoop } from "./services/LocalChannels";
 import type { Emotion, InferenceMode } from "./types";
 import NotFoundPage from "./components/NotFoundPage";
@@ -199,6 +200,8 @@ function MainApp() {
   useEffect(() => {
     if (screen !== "landing") { void refreshMcpTools(); installConnectorTools(); }
   }, [screen]);
+  // MCP servers the person added in the desktop app: started once here; Settings installs them again after a change.
+  useEffect(() => { void installUserMcpTools(); }, []);
   // iMessage and Signal replies (desktop app, only while a channel is on).
   useEffect(() => startLocalChannelLoop(), []);
   useEffect(() => startSiriVoiceLaunch(), []);

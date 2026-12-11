@@ -106,6 +106,13 @@ export function selectToolsForRequest(tools: HANNAHTool[], request: string, { pr
     const connector = /^mcp_c_([a-z0-9]+)_/.exec(tool.name)?.[1];
     if (connector && connector.length > 2 && words.includes(connector)) wanted.add(tool.name);
   }
+  // Likewise an MCP server the person added in the desktop app (mcp_my_<server>_<tool>, the server's id letters and
+  // digits only, so "home assistant" finds "homeassistant"), or any of them when the request says "MCP".
+  const squashed = words.replace(/[^a-z0-9]/g, "");
+  for (const tool of tools) {
+    const server = /^mcp_my_([a-z0-9]+)_/.exec(tool.name)?.[1];
+    if (server && ((server.length > 2 && squashed.includes(server)) || /\bmcp\b/.test(words))) wanted.add(tool.name);
+  }
   if (wanted.size === requiredCount && tools.length <= limit) return tools;
   for (const tool of preferred) wanted.add(tool.name);
   for (const name of CORE_TOOLS) wanted.add(name);

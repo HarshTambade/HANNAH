@@ -414,10 +414,12 @@ let wakeListening = false;
 const screenControls = () => (globalThis as Record<string, unknown>).__hannahDesktopTools as ScreenControls | undefined;
 // Stops computer control at once, from anywhere (plugins/desktop-tools/electron/dist/plugin.mjs shows it in the consent dialog).
 const STOP_CONTROL_SHORTCUT = isMac ? "Control+Option+Shift+Escape" : "Ctrl+Alt+Shift+Escape";
-/** The emergency stop: autopilot first (so nothing more runs without asking), then control. */
+/**
+ * The emergency stop is the one Stop (plugins/desktop-tools/electron/dist/core.mjs): autopilot ends first
+ * (so nothing more runs without asking), MCP calls in flight are cancelled, and computer control stops.
+ */
 function stopEverything() {
   void screenControls()?.stopAutopilot({ reason: "emergency-stop" });
-  void screenControls()?.stopControl({ emergency: true });
 }
 
 /** While HANNAH may look at the screen or control apps, the tray says so and offers Pause and Stop. */

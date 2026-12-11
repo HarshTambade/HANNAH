@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FolderLock, FolderOpen, FolderPlus, Trash2 } from "lucide-react";
 import { AppsSection, BrowserSection, ScreenSection, StartupSection } from "./DesktopControlSections";
 import { PermissionsSection } from "./DesktopPermissionsSection";
+import { UserMcpSection } from "./UserMcpSection";
 import { hannahDesktop, type DesktopActivity, type FolderAccess, type SharedFolder } from "../services/DesktopFiles";
 
 const activityLabel: Record<string, string> = {
@@ -54,6 +55,16 @@ const activityLabel: Record<string, string> = {
   "autopilot-started": "Started autopilot",
   "autopilot-declined": "You declined autopilot",
   "autopilot-ended": "Autopilot ended",
+  "mcp-added": "Added an MCP server",
+  "mcp-removed": "Removed an MCP server",
+  "mcp-on": "Turned on an MCP server",
+  "mcp-off": "Turned off an MCP server",
+  "mcp-connected": "Connected to an MCP server",
+  "mcp-call": "Used an MCP tool",
+  "mcp-declined": "You declined an MCP tool",
+  "mcp-refused": "HANNAH refused an MCP tool (verification code or CAPTCHA)",
+  "mcp-stopped": "Stopped MCP tools",
+  "mcp-resumed": "Turned MCP tools back on",
 };
 
 /**
@@ -173,6 +184,7 @@ export default function DesktopAccessPanel() {
       <BrowserSection />
       <AppsSection />
       <StartupSection folders={folders} />
+      <UserMcpSection />
 
       {activity.length > 0 && (
         <details className="rounded-xl border border-slate-200 bg-white px-4 py-3">

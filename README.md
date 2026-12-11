@@ -803,6 +803,7 @@ For fully offline use, pick the **WebLLM Local** or **On-device AI** inference m
 | `search_memories` | — | Searches the facts you asked HANNAH to remember. |
 | `save_memory` | ✅ | Saves one fact you asked her to remember. |
 | `mcp_<server>_<tool>` | ✅ | Tools from outside MCP servers the operator connected (operator sessions only). Every call needs approval. |
+| `mcp_my_<server>_<tool>` | Depends | Tools from MCP servers you added in the desktop app. Read-only tools run; others ask in a system dialog; see [MCP integration](#mcp-integration). |
 
 The Guardian reviews **every** tool, including the ones that need no approval. Memory writes and deletions and saved-credential removal also need approval. Shell execution, arbitrary file-system access and notification reading are not available.
 
@@ -1339,6 +1340,14 @@ The MCP server exposes no shell, file, messaging or computer-control tools. See 
 
 **HANNAH as an MCP client.** List outside Streamable HTTP servers in `HANNAH_MCP_SERVERS` and their tools become available in chat for sessions with the operator token. Each call goes through the Guardian and an approval card that shows the server, tool and arguments, because HANNAH can't know what an outside tool changes. URLs must be https, or http on localhost. [`server/mcp-client.js`](./server/mcp-client.js) is tested against HANNAH's own MCP server.
 
+**Your own MCP servers (desktop app).** As in Claude Code or Claude Desktop, you can add MCP servers yourself in **Settings → Desktop access → MCP servers**, or paste a Claude-Desktop-style `mcpServers` JSON to import them. Their tools reach HANNAH as `mcp_my_<server>_<tool>`. The rules live in Electron's main process ([`client/plugins/desktop-tools/electron/dist/mcp.mjs`](./client/plugins/desktop-tools/electron/dist/mcp.mjs)), using the official `@modelcontextprotocol/sdk` client:
+
+- **Local (stdio) servers** run on your computer as you, started by the desktop app (never by HANNAH's server), without a shell. Adding one shows the exact command line in a system dialog first. **Remote servers** use Streamable HTTP: https, or http on localhost, with an optional header token.
+- **Secrets:** tokens and environment variables are sealed with Electron `safeStorage` (the system keychain) and never written in the clear, shown in Settings or written to the activity list. Without secure storage they aren't stored at all.
+- **Calls** are decided by the same permission policy as every desktop action ([`policy.mjs`](./client/plugins/desktop-tools/electron/dist/policy.mjs)): tools their server marks `readOnlyHint` run without asking. Others ask in a system dialog (**Allow once**, **Always allow this tool**, **Don't allow**), in both permission modes, and run without asking only under a [session autopilot](#permission-modes-and-autopilot) whose dialog lists their server under **MCP tools**. There's no separate MCP autopilot. Tools marked `destructiveHint` ask every time, autopilot included.
+- **Always asks, in every mode and whatever the hints say:** tools that pay or buy, delete, overwrite files, run commands, or touch system settings, security or a password manager, and calls whose arguments press a pay button or delete. Tools for CAPTCHAs, passkeys and verification codes are never called; HANNAH hands them back to you.
+- **Your record and stop:** every call (server, tool and decision, never the arguments) is listed in Settings. The one **Stop** (there, the autopilot banner, the HANNAH menu or the emergency-stop shortcut) ends autopilot, cancels MCP calls in flight, stops computer control and refuses new MCP calls until you turn them back on, which asks in a system dialog. Status and start-up errors (with the server's output, secrets blanked out) show next to each server.
+
 **Agent2Agent (A2A).** `GET /.well-known/agent-card.json` serves HANNAH's agent card, and `POST /api/a2a` accepts JSON-RPC `message/send` with text parts. Remote agents get conversation only, with no device tools, memories or account data. They use the same credentials as the API.
 
 ---
@@ -1395,14 +1404,16 @@ The desktop app can do three more things, also from **Settings → Desktop acces
 - **Ask every time** (the default): every write, command, app action and send asks in a native dialog. Rules you saved still apply.
 - **Ask for risky only:** reading shared files, looking at the screen and browsing in HANNAH's browser don't ask. Writes, commands, app actions and sends ask unless one of your rules allows them.
 - **Rules:** always allow an exact command (`git status`), a prefix (`npm test*` matches `npm test -- --watch`, not `npm testify`), or writing files, each scoped to one shared folder. Adding a rule and switching to the looser mode ask in a native dialog.
-- **Session autopilot, per task:** ask HANNAH to do something "without asking". She asks once, in a native dialog that names the task, the folders, the apps, whether her browser is used, and the time limit (30 minutes by default). Inside that scope, writes, commands and app actions then run without asking.
+- **Session autopilot, per task:** ask HANNAH to do something "without asking". She asks once, in a native dialog that names the task, the folders, the apps, whether her browser is used, the MCP servers you added (under **MCP tools**), and the time limit (30 minutes by default). Inside that scope, writes, commands, app actions and those servers' ordinary MCP tools then run without asking. It's the only autopilot: MCP tools have none of their own.
   - **It ends** when the task finishes, the time is up, you press **Stop**, the screen locks, the computer sleeps or HANNAH quits. It's never saved across restarts.
   - **Indicator:** the menu bar or tray shows **Autopilot** with **Stop Autopilot Now**. A banner in HANNAH's window shows the task, the time left, **Stop** and a live log of every action. **Control+Option+Shift+Escape** stops it from anywhere, before the next action.
+  - **One Stop:** every Stop (the banner, the MCP section, **Stop Autopilot Now**, **Stop Controlling Now** and the shortcut) ends autopilot, cancels MCP calls in flight and stops computer control together. MCP tools then stay off until you turn them back on in a native dialog.
 - **Always asks, in every mode and on autopilot:**
   - paying and buying;
   - deleting or overwriting outside a shared folder;
   - destructive commands: `rm -rf`, `sudo`, `git push --force`, `curl | sh`, disk tools, and commands that reach other apps or settings (`osascript`, `open`, `defaults`) or another repository (`git -C ../other`, `git -c`);
   - terminals, System Settings and security panels;
+  - MCP tools their server marks `destructiveHint`, and MCP tools that pay, delete, overwrite, run commands or reach settings or a password manager;
   - anything a workflow or teammate sends.
 - **Never done:** 2FA codes, CAPTCHAs and passkeys are handed back to you, and password managers and HANNAH's own dialogs are never touched.
 - **Record:** every decision goes into Recent activity, with secrets in commands hidden.
@@ -1684,7 +1695,7 @@ curl -s http://localhost:3001/api/chat \
 │   ├── android/ · ios/         # Checked-in native projects
 │   ├── native/macos-control/   # Swift helper: Accessibility API + mouse and keyboard (computer control)
 │   ├── plugins/desktop-tools/  # Desktop rules in Electron's main process: files, commands, sandbox,
-│   │                           #   screen, apps, browser, computer control, iMessage and Signal
+│   │                           #   screen, apps, browser, computer control, iMessage and Signal, your MCP servers
 │   ├── scripts/                # Avatar compression, native patches, size checks, macOS control build and check
 │   └── playwright.config.ts
 ├── cli/                        # `hannah` command-line tool

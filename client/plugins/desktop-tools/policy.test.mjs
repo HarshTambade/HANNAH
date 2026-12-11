@@ -110,13 +110,18 @@ test("decide: ask every time is the default; risky-only frees looking, not chang
   const folder = { folderId: "f1" };
   assert.equal(await policy.decide({ kind: "read", scope: folder }), "ask");
   assert.equal(await policy.decide({ kind: "write", scope: folder }), "ask");
+  assert.equal(await policy.decide({ kind: "read", scope: { server: "github", serverId: "github", tool: "list_issues" } }), "allow", "readOnlyHint runs without asking in every mode");
+  assert.equal(await policy.decide({ kind: "mcp", scope: { server: "github", serverId: "github", tool: "create_issue" } }), "ask");
   assert.equal(await policy.decide({ kind: "write", risk: "never", scope: folder }), "deny");
   store.permissions = { mode: "risky-only" };
   for (const kind of ["read", "observe", "navigate"]) assert.equal(await policy.decide({ kind, scope: folder }), "allow", kind);
   for (const kind of ["write", "command", "control", "send", "open-app", "grant"]) assert.equal(await policy.decide({ kind, scope: folder, detail: { command: "npm test" } }), "ask", kind);
   assert.equal(await policy.decide({ kind: "navigate", risk: "high", scope: { browser: true } }), "ask", "a local-network page still asks");
   assert.equal(await policy.decide({ kind: "navigate", scope: { remote: true } }), "ask", "a workflow's page still asks");
-  assert.equal(await policy.decide({ kind: "read", scope: { server: "github" } }), "ask", "MCP servers aren't covered by risky-only");
+  // MCP tools (mcp.mjs): a read-only tool runs like reading a shared folder; an ordinary one asks in both modes.
+  assert.equal(await policy.decide({ kind: "read", scope: { server: "github", serverId: "github", tool: "list_issues" } }), "allow", "readOnlyHint runs without asking");
+  assert.equal(await policy.decide({ kind: "mcp", scope: { server: "github", serverId: "github", tool: "create_issue" } }), "ask", "risky-only doesn't free an ordinary MCP tool");
+  assert.equal(await policy.decide({ kind: "read", scope: { server: "github", remote: true } }), "ask", "a workflow's read-only MCP call still asks");
   assert.equal(await policy.decide({ kind: "unknown-kind" }), "ask", "an unknown kind is treated as a grant");
 });
 
@@ -422,4 +427,45 @@ test("through control: on autopilot, a teammate's control session still asks to 
   assert.equal(dialogs.length, before + 2, "pressing Send in a granted app still asks for a teammate");
   await tools.stopControl({});
   await policy.stopAutopilot({});
+});
+
+test("MCP tools map onto the policy: always-allow is a rule for one tool; autopilot covers a server only if its scope names it; high risk asks; never is refused", async () => {
+  const { policy, dialogs } = policyWith();
+  const create = { kind: "mcp", scope: { server: "GitHub", serverId: "github", tool: "create_issue" }, detail: { summary: "Use create_issue from GitHub" } };
+  await policy.allowMcpTool({ serverId: "github", server: "GitHub", tool: "create_issue" });
+  assert.equal(await policy.decide(create), "allow");
+  assert.equal(await policy.decide({ ...create, scope: { ...create.scope, tool: "close_issue" } }), "ask", "the rule is for that one tool");
+  assert.equal(await policy.decide({ ...create, scope: { ...create.scope, remote: true } }), "ask", "a workflow's call never runs on an earlier yes");
+  assert.equal(await policy.decide({ ...create, risk: "high" }), "ask", "a tool that always asks ignores the rule");
+  assert.deepEqual(await policy.mcpToolRules(), [{ serverId: "github", tool: "create_issue" }]);
+  const rule = (await policy.permissionStatus()).rules.find((item) => item.kind === "mcp-tool");
+  assert.equal(rule.server, "GitHub");
+  await policy.removePermissionRule({ id: rule.id });
+  assert.equal(await policy.decide(create), "ask", "removed in Settings: asks again");
+
+  const folders = [{ id: "f1", name: "project", access: "read-write" }];
+  await policy.startAutopilot({ task: "Triage issues", folders });
+  assert.doesNotMatch(dialogs.at(-1).detail, /MCP tools: GitHub/);
+  assert.equal(await policy.decide(create), "ask", "autopilot without the server in its scope");
+  await policy.stopAutopilot({ reason: "finished" });
+  await policy.startAutopilot({ task: "Triage issues", servers: ["GitHub"] });
+  assert.match(dialogs.at(-1).detail, /MCP tools: GitHub/);
+  assert.match(dialogs.at(-1).detail, /MCP tools their server marks destructive/);
+  assert.equal(await policy.decide(create), "allow", "the server is in autopilot's scope");
+  assert.equal(await policy.decide({ ...create, scope: { ...create.scope, server: "Linear", serverId: "linear" } }), "ask", "another server");
+  assert.equal(await policy.decide({ ...create, risk: "high", detail: { why: "its server marks it destructive" } }), "ask", "destructiveHint asks on autopilot");
+  assert.equal(await policy.decide({ ...create, risk: "never" }), "deny", "CAPTCHAs and codes are never called");
+  assert.equal(await policy.decide({ ...create, scope: { ...create.scope, remote: true } }), "ask", "a workflow's call asks on autopilot");
+  assert.deepEqual(await policy.confirmDetailed(create, { title: "t", message: "m", detail: "d", buttons: ["Allow Once", "Don't Allow"] }), { choice: 0, by: "autopilot" });
+});
+
+test("Stop while the autopilot dialog is open: autopilot stays off", async () => {
+  const store = { folders: [], allowedCommands: [] };
+  const policy = createPolicy({
+    load: async () => store, save: async () => undefined, record: async () => undefined,
+    // The person presses Stop (or the emergency shortcut) while the dialog is still up, then "Allow".
+    confirm: async () => { await policy.stopAutopilot({ reason: "emergency-stop" }); return 0; },
+  });
+  await assert.rejects(policy.startAutopilot({ task: "Fix the tests", folders: [{ id: "f1", name: "project", access: "read-write" }] }), { code: "STOPPED" });
+  assert.equal(policy.autopilot(), null);
 });

@@ -57,7 +57,7 @@ export function PermissionsSection({ folders }: { folders: SharedFolder[] }) {
         ))}
       </fieldset>
       <p className="mt-2 text-xs leading-5 text-slate-600">
-        Session autopilot is per task: ask HANNAH to take care of something “without asking”, and she asks you once, in a system dialog that shows the task, the folders, the apps and the time limit (30 minutes unless you agree to another). Paying, deleting outside the shared folders, destructive commands (rm -rf, sudo, git push --force, curl | sh, disk tools), 2FA codes, CAPTCHAs, passkeys, password managers and System Settings always ask, in every mode. Autopilot ends when the task is done, the time is up, you press Stop or {status.stopShortcut}, the screen locks, the computer sleeps or HANNAH quits.
+        Session autopilot is per task: ask HANNAH to take care of something “without asking”, and she asks you once, in a system dialog that shows the task, the folders, the apps, the MCP servers and the time limit (30 minutes unless you agree to another). Paying, deleting outside the shared folders, destructive commands (rm -rf, sudo, git push --force, curl | sh, disk tools), MCP tools that always ask, 2FA codes, CAPTCHAs, passkeys, password managers and System Settings always ask, in every mode. Autopilot ends when the task is done, the time is up, you press Stop or {status.stopShortcut}, the screen locks, the computer sleeps or HANNAH quits.
       </p>
 
       <h4 className="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Always allowed</h4>
@@ -68,12 +68,16 @@ export function PermissionsSection({ folders }: { folders: SharedFolder[] }) {
           {status.rules.map((rule) => (
             <li key={rule.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2">
               <span className="min-w-0 truncate text-xs text-slate-800">
-                {rule.kind === "command"
-                  ? <><Terminal size={12} className="mr-1.5 inline" /><span className="font-mono">{rule.command}{rule.match === "prefix" ? "*" : ""}</span></>
-                  : "Write files"}
-                <span className="text-slate-500"> in {rule.folder}</span>
+                {rule.kind === "mcp-tool"
+                  ? <><span className="font-mono">{rule.tool}</span><span className="text-slate-500"> from the MCP server {rule.server}</span></>
+                  : <>
+                    {rule.kind === "command"
+                      ? <><Terminal size={12} className="mr-1.5 inline" /><span className="font-mono">{rule.command}{rule.match === "prefix" ? "*" : ""}</span></>
+                      : "Write files"}
+                    <span className="text-slate-500"> in {rule.folder}</span>
+                  </>}
               </span>
-              <button type="button" className="btn-ghost text-rose-700" disabled={busy} onClick={() => void act(() => hannahDesktop().removePermissionRule({ id: rule.id }))} aria-label={`Remove the rule for ${rule.command ?? "writing files"} in ${rule.folder}`}><Trash2 size={14} /></button>
+              <button type="button" className="btn-ghost text-rose-700" disabled={busy} onClick={() => void act(() => hannahDesktop().removePermissionRule({ id: rule.id }))} aria-label={rule.kind === "mcp-tool" ? `Remove the rule for ${rule.tool} from ${rule.server}` : `Remove the rule for ${rule.command ?? "writing files"} in ${rule.folder}`}><Trash2 size={14} /></button>
             </li>
           ))}
         </ul>

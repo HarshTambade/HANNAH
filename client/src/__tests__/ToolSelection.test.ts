@@ -20,6 +20,15 @@ describe("web search and connectors", () => {
     expect(pickWeb("call Aman and remind me tomorrow")).toContain("web_search");
   });
 
+  it("brings the tools of an MCP server added in the desktop app when the request names it, or says MCP", () => {
+    const mine = [...web, ...["mcp_my_homeassistant_turn_on", "mcp_my_homeassistant_list_lights", "mcp_my_github_create_issue"].map((name) => ({ name, description: name, inputSchema: { type: "object", properties: {} }, execute: async () => null }) as HANNAHTool)];
+    const pickMine = (request: string) => selectToolsForRequest(mine, request).map((tool) => tool.name);
+    const lights = pickMine("use Home Assistant to turn on the kitchen lights and remind me tomorrow");
+    expect(lights).toEqual(expect.arrayContaining(["mcp_my_homeassistant_turn_on", "mcp_my_homeassistant_list_lights"]));
+    expect(lights).not.toContain("mcp_my_github_create_issue");
+    expect(pickMine("which MCP tools do you have? remind me tomorrow")).toEqual(expect.arrayContaining(["mcp_my_github_create_issue", "mcp_my_homeassistant_turn_on"]));
+  });
+
   it("brings a connector's tools when the request names it", () => {
     const picked = pickWeb("create an issue in Linear for the login bug and remind me tomorrow");
     expect(picked).toEqual(expect.arrayContaining(["mcp_c_linear_create_issue", "mcp_c_linear_list_issues"]));

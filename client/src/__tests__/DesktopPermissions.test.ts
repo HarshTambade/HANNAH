@@ -29,6 +29,8 @@ describe("desktop permissions for the model", () => {
     const note = describePermissions({ ...base, autopilot: { state: "active", id: "a", task: "Fix the tests", folders: ["app"], apps: ["Visual Studio Code"], browser: false, servers: [], startedAt: now, expiresAt: now + 20 * 60_000, actions: 0, asked: 0, log: [], stopShortcut: "x" } }, now);
     expect(note).toMatch(/autopilot is on for “Fix the tests” for about 20 more minutes, covering folders app; apps Visual Studio Code/);
     expect(note).toMatch(/desktop_autopilot_finish/);
+    const withServer = describePermissions({ ...base, autopilot: { state: "active", id: "a", task: "Triage", folders: [], apps: [], browser: false, servers: ["GitHub"], startedAt: now, expiresAt: now + 60_000, actions: 0, asked: 0, log: [], stopShortcut: "x" } }, now);
+    expect(withServer).toMatch(/the user's MCP servers GitHub/);
     // An autopilot past its time isn't described as on.
     expect(describePermissions({ ...base, autopilot: { state: "active", id: "a", task: "Old", folders: [], apps: [], browser: true, servers: [], startedAt: 0, expiresAt: now - 1, actions: 0, asked: 0, log: [], stopShortcut: "x" } }, now)).toMatch(/Ask every time/);
   });
@@ -52,7 +54,10 @@ describe("desktop permissions for the model", () => {
     const stopAutopilot = vi.fn(async () => ({ stopped: true, autopilot: null }));
     Object.assign(state.plugin, { startAutopilot, stopAutopilot });
     const started = await tools[0].execute({ task: "Fix the tests", folders: ["app"], apps: "Visual Studio Code, Terminal", minutes: 45 }) as { started: boolean; apps: string[] };
-    expect(startAutopilot).toHaveBeenCalledWith({ task: "Fix the tests", folders: ["app"], apps: ["Visual Studio Code", "Terminal"], browser: false, minutes: 45 });
+    expect(startAutopilot).toHaveBeenCalledWith({ task: "Fix the tests", folders: ["app"], apps: ["Visual Studio Code", "Terminal"], browser: false, servers: [], minutes: 45 });
+    // The user's MCP servers are part of the one autopilot's scope only when the model names them.
+    await tools[0].execute({ task: "Triage issues", servers: ["GitHub"] });
+    expect(startAutopilot).toHaveBeenLastCalledWith({ task: "Triage issues", folders: [], apps: [], browser: false, servers: ["GitHub"], minutes: undefined });
     expect(started.started).toBe(true);
     await tools[1].execute({});
     expect(stopAutopilot).toHaveBeenCalledWith({ reason: "finished" });

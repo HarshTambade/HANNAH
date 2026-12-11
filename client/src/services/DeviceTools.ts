@@ -355,9 +355,13 @@ function safeDocumentPath(value: unknown, allowRoot = false) {
 let externalTools: HANNAHTool[] = [];
 
 const externalBySource = new Map<string, HANNAHTool[]>();
-/** Outside tools by source ("mcp": the operator's MCP servers, "connectors": the person's own connectors). Each always needs approval. */
+/**
+ * Outside tools by source ("mcp": the operator's MCP servers, "connectors": the person's own connectors,
+ * "desktop-mcp": MCP servers added in the desktop app). Each needs approval: HANNAH's card, or, for
+ * desktop-mcp tools (asksUser), the desktop app's main process, which decides and shows system dialogs (UserMcp.ts).
+ */
 export function setExternalTools(tools: HANNAHTool[], source = "mcp") {
-  externalBySource.set(source, tools.filter((tool) => tool.requiresApproval && tool.sensitive));
+  externalBySource.set(source, tools.filter((tool) => (tool.requiresApproval && tool.sensitive) || (source === "desktop-mcp" && tool.asksUser)));
   externalTools = [...externalBySource.values()].flat();
 }
 
