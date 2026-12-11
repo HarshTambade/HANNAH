@@ -10,6 +10,9 @@ const server = vi.hoisted(() => ({
   sent: [] as unknown[],
   syncOk: true,
   syncs: 0,
+  syncArgs: [] as unknown[],
+  /** Device ids another signed-in device of the account holds. */
+  heldIds: new Set<string>(),
 }));
 
 vi.mock("../services/Account", () => {
@@ -24,11 +27,12 @@ vi.mock("../services/Account", () => {
       server.calls.push({ path, init });
       const body = init.body ? JSON.parse(String(init.body)) : {};
       if (path.startsWith("/api/account/devices/") && init.method === "PUT") {
+        if (server.heldIds.has(decodeURIComponent(path.split("/").pop()!))) throw new AccountError("Another signed-in device already uses this id.", 409, "device-id-in-use");
         server.registered = true;
         return { device: { id: path.split("/").pop(), name: "Harsh's Mac (Chrome)", kind: body.kind, platform: "web", appVersion: "1", capabilities: body.capabilities, signedIn: true, online: true, lastSeenAt: Date.now(), createdAt: Date.now(), current: true } };
       }
       if (path === "/api/account/devices") return { devices: server.devices };
-      if (path.startsWith("/api/account/requests") && !server.registered) throw new AccountError("Register this device with your account first.", 409, "device-unregistered");
+      if (path.startsWith("/api/account/requests") && (!server.registered || server.heldIds.has(body.deviceId ?? new URL(path, "http://x").searchParams.get("deviceId")))) throw new AccountError("Register this device with your account first.", 409, "device-unregistered");
       if (path === "/api/account/requests" && init.method === "POST") {
         const request = { id: body.id, type: body.type, title: body.title || body.payload.instruction, detail: body.type, status: "pending", from: { id: body.deviceId, name: "Harsh's Mac" }, target: body.target, payload: { type: body.type, ...body.payload }, result: null, claimedBy: null, createdAt: Date.now(), updatedAt: Date.now(), expiresAt: Date.now() + 600_000 };
         server.requests.set(body.id, request);
@@ -49,8 +53,9 @@ vi.mock("../services/api", () => ({
   getAccountHint: () => (server.signedIn ? { email: "harsh@example.com", displayName: "Harsh Tambade" } : null),
 }));
 vi.mock("../services/AccountSync", () => ({
-  syncNow: vi.fn(async () => {
+  syncNow: vi.fn(async (options?: unknown) => {
     server.syncs += 1;
+    server.syncArgs.push(options);
     return { at: Date.now(), ok: server.syncOk, message: server.syncOk ? "Synced" : "Couldn't reach the HANNAH server." };
   }),
 }));
@@ -78,6 +83,8 @@ beforeEach(() => {
   server.sent = [];
   server.syncOk = true;
   server.syncs = 0;
+  server.syncArgs = [];
+  server.heldIds = new Set();
   Continuity.reset();
   MyDevices.reset();
 });
@@ -119,6 +126,8 @@ describe("requests between devices", () => {
     const messages = [{ id: "m1", role: "user" as const, content: "Plan Lisbon" }, { id: "m2", role: "assistant" as const, content: "Here's a plan" }, { role: "system" as const, content: "Searching…" }];
     const { request } = await Continuity.handoffChat(phone.id, { chatId: "chat-1", projectId: null, messages, title: "Plan Lisbon" });
     expect(server.syncs).toBe(1);
+    // Not a run already going, which may have read the chat before its last message.
+    expect(server.syncArgs).toEqual([{ fresh: true }]);
     expect(request.payload).toMatchObject({ type: "handoff", view: "chat", chatId: "chat-1", lastMessageId: "m2" });
     const post = server.calls.find((call) => call.path === "/api/account/requests")!;
     expect(JSON.parse(String(post.init.body)).target).toEqual({ deviceId: phone.id });
@@ -131,6 +140,19 @@ describe("requests between devices", () => {
     server.registered = false;
     await Continuity.sendToDevice(phone.id, { kind: "link", url: "https://example.com" });
     expect(server.calls.map((call) => call.init.method ?? "GET")).toEqual(["POST", "PUT", "POST"]);
+  });
+
+  it("takes a new id when another signed-in device holds this one, and retries with it", async () => {
+    const old = MyDevices.thisId();
+    server.heldIds.add(old);
+    server.registered = false;
+    await Continuity.sendToDevice(phone.id, { kind: "text", text: "Door code 4512" });
+    const fresh = MyDevices.thisId();
+    expect(fresh).not.toBe(old);
+    const puts = server.calls.filter((call) => call.init.method === "PUT").map((call) => call.path.split("/").pop());
+    expect(puts).toEqual([old, fresh]);
+    const posts = server.calls.filter((call) => call.path === "/api/account/requests").map((call) => JSON.parse(String(call.init.body)).deviceId);
+    expect(posts).toEqual([old, fresh]);
   });
 
   it("posts a watched request's outcome to the chat once, and nothing for others", async () => {
@@ -215,6 +237,53 @@ describe("the device_request tool", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("doesn't post an outcome to the chat while the tool is still waiting to report it itself", async () => {
+    server.devices = [phone];
+    await MyDevices.refresh();
+    const [tool] = getContinuityTools();
+    const posted: string[] = [];
+    Continuity.attachChat((message) => posted.push(message.content));
+    vi.useFakeTimers();
+    try {
+      const pending = tool.execute({ instruction: "Call Mum", capability: "phone_call" });
+      await vi.advanceTimersByTimeAsync(0);
+      const id = [...server.requests.keys()][0];
+      const done = { ...server.requests.get(id)!, status: "done", claimedBy: { id: phone.id, name: "Pixel 9" }, result: { detail: "Called." } };
+      server.requests.set(id, done);
+      // The background poll sees the outcome before the tool's next look.
+      server.sent = [done];
+      await Continuity.refresh();
+      expect(posted).toEqual([]);
+      await vi.advanceTimersByTimeAsync(2_100);
+      expect(await pending).toMatchObject({ status: "done" });
+      await Continuity.refresh();
+      expect(posted).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("posts the outcome to the chat when it arrives after the tool stopped waiting", async () => {
+    server.devices = [phone];
+    await MyDevices.refresh();
+    const [tool] = getContinuityTools();
+    const posted: string[] = [];
+    Continuity.attachChat((message) => posted.push(message.content));
+    vi.useFakeTimers();
+    try {
+      const pending = tool.execute({ instruction: "Call Mum", capability: "phone_call" });
+      await vi.advanceTimersByTimeAsync(26_000);
+      expect(await pending).toMatchObject({ status: "pending" });
+    } finally {
+      vi.useRealTimers();
+    }
+    const id = [...server.requests.keys()][0];
+    server.sent = [{ ...server.requests.get(id)!, status: "done", claimedBy: { id: phone.id, name: "Pixel 9" }, result: { detail: "Called." } }];
+    await Continuity.refresh();
+    await Continuity.refresh();
+    expect(posted).toEqual(["From Pixel 9, about “Call Mum”:\n\nCalled."]);
   });
 
   it("says it's waiting, not done, when the other device hasn't answered", async () => {

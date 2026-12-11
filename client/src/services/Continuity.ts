@@ -72,8 +72,13 @@ function storage() {
   }
 }
 
-/** Requests this device asked for whose outcome should land in its chat, by id. */
-function watched(): Record<string, { title: string; at: number }> {
+/**
+ * Requests this device asked for whose outcome should land in its chat, by id.
+ * `heldUntil`: the tool is still waiting for it and reports it itself, so the
+ * chat doesn't get the same outcome twice; after that time it's delivered here.
+ */
+type Watch = { title: string; at: number; heldUntil?: number };
+function watched(): Record<string, Watch> {
   try {
     const value = JSON.parse(storage()?.getItem(WATCH_KEY) || "{}");
     return value && typeof value === "object" ? value : {};
@@ -82,7 +87,7 @@ function watched(): Record<string, { title: string; at: number }> {
   }
 }
 
-function setWatched(value: Record<string, { title: string; at: number }>) {
+function setWatched(value: Record<string, Watch>) {
   // Keep a day's worth; a request can't outlive that.
   const fresh = Object.fromEntries(Object.entries(value).filter(([, item]) => Date.now() - item.at < 24 * 60 * 60_000).slice(-50));
   try {
@@ -95,13 +100,15 @@ function setWatched(value: Record<string, { title: string; at: number }>) {
 const deviceBody = () => ({ deviceId: DeviceTasks.device().id });
 
 /** Calls the requests API, registering this device first when the server doesn't know it with this session. */
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function call<T>(path: string | (() => string), init: RequestInit | (() => RequestInit) = {}): Promise<T> {
+  // Built again for the retry: registering can give this install a new id (MyDevices.register).
+  const send = () => accountRequest<T>(typeof path === "function" ? path() : path, typeof init === "function" ? init() : init);
   try {
-    return await accountRequest<T>(path, init);
+    return await send();
   } catch (error) {
     if (!needsRegistration(error)) throw error;
     if (!await MyDevices.register()) throw error;
-    return accountRequest<T>(path, init);
+    return send();
   }
 }
 
@@ -136,7 +143,8 @@ function deliverFinished(requests: DeviceRequest[]) {
   const watching = watched();
   let changed = false;
   for (const request of requests) {
-    if (!watching[request.id] || !FINAL.includes(request.status)) continue;
+    const watch = watching[request.id];
+    if (!watch || !FINAL.includes(request.status) || (watch.heldUntil ?? 0) > Date.now()) continue;
     delete watching[request.id];
     changed = true;
     postToChat(describeResult(request));
@@ -167,7 +175,7 @@ export const Continuity = {
       return;
     }
     try {
-      const result = await call<{ incoming: DeviceRequest[]; running: DeviceRequest[]; sent: DeviceRequest[] }>(`/api/account/requests?deviceId=${encodeURIComponent(DeviceTasks.device().id)}`);
+      const result = await call<{ incoming: DeviceRequest[]; running: DeviceRequest[]; sent: DeviceRequest[] }>(() => `/api/account/requests?deviceId=${encodeURIComponent(DeviceTasks.device().id)}`);
       incoming = Array.isArray(result.incoming) ? result.incoming : [];
       running = Array.isArray(result.running) ? result.running : [];
       sent = Array.isArray(result.sent) ? result.sent : [];
@@ -180,13 +188,13 @@ export const Continuity = {
   },
 
   /** Send a request. Throws with the server's reason (no device can do it, the device is signed out…). */
-  async send(input: { type: RequestType; target: { deviceId?: string; capability?: Capability }; title?: string; payload: Record<string, unknown>; expiresInMs?: number; watch?: boolean }) {
+  async send(input: { type: RequestType; target: { deviceId?: string; capability?: Capability }; title?: string; payload: Record<string, unknown>; expiresInMs?: number; watch?: boolean; holdMs?: number }) {
     const id = newId();
-    const result = await call<{ request: DeviceRequest; candidates: Candidate[] }>("/api/account/requests", {
+    const result = await call<{ request: DeviceRequest; candidates: Candidate[] }>("/api/account/requests", () => ({
       method: "POST",
       body: JSON.stringify({ ...deviceBody(), id, type: input.type, target: input.target, title: input.title, payload: input.payload, expiresInMs: input.expiresInMs }),
-    });
-    if (input.watch) setWatched({ ...watched(), [result.request.id]: { title: result.request.title, at: Date.now() } });
+    }));
+    if (input.watch) setWatched({ ...watched(), [result.request.id]: { title: result.request.title, at: Date.now(), ...(input.holdMs ? { heldUntil: Date.now() + input.holdMs } : {}) } });
     sent = [result.request, ...sent.filter((item) => item.id !== result.request.id)];
     publish();
     return result;
@@ -197,7 +205,8 @@ export const Continuity = {
    * device has every message; it then opens at the last one.
    */
   async handoffChat(deviceId: string, chat: { chatId: string; projectId: string | null; messages: ChatMessage[]; title: string; researchId?: string | null }) {
-    const sync = await syncNow();
+    // A run already going may have started before the newest message was saved.
+    const sync = await syncNow({ fresh: true });
     if (!sync.ok) throw new Error(`This chat couldn't sync first (${sync.message}). Try again in a moment.`);
     const last = [...chat.messages].reverse().find((message) => message.id && message.role !== "system");
     const view = chat.researchId ? "research" : "chat";
@@ -217,7 +226,7 @@ export const Continuity = {
   /** Take a request here. For a handoff or something sent, that's opening it; for an action, starting it. */
   async claim(id: string) {
     try {
-      const { request } = await call<{ request: DeviceRequest }>(`/api/account/requests/${encodeURIComponent(id)}/claim`, { method: "POST", body: JSON.stringify(deviceBody()) });
+      const { request } = await call<{ request: DeviceRequest }>(`/api/account/requests/${encodeURIComponent(id)}/claim`, () => ({ method: "POST", body: JSON.stringify(deviceBody()) }));
       return request;
     } finally {
       void Continuity.refresh();
@@ -226,7 +235,7 @@ export const Continuity = {
 
   async decline(id: string, reason = "") {
     try {
-      await call(`/api/account/requests/${encodeURIComponent(id)}/decline`, { method: "POST", body: JSON.stringify({ ...deviceBody(), reason }) });
+      await call(`/api/account/requests/${encodeURIComponent(id)}/decline`, () => ({ method: "POST", body: JSON.stringify({ ...deviceBody(), reason }) }));
     } finally {
       void Continuity.refresh();
     }
@@ -234,7 +243,7 @@ export const Continuity = {
 
   async cancel(id: string) {
     try {
-      await call(`/api/account/requests/${encodeURIComponent(id)}/cancel`, { method: "POST", body: JSON.stringify(deviceBody()) });
+      await call(`/api/account/requests/${encodeURIComponent(id)}/cancel`, () => ({ method: "POST", body: JSON.stringify(deviceBody()) }));
     } finally {
       void Continuity.refresh();
     }
@@ -242,7 +251,7 @@ export const Continuity = {
 
   /** The receiving device says how an action went. Best effort: the request expires on its own otherwise. */
   async report(id: string, status: "done" | "failed", detail: string) {
-    await call(`/api/account/requests/${encodeURIComponent(id)}/result`, { method: "POST", body: JSON.stringify({ ...deviceBody(), status, detail: detail.slice(0, 4000) }) }).catch(() => undefined);
+    await call(`/api/account/requests/${encodeURIComponent(id)}/result`, () => ({ method: "POST", body: JSON.stringify({ ...deviceBody(), status, detail: detail.slice(0, 4000) }) })).catch(() => undefined);
     void Continuity.refresh();
   },
 
@@ -266,6 +275,13 @@ export const Continuity = {
     return last;
   },
 
+  /** The tool stopped waiting without an outcome: post it to the chat when it comes. */
+  release(id: string) {
+    const watching = watched();
+    if (!watching[id]) return;
+    watching[id] = { title: watching[id].title, at: watching[id].at };
+    setWatched(watching);
+  },
   /** Stop posting a request's outcome to the chat (the tool already reported it). */
   unwatch(id: string) {
     const watching = watched();
@@ -312,7 +328,7 @@ export const Continuity = {
  */
 export async function syncUntil(lastMessageId: string | null, has: () => boolean, { tries = 3, wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   for (let attempt = 0; attempt < tries; attempt += 1) {
-    await syncNow();
+    await syncNow({ fresh: true });
     if (!lastMessageId || has()) return true;
     await wait(1_500);
   }
@@ -348,6 +364,8 @@ export function startContinuity() {
 // ——— The model's tool ———
 
 const CAPABILITIES = Object.keys(CAPABILITY_LABELS) as Capability[];
+/** How long the tool waits for a quick outcome before telling the model it's still waiting. */
+const TOOL_WAIT_MS = 25_000;
 
 function describeDevice(device: AccountDevice) {
   const can = device.capabilities.length ? device.capabilities.join(", ") : "chat only";
@@ -388,18 +406,20 @@ function deviceRequestTool(others: AccountDevice[]): HANNAHTool {
       if (!device && !capability) return { ok: false, message: "Say which device, or what it must be able to do." };
       let sentRequest: { request: DeviceRequest; candidates: Candidate[] };
       try {
-        sentRequest = await Continuity.send({ type: "action", target: { ...(device ? { deviceId: device.id } : {}), ...(capability ? { capability } : {}) }, payload: { instruction }, expiresInMs: 15 * 60_000, watch: true });
+        sentRequest = await Continuity.send({ type: "action", target: { ...(device ? { deviceId: device.id } : {}), ...(capability ? { capability } : {}) }, payload: { instruction }, expiresInMs: 15 * 60_000, watch: true, holdMs: TOOL_WAIT_MS + 10_000 });
       } catch (error) {
         return { ok: false, message: error instanceof AccountError ? error.message : "The request couldn't be sent." };
       }
       const { request, candidates } = sentRequest;
       const where = candidates.map((item) => `${item.name}${item.online ? "" : " (not open right now)"}`).join(" or ");
       // A quick answer comes straight back; a slower one is posted to this chat when it arrives.
-      const done = await Continuity.waitFor(request.id, { timeoutMs: 25_000 });
+      const done = await Continuity.waitFor(request.id, { timeoutMs: TOOL_WAIT_MS });
       if (done && FINAL.includes(done.status)) {
         Continuity.unwatch(request.id);
         return { ok: done.status === "done", status: done.status, device: done.claimedBy?.name ?? where, message: describeResult(done) };
       }
+      // Not finished yet: the outcome goes to this chat when it arrives.
+      Continuity.release(request.id);
       return {
         ok: true,
         status: done?.status ?? "pending",

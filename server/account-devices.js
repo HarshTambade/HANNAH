@@ -138,17 +138,27 @@ function createAccountDevicesRouter({ now = () => Date.now() } = {}) {
     const capabilities = JSON.stringify(readCapabilities(req.body?.capabilities));
     const at = now();
     const existing = await loadDevice(db, account.id, id);
+    // An id still held by another live session belongs to that device: taking
+    // it over would let this session pick up requests meant for it. The same
+    // install signing in again has a new session only after the old one ended.
+    if (existing && existing.revoked_at === null && existing.session_id && existing.session_id !== account.sessionId && existing.session_live !== null && existing.session_live !== undefined && Number(existing.session_live) > at) {
+      return res.status(409).json({ error: "Another signed-in device already uses this id.", reason: "device-id-in-use" });
+    }
     if (!existing) {
       await db.query("DELETE FROM hannah_account_devices WHERE user_id = $1 AND (last_seen_at < $2 OR (revoked_at IS NOT NULL AND revoked_at < $3))", [account.id, at - FORGET_MS, at - FORGET_REVOKED_MS]);
       const { rows } = await db.query("SELECT COUNT(*) AS count FROM hannah_account_devices WHERE user_id = $1 AND revoked_at IS NULL", [account.id]);
       if (Number(rows[0]?.count) >= MAX_DEVICES) return res.status(409).json({ error: `An account can have up to ${MAX_DEVICES} devices. Remove one you no longer use first.` });
     }
-    // One statement either way, so two tabs registering at once can't collide.
-    await db.query(
+    // One statement either way, so two tabs registering at once can't collide;
+    // the same rule as above holds inside it, so a race can't take the id over either.
+    const written = await db.query(
       `INSERT INTO hannah_account_devices (user_id, id, name, kind, platform, app_version, capabilities, session_id, created_at, last_seen_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
-       ON CONFLICT (user_id, id) DO UPDATE SET kind = excluded.kind, platform = excluded.platform, app_version = excluded.app_version, capabilities = excluded.capabilities, session_id = excluded.session_id, last_seen_at = excluded.last_seen_at, revoked_at = NULL`,
+       ON CONFLICT (user_id, id) DO UPDATE SET kind = excluded.kind, platform = excluded.platform, app_version = excluded.app_version, capabilities = excluded.capabilities, session_id = excluded.session_id, last_seen_at = excluded.last_seen_at, revoked_at = NULL
+       WHERE hannah_account_devices.revoked_at IS NOT NULL OR hannah_account_devices.session_id IS NULL OR hannah_account_devices.session_id = excluded.session_id
+         OR NOT EXISTS (SELECT 1 FROM hannah_sessions s WHERE s.id = hannah_account_devices.session_id AND s.user_id = hannah_account_devices.user_id AND s.expires_at > $9)`,
       [account.id, id, name, kind, platform || null, appVersion || null, capabilities, account.sessionId, at],
     );
+    if (!written.rowCount) return res.status(409).json({ error: "Another signed-in device already uses this id.", reason: "device-id-in-use" });
     if (!existing || existing.revoked_at !== null) await audit(db, account.id, "device.registered", { name: existing?.name || name, kind });
     res.status(existing ? 200 : 201).json({ device: publicDevice(await loadDevice(db, account.id, id), at, account.sessionId), onlineWindowMs: ONLINE_MS });
   }));
@@ -171,7 +181,7 @@ function createAccountDevicesRouter({ now = () => Date.now() } = {}) {
     if (row.session_id) await db.query("DELETE FROM hannah_sessions WHERE id = $1 AND user_id = $2", [row.session_id, account.id]);
     await db.query("UPDATE hannah_account_devices SET revoked_at = $1, session_id = NULL WHERE user_id = $2 AND id = $3", [at, account.id, id]);
     // Nothing left waiting for a device that can no longer answer.
-    await db.query("UPDATE hannah_device_tasks SET status = 'cancelled', updated_at = $1 WHERE user_id = $2 AND kind = 'request' AND target_device_id = $3 AND status IN ('pending', 'running')", [at, account.id, id]);
+    await db.query("UPDATE hannah_device_tasks SET status = 'cancelled', updated_at = $1 WHERE user_id = $2 AND kind = 'request' AND status IN ('pending', 'running') AND (target_device_id = $3 OR claimed_by_device_id = $3)", [at, account.id, id]);
     await audit(db, account.id, "device.signed-out", { name: row.name, from: account.sessionId === row.session_id ? "itself" : "another device" });
     const current = Boolean(row.session_id) && row.session_id === account.sessionId;
     if (current) res.setHeader("Set-Cookie", "hannah_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");

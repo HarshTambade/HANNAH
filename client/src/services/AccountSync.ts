@@ -183,9 +183,14 @@ async function syncNamespace(ns: Namespace, attempt = 0): Promise<number> {
 
 let running: Promise<SyncStatus> | null = null;
 
-/** Sync every namespace. Safe to call often; concurrent calls share one run. */
-export function syncNow(): Promise<SyncStatus> {
-  if (!isAccountSession()) return Promise.resolve({ at: Date.now(), ok: false, message: "Sign in to sync." });
+/**
+ * Sync every namespace. Safe to call often; concurrent calls share one run.
+ * `fresh`: a run already going may have read this device's data before the
+ * latest change (a chat about to be handed off), so wait for it and run again.
+ */
+export async function syncNow({ fresh = false }: { fresh?: boolean } = {}): Promise<SyncStatus> {
+  if (!isAccountSession()) return { at: Date.now(), ok: false, message: "Sign in to sync." };
+  if (running && fresh) await running.catch(() => undefined);
   if (running) return running;
   running = (async () => {
     const counts: Record<string, number> = {};

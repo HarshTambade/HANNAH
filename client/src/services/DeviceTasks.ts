@@ -115,6 +115,13 @@ export const DeviceTasks = {
     publish();
     return device;
   },
+  /** A fresh id with the same name: the account already knows this id from another signed-in device (MyDevices.ts). */
+  newIdentity() {
+    const device = { ...thisDevice(), id: `dev-${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}` };
+    storage()?.setItem(DEVICE_KEY, JSON.stringify(device));
+    publish();
+    return device;
+  },
   snapshot() {
     return { tasks, error: lastError };
   },

@@ -142,12 +142,22 @@ export const MyDevices = {
     if (!isAccountSession()) return Promise.resolve(null);
     if (registering) return registering;
     registering = (async () => {
-      const local = DeviceTasks.device();
+      let local = DeviceTasks.device();
+      const put = () => accountRequest<{ device: AccountDevice }>(`/api/account/devices/${encodeURIComponent(local.id)}`, {
+        method: "PUT",
+        body: JSON.stringify({ name: nameToRegister(), kind: deviceKind(), platform: Capacitor.getPlatform(), appVersion: getAppVersion(), capabilities: detectCapabilities() }),
+      });
       try {
-        const { device } = await accountRequest<{ device: AccountDevice }>(`/api/account/devices/${encodeURIComponent(local.id)}`, {
-          method: "PUT",
-          body: JSON.stringify({ name: nameToRegister(), kind: deviceKind(), platform: Capacitor.getPlatform(), appVersion: getAppVersion(), capabilities: detectCapabilities() }),
-        });
+        let device: AccountDevice;
+        try {
+          ({ device } = await put());
+        } catch (error) {
+          // Signed in again while the old session is still live: the server
+          // keeps that id for it, so this install takes a new one.
+          if (!(error instanceof AccountError && error.status === 409 && error.reason === "device-id-in-use")) throw error;
+          local = DeviceTasks.newIdentity();
+          ({ device } = await put());
+        }
         registered = true;
         lastError = "";
         // Renamed from another device: this one follows.

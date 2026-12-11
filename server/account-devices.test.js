@@ -193,15 +193,38 @@ test("another account can't see, take or target someone's devices and requests",
   assert.equal((await stranger.send({ type: "send", target: { deviceId: laptopInfo.id }, payload: { kind: "text", text: "hi" } })).status, 404);
   assert.equal((await laptop.request(id)).body.request.status, "pending");
 
-  // Another session of the same account can't act as the laptop without registering as it.
+  // Another session of the same account can't act as the laptop, and can't
+  // register as it either while the laptop's session is live.
   const otherSession = device(await signIn("owner-devices@example.com"), laptopInfo);
   assert.equal((await otherSession.inbox()).status, 409);
   assert.equal((await otherSession.claim(id)).body.reason, "device-unregistered");
+  const takeover = await otherSession.register();
+  assert.equal(takeover.status, 409);
+  assert.equal(takeover.body.reason, "device-id-in-use");
+  assert.equal((await otherSession.inbox()).body.reason, "device-unregistered");
+  const listed = (await laptop.devices()).body.devices.find((item) => item.id === laptopInfo.id);
+  assert.equal(listed.current, true);
+  assert.equal((await laptop.inbox()).status, 200);
+});
+
+test("the same install signing in again after its session ended keeps its id", async () => {
+  const email = "again-devices@example.com";
+  const first = device(await signUp(email), laptopInfo);
+  assert.equal((await first.register()).status, 201);
+  assert.equal((await first.call("/account/logout", { method: "POST" })).status, 200);
+  const again = device(await signIn(email), laptopInfo);
+  const back = await again.register();
+  assert.equal(back.status, 200);
+  assert.equal(back.body.device.current, true);
+  assert.equal((await again.inbox()).status, 200);
 });
 
 test("signing a device out from another one ends its session and withdraws what waited for it", async () => {
   const { laptop, phone } = await pair("signout@example.com");
   const asked = await laptop.send({ type: "action", target: { deviceId: phoneInfo.id }, payload: { instruction: "Take a photo of the whiteboard" } });
+  // Taken by capability, so aimed at no device in particular: still withdrawn when the phone is signed out.
+  const taken = await laptop.send({ type: "action", target: { capability: "sms" }, payload: { instruction: "Text Sam I'm late" } });
+  assert.equal((await phone.claim(taken.body.request.id)).body.request.status, "running");
   const out = await laptop.signOut(phoneInfo.id);
   assert.equal(out.status, 200);
   assert.equal(out.body.current, false);
@@ -209,6 +232,7 @@ test("signing a device out from another one ends its session and withdraws what 
   assert.equal(refused.status, 401);
   assert.equal((await phone.inbox()).status, 401);
   assert.equal((await laptop.request(asked.body.request.id)).body.request.status, "cancelled");
+  assert.equal((await laptop.request(taken.body.request.id)).body.request.status, "cancelled");
   assert.deepEqual((await laptop.devices()).body.devices.map((item) => item.id), [laptopInfo.id]);
   assert.equal((await laptop.send({ type: "send", target: { deviceId: phoneInfo.id }, payload: { kind: "text", text: "hi" } })).status, 404);
 

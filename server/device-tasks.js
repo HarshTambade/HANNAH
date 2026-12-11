@@ -280,9 +280,16 @@ function createDeviceTaskRouter({ now = () => Date.now(), emit = emitUserEvent }
     const at = now();
     const since = Number(req.query.since);
     const from = Number.isFinite(since) && since > 0 ? since : at - 24 * 60 * 60_000;
-    const pending = (await db.query("SELECT * FROM hannah_device_tasks WHERE user_id = $1 AND kind = 'request' AND status = 'pending' AND expires_at > $2 ORDER BY created_at ASC LIMIT 50", [account.id, at])).rows;
-    const taken = (await db.query("SELECT * FROM hannah_device_tasks WHERE user_id = $1 AND kind = 'request' AND status = 'running' AND claimed_by_device_id = $2 ORDER BY updated_at DESC LIMIT 10", [account.id, device.id])).rows;
-    const sent = (await db.query("SELECT * FROM hannah_device_tasks WHERE user_id = $1 AND kind = 'request' AND device_id = $2 AND updated_at > $3 ORDER BY updated_at DESC LIMIT 30", [account.id, device.id, from])).rows;
+    // One query: every open device asks every few seconds. At most MAX_ROWS_PER_USER rows can match.
+    const { rows } = await db.query(
+      `SELECT * FROM hannah_device_tasks WHERE user_id = $1 AND kind = 'request'
+         AND ((status = 'pending' AND expires_at > $2) OR (status = 'running' AND claimed_by_device_id = $3) OR (device_id = $3 AND updated_at > $4))
+       ORDER BY updated_at DESC LIMIT ${MAX_ROWS_PER_USER}`,
+      [account.id, at, device.id, from],
+    );
+    const pending = rows.filter((row) => row.status === "pending" && Number(row.expires_at) > at).sort((a, b) => Number(a.created_at) - Number(b.created_at)).slice(0, 50);
+    const taken = rows.filter((row) => row.status === "running" && row.claimed_by_device_id === device.id).slice(0, 10);
+    const sent = rows.filter((row) => row.device_id === device.id && Number(row.updated_at) > from).slice(0, 30);
     res.json({
       incoming: pending.filter((row) => isFor(row, device)).map((row) => publicRequest(row, at)),
       running: taken.map((row) => publicRequest(row, at)),
