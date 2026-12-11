@@ -68,7 +68,11 @@ def callback(context: Context, provider: Provider, *, state: str, code: str) -> 
             raise expired
         request_id, sealed = row.id, row.sealed_verifier
         session.commit()
-    verifier = context.vault.open(sealed, owner=request_id, purpose="verifier")
+    try:
+        verifier = context.vault.open(sealed, owner=request_id, purpose="verifier")
+    except VaultError:
+        # Sealed with a vault key this server no longer has: the person starts again, as with an expired one.
+        raise expired from None
     try:
         tokens = oauth.exchange(context.http, context.config, provider, code=code, verifier=verifier)
         if oauth.missing_permission(provider, tokens.scopes):

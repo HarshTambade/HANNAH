@@ -9,7 +9,6 @@ Rules, from the specification and from how mail works:
 """
 from __future__ import annotations
 
-import hashlib
 import ipaddress
 import re
 from datetime import timedelta
@@ -88,7 +87,3 @@ def checks(session: Session, user_id: str, *, sender: str, sending_ip: str | Non
 def filter_criterion(kind: IndicatorType, value: str) -> str | None:
     """What a provider's own filter can match. Hosts, addresses and files can't be filtered by Gmail or Outlook rules."""
     return value if kind is IndicatorType.SENDER_EMAIL else f"@{value}" if kind is IndicatorType.SENDER_DOMAIN else None
-
-
-def stored(kind: IndicatorType, value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest() if kind is IndicatorType.URL else value

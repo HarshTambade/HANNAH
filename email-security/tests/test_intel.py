@@ -103,7 +103,7 @@ def test_ordinary_files(name, data):
 
 def test_hostile_files_are_quick():
     began = time.perf_counter()
-    for data in (b"stream\n" * 200_000, b"%PDF" + b"stream\n" + zlib.compress(b"/JS " * 2_000_000), zipped({f"f{n}.txt": b"x" for n in range(3000)}), b"PK\x05\x06" + b"\x00" * 100, b"{\\rt" + b"\\objdata" * 100_000):
+    for data in (b"stream\n" * 200_000, b"%PDF" + b"stream\n" * 3_000_000, b"%PDF" + b"stream\n" + zlib.compress(b"/JS " * 2_000_000), zipped({f"f{n}.txt": b"x" for n in range(3000)}), b"PK\x05\x06" + b"\x00" * 100, b"{\\rt" + b"\\objdata" * 100_000):
         files.inspect("x", data)
     assert time.perf_counter() - began < 20
 
@@ -223,6 +223,9 @@ def test_virustotal_unknown_and_paths():
     for kind, path in ((IndicatorType.URL_HOSTNAME, "domains"), (IndicatorType.INFRASTRUCTURE_IP, "ip_addresses"), (IndicatorType.FILE_SHA256, "files")):
         VirusTotal(http, "k").lookup(kind, "x")
         assert seen[-1].url.path == f"/api/v3/{path}/x"
+    # A link's host is the sender's to write: it can't reach another part of the API, or carry a query.
+    VirusTotal(http, "k").lookup(IndicatorType.URL_HOSTNAME, "evil/../../users/me?x=1")
+    assert seen[-1].url.raw_path == b"/api/v3/domains/evil%2F..%2F..%2Fusers%2Fme%3Fx%3D1"
 
 
 @pytest.mark.parametrize(("kind", "body", "expected"), [

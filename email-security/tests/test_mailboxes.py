@@ -184,6 +184,15 @@ def test_a_state_belongs_to_its_provider_and_expires(client, providers, sessions
     assert back(client, "gmail", state, code).status_code == 400 and providers.calls == []
 
 
+def test_an_unreadable_attempt_asks_to_start_again(client, providers, sessions):
+    state, code = providers.approve(start(client))
+    with sessions() as session:
+        session.execute(update(OAuthRequest).values(sealed_verifier="v1.000000000000.x.y"))
+        session.commit()
+    answer = back(client, "gmail", state, code)
+    assert answer.status_code == 400 and "Start again" in answer.text and providers.calls == []
+
+
 @BOTH
 def test_unticked_permission_and_missing_refresh_token(client, providers, sessions, provider):
     providers.gmail_scopes, providers.graph_scopes = "openid email", "openid User.Read"

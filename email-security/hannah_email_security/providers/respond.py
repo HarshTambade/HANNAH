@@ -59,7 +59,9 @@ class GmailResponder(_Client):
         self._modify(message_id, [details["label"]], details["removed"])
 
     def is_quarantined(self, message_id: str, reference: str) -> bool:
-        return json.loads(reference)["label"] in self._labels_of(message_id) and "INBOX" not in self._labels_of(message_id)
+        # One reading: two could each see a different moment of the message.
+        labels = self._labels_of(message_id)
+        return json.loads(reference)["label"] in labels and "INBOX" not in labels
 
     def restore(self, message_id: str, reference: str) -> None:
         details = json.loads(reference)

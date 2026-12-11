@@ -20,7 +20,7 @@ from ..providers.http import ProviderError
 from ..security.redaction import MaskedText
 from ..services import accounts, analysis, push, response, sync
 from ..services.context import Context
-from .deps import Caller, DbSession, Person
+from .deps import Caller, DbSession, Person, caller_address
 
 router = APIRouter(prefix="/api/v1")
 
@@ -33,7 +33,8 @@ Ctx = Annotated[Context, Depends(get_context)]
 
 
 def _limit(request: Request, name: str) -> None:
-    request.app.state.public_limiter.check(f"{name}:{request.client.host if request.client else 'unknown'}")
+    # The caller's own address: behind a named proxy, everyone would otherwise share the proxy's one limit.
+    request.app.state.public_limiter.check(f"{name}:{caller_address(request)}")
 
 
 class EmailAccountOut(BaseModel):

@@ -16,9 +16,12 @@ dependencies = [
   "alembic>=1.14,<2",
   "psycopg[binary]>=3.2,<4",
   "httpx>=0.27,<1",
-  "cryptography>=44",
-  "pyjwt[crypto]>=2.10,<3",
+  "cryptography>=44.0.1",
+  "pyjwt[crypto]>=2.10.1,<3",
   "publicsuffixlist>=1.0.2",
+  # Not used directly; floors past known advisories in what the above bring in.
+  "starlette>=0.49.1",  # CVE-2025-54121, CVE-2025-62727 (request handling denial of service)
+  "h11>=0.16",  # CVE-2025-43859 (request smuggling in uvicorn's and httpx's HTTP/1.1)
 ]
 
 [project.optional-dependencies]

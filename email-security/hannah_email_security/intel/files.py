@@ -15,6 +15,8 @@ from ..domain.messages import Evidence
 SOURCE = "files"
 MAX_ENTRIES = 2000
 MAX_INFLATE = 8 * 1024 * 1024
+# Streams of a PDF that are tried for compressed names. Real documents seldom have more.
+MAX_STREAMS = 5000
 _RUNNABLE = re.compile(r"\.(?:exe|scr|com|pif|bat|cmd|msi|ps1|vbs|vbe|js|jse|wsf|wsh|hta|cpl|jar|lnk|reg|iso|img|vhdx?|chm|dll|sys|elf|apk|app|sh|xll|msix|appx|url|scf|inf)$", re.IGNORECASE)
 _ARCHIVE_NAME = re.compile(r"\.(?:zip|rar|7z|gz|tar|bz2|xz|cab|iso|img)$", re.IGNORECASE)
 _DOCUMENT_NAME = re.compile(r"\.(?:pdf|docx?|xlsx?|pptx?|rtf|txt|csv|jpe?g|png|gif|odt|ods)$", re.IGNORECASE)
@@ -148,13 +150,15 @@ def _zip(report: FileReport, shown: str, data: bytes) -> None:
 
 def _pdf(report: FileReport, shown: str, data: bytes) -> None:
     texts, budget = [data[:MAX_INFLATE]], MAX_INFLATE
+    # A view, not a copy: a file of nothing but "stream" lines would otherwise copy megabytes for each one.
+    view = memoryview(data)
     # Names can hide in compressed streams; unpacked with a limit.
-    for match in re.finditer(rb"stream\r?\n", data):
-        if budget <= 0:
+    for tried, match in enumerate(re.finditer(rb"stream\r?\n", data)):
+        if budget <= 0 or tried >= MAX_STREAMS:
             break
         try:
             inflater = zlib.decompressobj()
-            piece = inflater.decompress(data[match.end():match.end() + MAX_INFLATE], budget)
+            piece = inflater.decompress(view[match.end():match.end() + MAX_INFLATE], budget)
         except zlib.error:
             continue
         budget -= len(piece)

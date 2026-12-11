@@ -218,6 +218,19 @@ def test_a_forwarded_address_counts_only_from_a_named_proxy():
     assert caller_address(request("10.0.0.2", "", {"10.0.0.2"})) == "10.0.0.2"
 
 
+def test_callbacks_and_notifications_are_limited_per_caller_behind_a_proxy():
+    from types import SimpleNamespace
+
+    from hannah_email_security.api.mailboxes import _limit
+
+    keys = []
+    state = SimpleNamespace(config=SimpleNamespace(proxies=frozenset({"10.0.0.2"})), public_limiter=SimpleNamespace(check=keys.append))
+    for forwarded in ("198.51.100.7", "203.0.113.9"):
+        _limit(SimpleNamespace(client=SimpleNamespace(host="10.0.0.2"), headers={"x-forwarded-for": forwarded}, app=SimpleNamespace(state=state)), "callback")
+    # Two people, two limits: not one shared by everyone the proxy forwards.
+    assert keys == ["callback:198.51.100.7", "callback:203.0.113.9"]
+
+
 def test_summary_text():
     text = alerts.summary_text({"analyzed": 3, "threats": 1, "suspicious": 0, "quarantined": 1, "review": 2, "not_read": 0, "open_alerts": 1})
     assert text == "In the last 24 hours: 3 emails checked, 1 threat, 0 suspicious, 1 quarantined. 2 waiting for your review; 1 open alert."

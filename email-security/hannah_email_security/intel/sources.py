@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 from datetime import UTC, datetime
 from typing import Any, ClassVar
+from urllib.parse import quote
 
 from ..domain.enums import IndicatorType, Reputation
 from ..domain.messages import ReputationResult
@@ -37,7 +38,8 @@ class VirusTotal:
         item = base64.urlsafe_b64encode(value.encode()).decode().rstrip("=") if kind is IndicatorType.URL else value
         path = "urls" if kind is IndicatorType.URL else self._PATHS[kind]
         try:
-            body = self._http.request("GET", f"https://www.virustotal.com/api/v3/{path}/{item}", headers={"x-apikey": self._key})
+            # Quoted: a host from an email can hold "/", "?" or "..", which must not change what is asked.
+            body = self._http.request("GET", f"https://www.virustotal.com/api/v3/{path}/{quote(item, safe='')}", headers={"x-apikey": self._key})
         except NotFound:
             return result(self.name, value, Reputation.UNKNOWN, note="not in VirusTotal")
         stats = (body.get("data") or {}).get("attributes", {}).get("last_analysis_stats") or {}
