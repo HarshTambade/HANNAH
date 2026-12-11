@@ -36,15 +36,29 @@ def check_server_url(url: str, allow_insecure: bool = False) -> str:
     return url.rstrip("/")
 
 
+MAX_ANSWER = 8 * 1024 * 1024
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """The link never follows a redirect: urllib would send the signed headers on to wherever it points,
+    https:// to http:// included."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "The server redirected the hub; redirects aren't followed.", headers, fp)
+
+
 def _post(url: str, body: str, headers: dict, timeout: float) -> dict:
     request = urllib.request.Request(url, data=body.encode("utf-8"), method="POST", headers={"Content-Type": "application/json", "User-Agent": f"hannah-hub/{__version__} ({PROTOCOL})", **headers})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            answer = json.loads(response.read().decode("utf-8") or "{}")
+        with urllib.request.build_opener(_NoRedirects()).open(request, timeout=timeout) as response:
+            raw = response.read(MAX_ANSWER + 1)
+            if len(raw) > MAX_ANSWER:
+                raise LinkError("The server's answer was larger than the hub accepts.")
+            answer = json.loads(raw.decode("utf-8") or "{}")
     except urllib.error.HTTPError as error:
         try:
-            detail = json.loads(error.read().decode("utf-8") or "{}")
-        except ValueError:
+            detail = json.loads(error.read(65536).decode("utf-8") or "{}")
+        except (ValueError, OSError, AttributeError):
             detail = {}
         finally:
             error.close()

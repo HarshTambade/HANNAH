@@ -91,6 +91,11 @@ class Update(unittest.TestCase):
                 self.updater.stage(*bundle(version))
             self.assertEqual(raised.exception.reason, "not-newer")
         self.assertEqual(self.updater.stage(*bundle("0.2.9"), allow_downgrade=True), "0.2.9")
+        # Not even allow_downgrade may restage the running version: that would replace its folder in place.
+        with self.assertRaises(UpdateError) as raised:
+            self.updater.stage(*bundle("0.3.0"), allow_downgrade=True)
+        self.assertEqual(raised.exception.reason, "not-newer")
+        self.assertEqual(self.current(), "0.3.0")
 
     def test_a_version_that_fails_its_check_is_never_switched_on(self):
         self.healthy["0.2.0"] = (False, "doctor: FAIL clock")

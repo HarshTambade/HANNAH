@@ -179,5 +179,47 @@ class RedactorTest(unittest.TestCase):
         self.assertFalse(r.contains_system_data("put it to sleep"))
 
 
+class RedirectTest(unittest.TestCase):
+    def test_a_redirect_is_never_followed(self):
+        # A model endpoint (or the memory sync server) answering 302 must not get the request, Authorization
+        # header included, sent on to another address.
+        import http.server
+        import threading
+        import urllib.error
+        import urllib.request
+
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                if self.path == "/models":
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/elsewhere")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/models",
+                                             headers={"Authorization": "Bearer k"})
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                configuration.open_url(request, timeout=5)
+            self.assertEqual(caught.exception.code, 302)
+            self.assertEqual([path for path, _auth in seen], ["/models"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

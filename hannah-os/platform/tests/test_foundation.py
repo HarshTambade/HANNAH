@@ -34,6 +34,30 @@ class FoundationTest(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_client_drops_a_connection_whose_answer_timed_out(self):
+        # The late answer to a timed-out call must never be read as the answer to the next call.
+        import threading
+        release = threading.Event()
+
+        def slow(ctx, p):
+            release.wait(5)
+            return "slow"
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            path = os.path.join(tmp, "s.sock")
+            server = rpc.RpcServer(path, {"slow": slow, "fast": lambda ctx, p: "fast"})
+            server.serve_in_thread()
+            try:
+                with rpc.Client(path, timeout=0.3) as client:
+                    with self.assertRaises(OSError):
+                        client.call("slow")
+                    release.set()
+                    self.assertEqual(client.call("fast"), "fast")
+            finally:
+                release.set()
+                server.shutdown()
+                server.server_close()
+
     def test_schema_is_strict(self):
         schema = obj({"name": {"type": "string", "pattern": "[a-z0-9-]+"}, "n": {"type": "integer", "minimum": 1}}, ("name",))
         self.assertEqual(validate(schema, {"name": "ok-1", "n": 2}), [])

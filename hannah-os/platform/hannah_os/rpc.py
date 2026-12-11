@@ -222,16 +222,30 @@ class Client:
             # The service may answer and close before reading the request (a refused
             # connection, e.g. "busy"): its answer is still waiting to be read.
             pass
+        except OSError:
+            self.close()
+            raise
         try:
             line = self._file.readline(MAX_LINE + 1)
         except ConnectionResetError:
             line = b""
+        except OSError:
+            # A timeout (or any other failure) mid-answer leaves that answer unread on the connection; a later
+            # call on it would read this call's answer as its own. Drop the connection instead.
+            self.close()
+            raise
         if not line:
             self.close()
             raise RpcError("internal", "The service closed the connection.")
-        answer = json.loads(line)
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            answer = None
+        if not isinstance(answer, dict) or answer.get("id") not in (request["id"], None):
+            self.close()
+            raise RpcError("internal", "The service's answer couldn't be read.")
         if "error" in answer:
-            error = answer["error"]
+            error = answer["error"] if isinstance(answer["error"], dict) else {}
             raise RpcError(error.get("code", "internal"), error.get("message", ""), error.get("data"))
         return answer.get("result")
 

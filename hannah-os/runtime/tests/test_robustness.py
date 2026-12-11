@@ -154,6 +154,33 @@ class ServerAnswers(unittest.TestCase):
                 with self.assertRaises(LinkError):
                     _post(self.serve(status, body), "{}", {}, 3.0)
 
+    def test_a_redirect_is_never_followed(self):
+        # urllib would repeat the request, signed headers included, wherever a 302 points (http:// too).
+        seen = []
+
+        class Redirect(BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append((self.command, self.path))
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_address[1]}/elsewhere")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_POST
+
+            def log_message(self, *_args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Redirect)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with self.assertRaises(LinkError) as raised:
+            _post(f"http://127.0.0.1:{server.server_address[1]}/x", "{}", {"X-Hannah-Signature": "s"}, 3.0)
+        self.assertEqual(raised.exception.status, 302)
+        self.assertEqual(seen, [("POST", "/x")])
+
     def test_the_hub_survives_odd_fields_in_a_server_answer(self):
         class OddLink:
             def __init__(self, answer):

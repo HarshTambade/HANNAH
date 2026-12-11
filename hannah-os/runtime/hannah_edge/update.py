@@ -155,6 +155,10 @@ class Updater:
         if not VERSION.match(version):
             raise UpdateError("The update doesn't say which version it is.", "bad-version")
         current = self.status()["current"]
+        if current and version == current:
+            # Even with allow_downgrade: staging replaces versions/<version>, which here is the running hub's own
+            # folder, and a later rollback to "previous" would then delete the only copy.
+            raise UpdateError(f"Version {version} is the one running.", "not-newer")
         if current and not allow_downgrade and _key(version) <= _key(current):
             raise UpdateError(f"Version {version} is not newer than {current}, which is running.", "not-newer")
         if len(bundle) != announced.get("size") or len(bundle) > MAX_BUNDLE:
@@ -247,7 +251,7 @@ class Updater:
 
     def rollback(self, reason: str) -> dict:
         state = self.status()
-        if not state["previous"] or state["previous"] not in self.installed():
+        if not state["previous"] or state["previous"] == state["current"] or state["previous"] not in self.installed():
             raise UpdateError("There is no previous version to go back to.", "no-previous")
         bad = state["current"]
         self._point(state["previous"])

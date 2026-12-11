@@ -27,7 +27,7 @@ import urllib.request
 from typing import Any, List, Optional, Tuple
 
 from ..plan import Step
-from .config import Endpoint
+from .config import Endpoint, open_url
 from .draft import Draft
 from .link import Catalog
 from .redact import Redactor
@@ -90,7 +90,7 @@ def _request(endpoint: Endpoint, method: str, path: str, body: Optional[dict], t
     else:
         request = urllib.request.Request(endpoint.endpoint + path, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as answer:
+            with open_url(request, timeout=timeout) as answer:
                 raw = answer.read(4 << 20)
         except urllib.error.HTTPError as error:
             raise ModelError(f"The model server answered {error.code}.", error.code)

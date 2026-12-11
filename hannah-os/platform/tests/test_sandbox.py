@@ -60,7 +60,8 @@ class ArgvTest(unittest.TestCase):
         self.assertEqual(tail, ["/usr/bin/python3", "-I", "-B", "/skill/payload/main.py", "--city", "Pune"])
 
     def test_granted_permissions(self):
-        exists = lambda path: path in {"/home/u/.ssh", "/home/u/.gnupg", "/usr/lib64"}
+        exists = lambda path: path in {"/home/u/.ssh", "/home/u/.gnupg", "/usr/lib64", "/home/u/.local/share/hannah",
+                                       "/home/u/.local/state/hannah"}
         argv = self.build({"network": True, "read_home": True, "write_workspace": True}, exists=exists)
         self.assertIn("--share-net", argv)
         self.assertIn(("/etc/resolv.conf", "/etc/resolv.conf"), pairs(argv, "--ro-bind-try"))
@@ -70,6 +71,9 @@ class ArgvTest(unittest.TestCase):
         hidden = [argv[i + 1] for i, item in enumerate(argv) if item == "--tmpfs"]
         self.assertIn("/home/u/.ssh", hidden)
         self.assertIn("/home/u/.gnupg", hidden)
+        # HANNAH's own data: the memory database, the memory sync passphrase, the search index, other skills.
+        self.assertIn("/home/u/.local/share/hannah", hidden)
+        self.assertIn("/home/u/.local/state/hannah", hidden)
         self.assertIn(("/home/u/.local/share/hannah/skill-workspaces/com.example.weather", "/workspace"), pairs(argv, "--bind"))
         self.assertIn(("usr/lib64", "/lib64"), pairs(argv, "--symlink"))
         self.assertLess(argv.index("/home/u/.ssh"), argv.index("--"))

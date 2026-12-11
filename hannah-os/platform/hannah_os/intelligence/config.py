@@ -56,7 +56,9 @@ import ipaddress
 import json
 import logging
 import os
+import urllib.error
 import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Tuple
 
@@ -183,6 +185,19 @@ def is_local_endpoint(endpoint: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect. urllib would otherwise send the request again, Authorization header and all, to
+    wherever the answer points: a key to another host, or a local-only request off this computer."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"redirect to another address refused ({msg})", headers, fp)
+
+
+def open_url(request, timeout: float):
+    """urllib.request.urlopen without following redirects (a 3xx is an HTTPError)."""
+    return urllib.request.build_opener(_NoRedirects()).open(request, timeout=timeout)
 
 
 @dataclass

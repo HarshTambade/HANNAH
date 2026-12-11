@@ -281,6 +281,7 @@ def scan(path: str) -> Tuple[dict, dict, Dict[str, tarfile.TarInfo]]:
 def _write_payload(path: str, payload: Dict[str, tarfile.TarInfo], manifest: dict, staging: str) -> None:
     files_dir = os.path.join(staging, "payload")
     os.mkdir(files_dir, 0o755)
+    written = set()
     with tarfile.open(path, "r:*") as archive:
         for member in archive:
             name = _member_name(member)
@@ -313,6 +314,10 @@ def _write_payload(path: str, payload: Dict[str, tarfile.TarInfo], manifest: dic
                 os.close(fd)
             if digest.hexdigest() != manifest["files"][relative]:
                 raise SkillError(f"{relative} doesn't match its SHA-256 in skill.json.", "tampered")
+            written.add(relative)
+    # The archive is read a second time here; if it was swapped since scan() and lost a file, the set no longer matches.
+    if written != set(manifest["files"]):
+        raise SkillError("The archive changed while it was being installed.", "tampered")
 
 
 def install(path: str, home: Optional[str] = None, system_trust_dir: str = trust.SYSTEM_DIR) -> dict:

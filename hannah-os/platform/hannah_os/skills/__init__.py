@@ -51,7 +51,7 @@ skill's workspace at ~/.local/share/hannah/skill-workspaces/<id>/.
 Permissions (a fixed vocabulary):
 
     network           the sandbox shares the host's network (otherwise it has none)
-    read-home         the user's home, read-only (minus ~/.ssh, ~/.gnupg, keyrings and HANNAH's own config)
+    read-home         the user's home, read-only (minus ~/.ssh, ~/.gnupg, keyrings and HANNAH's own files)
     write-workspace   the skill's workspace is writable (otherwise read-only)
     devices:<bus>     device nodes of one bus: usb, serial, i2c, spi, gpio, camera, audio
     actions:<ids>     broker actions the skill may ask for, comma-separated; enforced by proxy.py

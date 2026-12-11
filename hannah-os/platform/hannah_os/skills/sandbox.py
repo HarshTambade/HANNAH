@@ -8,7 +8,10 @@ What the skill sees:
     /skill            its own installed folder                        read-only
     /workspace        its workspace                                   writable only with "write-workspace"
     the user's home   only with "read-home", read-only, with ~/.ssh,
-                      ~/.gnupg, keyrings and ~/.config/hannah hidden
+                      ~/.gnupg, keyrings and HANNAH's own files
+                      (~/.config/hannah, ~/.local/share/hannah: memory,
+                      the sync passphrase, the search index, other skills;
+                      ~/.local/state/hannah) hidden
     /run/hannah-skill/broker.sock   the filtering proxy (proxy.py), the only way to the broker
     /proc, a minimal /dev, an empty /tmp
     device nodes      only for a granted devices:<bus>
@@ -47,7 +50,8 @@ ETC_ALWAYS = ("/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/
               "/etc/passwd", "/etc/group")
 ETC_NETWORK = ("/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/ssl", "/etc/ca-certificates",
                "/etc/gai.conf", "/run/systemd/resolve")
-HOME_HIDDEN = (".ssh", ".gnupg", ".local/share/keyrings", ".config/hannah", ".password-store", ".pki", ".mozilla", ".config/google-chrome")
+HOME_HIDDEN = (".ssh", ".gnupg", ".local/share/keyrings", ".config/hannah", ".local/share/hannah", ".local/state/hannah",
+               ".password-store", ".pki", ".mozilla", ".config/google-chrome")
 
 
 class SandboxUnavailable(RuntimeError):

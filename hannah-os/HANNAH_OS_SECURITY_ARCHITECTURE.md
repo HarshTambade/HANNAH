@@ -143,7 +143,7 @@ The server keeps its own, compatible scales for actions that never touch the OS:
 
 - **Server**: account and workforce secrets are sealed in the vault (`server/vault.js`, `server/workforce/secrets.js`). Approval payloads carry a vault id and a hint, never the value.
 - **OS memory refuses credentials** (`memory.py` raises `SecretRejected`), and notifications cut anything that looks like one before it can show on a lock screen (`notify.py`).
-- **Skills can't see the keyring**: the bubblewrap sandbox hides `~/.local/share/keyrings`, `~/.ssh`, `~/.gnupg`, `~/.config/hannah` and browser profiles (`hannah_os/skills/sandbox.py`).
+- **Skills can't see the keyring**: the bubblewrap sandbox hides `~/.local/share/keyrings`, `~/.ssh`, `~/.gnupg`, HANNAH's own files (`~/.config/hannah`, `~/.local/share/hannah` with the memory database and the sync passphrase, `~/.local/state/hannah`) and browser profiles (`hannah_os/skills/sandbox.py`).
 - **OS keyring vault: planned (P07).** Today the Intelligence Service reads endpoint tokens for its private and cloud modes from `/etc/hannah/os.json` and `~/.config/hannah/os.json` (`intelligence/config.py`), which are plain JSON protected only by file permissions. P07 moves them into the user's Secret Service keyring (gnome-keyring is in the desktop image). Until it merges, a token in that file is readable by anything running as the user.
 
 ### The AI never gets root or a shell

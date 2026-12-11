@@ -207,6 +207,12 @@ def settings(config: Optional[dict], vault=None) -> dict:
     return out
 
 
+def _open_url(request, timeout: float):
+    # Never follow a redirect: the request carries the account key (Authorization) and the encrypted memory set.
+    from .intelligence.config import open_url
+    return open_url(request, timeout=timeout)
+
+
 def _check_endpoint(endpoint: Optional[str]) -> str:
     from .intelligence.config import is_local_endpoint
     if not endpoint or not isinstance(endpoint, str):
@@ -232,7 +238,7 @@ class MemoryStorage:
         self.config = settings(config, vault)
         self.redactor = redactor
         self.key_path = key_path or default_key_path()
-        self.opener = opener or urllib.request.urlopen
+        self.opener = opener or _open_url
         self.timeout = timeout
         self._cipher = cipher        # an AESGCM-compatible class; None: cryptography's, imported when syncing
         self._ids: Dict[str, str] = {}
@@ -323,13 +329,14 @@ class MemoryStorage:
         request = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
             with self.opener(request, timeout=self.timeout) as response:
-                return response.status, json.loads(response.read(MAX_BLOB * 2 + 65536) or b"{}")
+                payload = json.loads(response.read(MAX_BLOB * 2 + 65536) or b"{}")
+                return response.status, payload if isinstance(payload, dict) else {}
         except urllib.error.HTTPError as error:
             try:
                 payload = json.loads(error.read(65536) or b"{}")
-            except ValueError:
+            except (ValueError, OSError, AttributeError):
                 payload = {}
-            return error.code, payload
+            return error.code, payload if isinstance(payload, dict) else {}
         except (urllib.error.URLError, OSError, ValueError) as error:
             raise SyncError(f"The HANNAH server couldn't be reached ({getattr(error, 'reason', error)}).") from None
 

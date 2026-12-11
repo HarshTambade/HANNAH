@@ -338,18 +338,23 @@ class Broker:
         os.makedirs(self.secret_dir, mode=0o700, exist_ok=True)
         directory = tempfile.mkdtemp(prefix="run-", dir=self.secret_dir)
         real = []
-        for index, item in enumerate(argv):
-            if isinstance(item, SecretFile):
-                path = os.path.join(directory, f"s{index}")
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "w") as handle:
-                    handle.write(item.content)
-                if identity is not None and os.geteuid() == 0:
-                    os.chown(path, identity.uid, identity.gid)
-                    os.chown(directory, identity.uid, identity.gid)
-                real.append(path)
-            else:
-                real.append(str(item))
+        try:
+            for index, item in enumerate(argv):
+                if isinstance(item, SecretFile):
+                    path = os.path.join(directory, f"s{index}")
+                    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(fd, "w") as handle:
+                        handle.write(item.content)
+                    if identity is not None and os.geteuid() == 0:
+                        os.chown(path, identity.uid, identity.gid)
+                        os.chown(directory, identity.uid, identity.gid)
+                    real.append(path)
+                else:
+                    real.append(str(item))
+        except BaseException:
+            # A secret already written must not outlive a run that never started.
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
         return real, lambda: shutil.rmtree(directory, ignore_errors=True)
 
     def _execute(self, act: Action, params: dict, who: Identity, decision: policy.Decision,
@@ -380,7 +385,13 @@ class Broker:
             if remaining <= 0:
                 status, message = "failed", f"The action ran out of time ({act.timeout:.0f}s)."
                 break
-            real, cleanup = self._materialize(argv, identity)
+            try:
+                real, cleanup = self._materialize(argv, identity)
+            except OSError as error:
+                # Still an attempt that was allowed: it falls through to the audit record below as a failure.
+                log.error("couldn't write the secret files for %s: %s", act.id, error)
+                status, message = "failed", f"The secret this needs couldn't be handed to the command: {error.strerror or error}."
+                break
             try:
                 result = self.executor.run(real, timeout=remaining, env=self._environment(identity), identity=identity, cwd=cwd)
             finally:

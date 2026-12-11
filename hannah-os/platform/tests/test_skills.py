@@ -206,6 +206,21 @@ class SkillsTest(unittest.TestCase):
             self.assertLess(len(big), 4096)                        # small on disk, large unpacked
             self.refused(big, "too-large")
 
+    def test_archive_swapped_after_scan_must_still_hold_every_file(self):
+        # scan() checks one archive; the payload is written from a second read of the same path. If the file
+        # was replaced in between by one that lost a payload file, the install is refused and leaves nothing.
+        data = package.build_package(manifest(), FILES, SECRET)
+        path = self.write(data)
+        scanned = package.scan(path)
+        man, members = signed_members(files={"main.py": FILES["main.py"]})
+        with open(path, "wb") as handle:
+            handle.write(raw_tar(members))
+        staging = os.path.join(self.tmp.name, "staging")
+        os.mkdir(staging)
+        with self.assertRaises(package.SkillError) as caught:
+            package._write_payload(path, scanned[2], scanned[0], staging)
+        self.assertEqual(caught.exception.reason, "tampered")
+
     def test_not_a_tar(self):
         self.refused(b"this is not a tar archive at all" * 20, "unreadable")
 

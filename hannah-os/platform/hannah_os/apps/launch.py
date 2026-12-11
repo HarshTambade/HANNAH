@@ -189,11 +189,15 @@ class Launcher:
         started = time.monotonic()
         base = {"params": params if isinstance(params, dict) else None, "plan_hash": plan_hash, "request_id": request_id}
         problems = self.check(params)
+        entry = None
+        if not problems:
+            # Resolved once more for the run; the entry can have been removed since check() looked.
+            entry, problem = resolve(params["desktop_id"], self.dirs, self.home)
+            problems = [problem] if entry is None else []
         if problems:
             record = self._record(decision="denied", status="invalid-params", error=problems[0], **base)
             return {"ok": False, "result": None, "verification": None,
                     "error": {"code": "invalid-params", "message": problems[0], "data": {"auditSeq": record.get("seq")}}}
-        entry, _ = resolve(params["desktop_id"], self.dirs, self.home)
         argv = scoped(command(entry), entry.id, self.which)
         env = session_environment(self.environment)
         code, stderr = self.spawn(argv, env, self.wait)
