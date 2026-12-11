@@ -398,13 +398,14 @@ export function createControlTools(deps) {
     },
 
     /** Start a control session after the person agrees in a system dialog. */
-    async startControl({ reason, minutes } = {}) {
+    /** remote: a teammate's or workflow's task. It always asks, and so does every risky action in its session. */
+    async startControl({ reason, minutes, remote } = {}) {
       await permission();
       const why = String(reason || "help with what you asked").replace(/\s+/g, " ").trim().slice(0, 200);
       const ms = Math.max(60_000, Math.min(CONTROL_LIMITS.maxSessionMs, Math.round(Number(minutes) || CONTROL_LIMITS.sessionMs / 60_000) * 60_000));
       if (session) return sessionState();
       // Autopilot that was given apps starts the session itself, for no longer than autopilot lasts.
-      const request = { kind: "control", scope: { session: true }, detail: { summary: `Start controlling apps to ${why}` } };
+      const request = { kind: "control", scope: { session: true, ...(remote === true ? { remote: true } : {}) }, detail: { summary: `Start controlling apps to ${why}` } };
       const byAutopilot = (await policy.decide(request)) === "allow" && policy.autopilotCovers(request);
       const autopilotLeft = byAutopilot ? (policy.autopilot()?.expiresAt ?? 0) - now() : 0;
       const length = byAutopilot ? Math.max(1_000, Math.min(ms, autopilotLeft)) : ms;
@@ -418,7 +419,7 @@ export function createControlTools(deps) {
         await deps.record({ kind: "control-denied", detail: why });
         fail("DENIED", "You declined. HANNAH won't control the computer.");
       }
-      session = { id: randomUUID(), startedAt: now(), expiresAt: now() + length, paused: false, typingApps: new Set(), reason: why, autopilot: byAutopilot };
+      session = { id: randomUUID(), startedAt: now(), expiresAt: now() + length, paused: false, typingApps: new Set(), reason: why, autopilot: byAutopilot, remote: remote === true };
       sessionTimer = setTimeout(() => void endSession("expired"), length);
       sessionTimer.unref?.();
       deps.onSession?.(sessionState());
@@ -595,7 +596,7 @@ export function createControlTools(deps) {
       }
       let rememberTyping = false;
       if (!askWhy && (action === "type" || action === "set-value") && !session.typingApps.has(app?.bundleId || app?.name)) { askWhy = `HANNAH hasn't typed in ${app?.name || "this app"} yet in this session`; rememberTyping = true; }
-      const request = { kind: "control", risk, scope: { app: app?.name, bundleId: app?.bundleId }, detail: { summary: `${action === "type" || action === "set-value" ? "type" : describe} in ${app?.name || "the app"}`, why: risk === "high" ? askWhy : undefined } };
+      const request = { kind: "control", risk, scope: { app: app?.name, bundleId: app?.bundleId, ...(session.remote ? { remote: true } : {}) }, detail: { summary: `${action === "type" || action === "set-value" ? "type" : describe} in ${app?.name || "the app"}`, why: risk === "high" ? askWhy : undefined } };
       // A session autopilot started acts without asking only in the apps the person gave the task.
       if (!askWhy && session.autopilot && !policy.autopilotCovers(request)) askWhy = `${app?.name || "this app"} isn't one of the apps you gave this task`;
       if (askWhy) {
@@ -696,7 +697,7 @@ export function createControlTools(deps) {
       const refused = refusedApp(match);
       if (refused) fail("REFUSED_APP", `HANNAH doesn't control ${refused}.`);
       const task = taskId ? await taskById(String(taskId)) : null;
-      const choice = await ask(task, { kind: "control", scope: { app: match.name, bundleId: match.bundleId }, detail: { summary: `Quit ${match.name}` } }, { title: "Quit an app?", message: `HANNAH wants to quit ${match.name}.`, detail: "The app may ask to save unsaved work; HANNAH won't answer that for you.", buttons: [`Quit ${match.name}`, "Don't quit"] });
+      const choice = await ask(task, { kind: "control", scope: { app: match.name, bundleId: match.bundleId, ...(session?.remote ? { remote: true } : {}) }, detail: { summary: `Quit ${match.name}` } }, { title: "Quit an app?", message: `HANNAH wants to quit ${match.name}.`, detail: "The app may ask to save unsaved work; HANNAH won't answer that for you.", buttons: [`Quit ${match.name}`, "Don't quit"] });
       if (choice !== 0) fail("DENIED", `You declined. ${match.name} is still open.`);
       stillAllowed(started);
       await adapter.quit({ pid: match.pid });
@@ -728,7 +729,7 @@ export function createControlTools(deps) {
       if (!target) fail("NO_WINDOW", `${match.name} has no window ${index ?? ""}.`);
       const task = taskId ? await taskById(String(taskId)) : null;
       if (action === "close") {
-        const choice = await ask(task, { kind: "control", scope: { app: match.name, bundleId: match.bundleId }, detail: { summary: `Close “${target.title || "a window"}” in ${match.name}` } }, { title: "Close a window?", message: `HANNAH wants to close “${target.title || "a window"}” in ${match.name}.`, detail: "Unsaved work in it may be lost if the app doesn't ask.", buttons: ["Close it", "Don't close"] });
+        const choice = await ask(task, { kind: "control", scope: { app: match.name, bundleId: match.bundleId, ...(session?.remote ? { remote: true } : {}) }, detail: { summary: `Close “${target.title || "a window"}” in ${match.name}` } }, { title: "Close a window?", message: `HANNAH wants to close “${target.title || "a window"}” in ${match.name}.`, detail: "Unsaved work in it may be lost if the app doesn't ask.", buttons: ["Close it", "Don't close"] });
         if (choice !== 0) fail("DENIED", "You declined. The window is still open.");
       }
       stillAllowed(started);

@@ -1401,11 +1401,12 @@ The desktop app can do three more things, also from **Settings → Desktop acces
 - **Always asks, in every mode and on autopilot:**
   - paying and buying;
   - deleting or overwriting outside a shared folder;
-  - destructive commands: `rm -rf`, `sudo`, `git push --force`, `curl | sh`, disk tools;
+  - destructive commands: `rm -rf`, `sudo`, `git push --force`, `curl | sh`, disk tools, and commands that reach other apps or settings (`osascript`, `open`, `defaults`) or another repository (`git -C ../other`, `git -c`);
   - terminals, System Settings and security panels;
   - anything a workflow or teammate sends.
 - **Never done:** 2FA codes, CAPTCHAs and passkeys are handed back to you, and password managers and HANNAH's own dialogs are never touched.
 - **Record:** every decision goes into Recent activity, with secrets in commands hidden.
+- **Know what a command can do:** a command autopilot or a rule runs is a program running as you. HANNAH recognises destructive commands by what they say, not by what a script does, so a command like `python script.py` runs without asking inside the scope. Turn on the folder's Docker sandbox to contain what commands can reach. Linux has no screen-lock event, so there autopilot ends on sleep, quit, Stop or its time limit.
 
 Design and verification: [`docs/DEVICE_INTELLIGENCE.md`](./docs/DEVICE_INTELLIGENCE.md).
 

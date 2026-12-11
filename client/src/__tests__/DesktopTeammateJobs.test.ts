@@ -90,7 +90,7 @@ describe("teammate jobs on the desktop", () => {
     let task = { id: "task_c1", request: "", plan: [] as string[], status: "planned", createdAt: 0, finishedAt: null, actions: [] as Array<{ kind: string; status?: string }>, observations: 0, failure: null as string | null, summary: null as string | null };
     const desktop = {
       controlStatus: async () => ({ platform: "darwin", available: true, reason: null, accessibility: true, screenRecording: true, frontmost: null, session: {} }),
-      startControl: async (options: { reason: string }) => { log.push(`start:${options.reason}`); if (!allow) throw new Error("You declined. HANNAH won't control the computer."); return {}; },
+      startControl: async (options: { reason: string; remote?: boolean }) => { log.push(`start:${options.reason}`); if (options.remote !== true) log.push("not-marked-remote"); if (!allow) throw new Error("You declined. HANNAH won't control the computer."); return {}; },
       startControlTask: async (options: { request: string; plan: string[] }) => { task = { ...task, request: options.request, plan: options.plan }; return task; },
       controlTasks: async () => ({ tasks: [task], session: {} }),
       finishControlTask: async (options: { status: string; summary?: string }) => { log.push(`finish:${options.status}`); task = { ...task, status: options.status, summary: options.summary || null, failure: options.status === "failed" ? options.summary || "" : null }; return task; },
@@ -110,6 +110,8 @@ describe("teammate jobs on the desktop", () => {
     expect(done).toMatchObject({ ok: true, output: { status: "completed", actions: 1, confirmed: 1 } });
     expect(ok.log[0]).toMatch(/^start:do what Pip asked for “Release”: Open the release notes/);
     expect(ok.log).toContain("agent:task_c1:true");
+    // Marked as a teammate's: the plugin asks for it even when autopilot covers the app.
+    expect(ok.log).not.toContain("not-marked-remote");
     expect(ok.log.at(-1)).toBe("stop");
 
     const declined = controlDesktop({ allow: false });

@@ -51,9 +51,9 @@ export const LIMITS = Object.freeze({
  * the window. Exported for tests.
  */
 export const NEVER_PRESS = /\b(pay( now)?|place (your )?order|confirm (and pay|order|payment|purchase)|complete (purchase|order|payment)|buy now|checkout|check out|proceed to (pay|payment|checkout)|purchase|subscribe now|donate|transfer)\b/i;
-/** Buttons that change something for you elsewhere: asked about each time. Exported for tests. */
 /** Buttons that may delete something: they ask in every mode, autopilot included. Exported for tests. */
 export const DELETES = /\b(delete|remove|erase|discard|trash|wipe|deactivate|close (my |your |the )?account)\b/i;
+/** Buttons that change something for you elsewhere: asked about each time. Exported for tests. */
 export const ASK_BEFORE_PRESS = /\b(add to (cart|bag|basket)|order|book|reserve|send|post|publish|share|comment|reply|like|follow|subscribe|join|delete|remove|cancel|unsubscribe|sign ?(in|up|out)|log ?(in|out)|register|submit|save|apply|accept|agree|confirm|upload|report|block|message|call)\b/i;
 
 /** Programs HANNAH never runs, even with approval. */
@@ -690,7 +690,8 @@ export function createDesktopTools(deps) {
       return { folder: folder.name, path: clean, content: buffer.toString("utf8"), bytes: stat.size };
     },
 
-    async writeFile({ folderId, path: relative, content } = {}) {
+    /** origin "workflow": a task a workflow sent, which always asks (never a rule or autopilot). */
+    async writeFile({ folderId, path: relative, content, origin } = {}) {
       const folder = await folderById(folderId);
       if (folder.access !== "read-write") fail("READ_ONLY", `“${folder.name}” is shared read-only. Change it to read-write in Settings → Desktop access first.`);
       if (typeof content !== "string") fail("INVALID", "File content must be text.");
@@ -700,7 +701,7 @@ export function createDesktopTools(deps) {
       if (!resolved.relative) fail("INVALID", "Give the file a name.");
       if (resolved.exists && !(await fsp.stat(resolved.target)).isFile()) fail("NOT_FILE", `“${resolved.relative}” is a folder.`);
       const preview = content.split("\n").slice(0, 12).join("\n").slice(0, 800);
-      const choice = await ask({ kind: "write", scope: { folderId: folder.id }, detail: { summary: `${resolved.exists ? "Replace" : "Create"} ${resolved.relative} in ${folder.name}`, path: resolved.relative } }, {
+      const choice = await ask({ kind: "write", scope: { folderId: folder.id, ...(origin === "workflow" ? { remote: true } : {}) }, detail: { summary: `${resolved.exists ? "Replace" : "Create"} ${resolved.relative} in ${folder.name}`, path: resolved.relative } }, {
         title: resolved.exists ? "Replace a file?" : "Create a file?",
         message: `HANNAH wants to ${resolved.exists ? "replace" : "create"} “${resolved.relative}” in ${folder.name} (${bytes.toLocaleString()} bytes).`,
         detail: `${path.join(folder.path, resolved.relative)}\n\n${preview}${content.length > preview.length ? "\n…" : ""}`,
@@ -719,7 +720,7 @@ export function createDesktopTools(deps) {
       return { folder: folder.name, path: resolved.relative, bytesWritten: bytes, created: !resolved.exists };
     },
 
-    async runCommand({ folderId, path: relative, command } = {}) {
+    async runCommand({ folderId, path: relative, command, origin } = {}) {
       const folder = await folderById(folderId);
       const { program, args } = parseCommand(command);
       const { target: cwd, relative: clean } = await resolveInside(folder, relative);
@@ -727,10 +728,12 @@ export function createDesktopTools(deps) {
       const text = String(command).trim();
       const state = await load();
       // The policy runs it without a dialog for a rule or autopilot; destructive commands always ask.
-      const request = { kind: "command", scope: { folderId: folder.id }, detail: { summary: `Run ${text} in ${folder.name}`, command: text } };
+      const remote = origin === "workflow";
+      const request = { kind: "command", scope: { folderId: folder.id, ...(remote ? { remote: true } : {}) }, detail: { summary: `Run ${text} in ${folder.name}`, command: text } };
       const { why } = policy.assess(request);
       // A command that always asks gets no "always allow": the rule would never apply.
-      const buttons = why ? ["Run once", "Cancel"] : ["Run once", "Always allow this exact command here", "Cancel"];
+      // Nor a workflow's command: what it sends never runs on an earlier yes.
+      const buttons = why || remote ? ["Run once", "Cancel"] : ["Run once", "Always allow this exact command here", "Cancel"];
       const choice = await ask(request, {
         title: "Run a command?",
         message: `HANNAH wants to run this command in ${folder.name}${clean ? `/${clean}` : ""}:`,
@@ -741,7 +744,7 @@ export function createDesktopTools(deps) {
         await record({ kind: "command-denied", folder: folder.name, detail: text });
         fail("DENIED", choice < 0 ? "HANNAH's permission rules refuse that command." : "You declined. HANNAH didn't run the command.");
       }
-      if (choice === 1 && !why) {
+      if (choice === 1 && !why && !remote) {
         state.allowedCommands = [{ folderId: folder.id, folder: folder.name, command: text, addedAt: now() }, ...state.allowedCommands].slice(0, LIMITS.allowedCommands);
         await save();
       }

@@ -350,3 +350,76 @@ test("through control: autopilot starts the session itself, acts in its apps, as
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal((await tools.controlStatus()).session.state, "inactive", "the session autopilot started ended with it");
 });
+
+test("commands that reach other apps, system settings or another repository always ask; git's own options don't hide a force-push", () => {
+  for (const command of [
+    "osascript -e 'tell application \"System Settings\" to activate'", "open -a 1Password", "open x-apple.systempreferences:com.apple.preference.security",
+    "defaults write com.apple.screensaver askForPassword 0", "killall Dock", "npx rimraf dist",
+    "git -C sub push -f", "git --no-pager push --force", "git -C /Users/me/other status", "git --git-dir=../other/.git log",
+    "git -c alias.x=!touch x", "git -c core.sshCommand=evil fetch",
+  ]) {
+    assert.ok(destructiveCommand(command), `${command} should always ask`);
+  }
+  for (const command of ["git -C sub status", "git --no-pager log", "python script.py", "node build.js"]) {
+    assert.equal(destructiveCommand(command), null, `${command} shouldn't be destructive`);
+  }
+});
+
+test("autopilot: a Stop that lands while an allowed action is still being logged makes that action ask", async () => {
+  const { policy, dialogs, log } = policyWith({ answers: [0, 1] });
+  await policy.startAutopilot({ task: "Fix the tests", folders: [{ id: "f1", name: "project", access: "read-write" }] });
+  const dialog = { title: "Write", message: "m", detail: "d", buttons: ["Write", "Cancel"] };
+  // Stop arrives while the allowed action is being written to the activity log.
+  const record = log.push.bind(log);
+  log.push = (entry) => { if (entry.kind === "allowed-without-asking") void policy.stopAutopilot({ reason: "stopped" }); return record(entry); };
+  const before = dialogs.length;
+  assert.equal(await policy.confirm({ kind: "write", scope: { folderId: "f1" }, detail: { summary: "Create a.txt" } }, dialog), 1, "the person answered Cancel");
+  assert.equal(dialogs.length, before + 1, "it asked instead of running");
+  assert.equal(policy.autopilot(), null);
+});
+
+test("autopilot given only folders doesn't cover looking at the screen", async () => {
+  const { policy } = policyWith();
+  await policy.startAutopilot({ task: "Fix the tests", folders: [{ id: "f1", name: "project", access: "read-write" }] });
+  assert.equal(await policy.decide({ kind: "observe", scope: { screen: true } }), "ask");
+  await policy.stopAutopilot({});
+  await policy.startAutopilot({ task: "Write a note", apps: ["TextEdit"] });
+  assert.equal(await policy.decide({ kind: "observe", scope: { screen: true } }), "allow");
+});
+
+test("through the tools: on autopilot, a workflow's writes and commands in the same folder still ask, with no 'always allow'", async () => {
+  const { instance, asked } = desktop();
+  const { folder } = await instance.addFolder({ access: "read" });
+  await instance.setAccess({ id: folder.id, access: "read-write" });
+  await instance.startAutopilot({ task: "Write notes", folders: [folder.id] });
+  const before = asked.length;
+  await instance.writeFile({ folderId: folder.id, path: "mine.txt", content: "from the chat" });
+  assert.equal(asked.length, before, "the person's own task runs inside the scope");
+  await instance.writeFile({ folderId: folder.id, path: "theirs.txt", content: "from a workflow", origin: "workflow" });
+  assert.equal(asked.length, before + 1, "a workflow's write asks");
+  await instance.runCommand({ folderId: folder.id, command: "node --version", origin: "workflow" });
+  assert.equal(asked.length, before + 2, "a workflow's command asks");
+  assert.deepEqual(asked.at(-1).buttons, ["Run once", "Cancel"]);
+  await instance.stopAutopilot({});
+  await rm(path.join(project, "mine.txt"), { force: true });
+  await rm(path.join(project, "theirs.txt"), { force: true });
+});
+
+test("through control: on autopilot, a teammate's control session still asks to start, and its risky actions ask in the granted apps", async () => {
+  const app = { name: "TextEdit", bundleId: "com.apple.TextEdit", pid: 501 };
+  const observation = () => ({ ok: true, app, window: { index: 0, title: "Untitled", frame: { x: 0, y: 0, width: 800, height: 600 } }, windows: [{ index: 0, title: "Untitled" }], focused: { role: "AXTextArea", label: "Document" }, dialogs: [], errors: [], text: "", elements: [{ path: "0.1", role: "AXTextArea", label: "Document", value: "" }, { path: "0.2", role: "AXButton", label: "Send" }] });
+  const adapter = { platform: "darwin", available: true, status: async () => ({ accessibility: true }), observe: async () => observation(), frontmost: async () => observation(), act: async () => ({ ok: true }), running: async () => ({ apps: [app] }) };
+  const { policy, dialogs, now } = policyWith();
+  const tools = createControlTools({ adapter, confirm: async (dialog) => { dialogs.push(dialog); return 0; }, policy, record: async (entry) => policy.note(entry), ownPid: 999, neverPress: NEVER_PRESS, askBeforePress: ASK_BEFORE_PRESS, now, sleep: async () => {} });
+  await policy.startAutopilot({ task: "Write a note", apps: ["TextEdit"] });
+  const before = dialogs.length;
+  const session = await tools.startControl({ reason: "a teammate's task", remote: true });
+  assert.equal(dialogs.length, before + 1, "the teammate's session asked");
+  assert.equal(session.autopilot, undefined);
+  const task = await tools.startControlTask({ request: "Send it", plan: ["press Send"] });
+  const seen = await tools.observeScreen({ taskId: task.id });
+  await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "press", path: "0.2" });
+  assert.equal(dialogs.length, before + 2, "pressing Send in a granted app still asks for a teammate");
+  await tools.stopControl({});
+  await policy.stopAutopilot({});
+});

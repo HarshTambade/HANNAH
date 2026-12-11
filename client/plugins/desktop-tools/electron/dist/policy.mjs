@@ -102,6 +102,10 @@ const LAUNCHERS = new Set(["env", "nohup", "nice", "ionice", "timeout", "gtimeou
 const ADMIN = new Set(["sudo", "su", "doas", "pkexec", "runas", "gsudo"]);
 const DISK = new Set(["dd", "fdisk", "gdisk", "sfdisk", "diskutil", "diskpart", "format", "parted", "wipefs", "shred", "srm", "newfs", "hdiutil"]);
 /** Programs that create, change or delete files named in their arguments. */
+/** Programs that reach other apps or system settings, where the folder's scope means nothing. */
+const SYSTEM_REACH = new Set(["osascript", "open", "xdg-open", "gio", "shortcuts", "automator", "defaults", "security", "tccutil", "killall", "pkill", "kill", "taskkill", "networksetup", "systemsetup", "pmset", "scutil", "csrutil", "spctl", "profiles", "dscl", "nvram", "kmutil", "kextload", "gsettings", "dconf", "nmcli"]);
+/** git's own options before the subcommand: these take the next word as their value. */
+const GIT_VALUE_OPTIONS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"]);
 const FILE_CHANGERS = new Set(["rm", "rmdir", "del", "erase", "rd", "mv", "move", "cp", "copy", "rsync", "ln", "touch", "mkdir", "chmod", "chown", "chgrp", "tee", "truncate", "install", "tar", "unzip", "zip", "sed", "perl", "dd", "ditto", "xcopy", "robocopy", "trash"]);
 
 /** An argument that names something outside the folder the command runs in. */
@@ -132,11 +136,26 @@ export function destructiveCommand(text) {
   if (ADMIN.has(program)) return "it runs as an administrator";
   if (DISK.has(program) || program.startsWith("mkfs")) return "it erases or reformats disks or files";
   if (["sh", "bash", "zsh", "fish", "dash", "ksh", "cmd", "powershell", "pwsh"].includes(program)) return "it starts a shell";
+  if (SYSTEM_REACH.has(program)) return "it reaches other apps or system settings, outside the granted folder";
+  if (program === "rimraf" || program === "del-cli") return "it deletes files recursively or by force";
   if (["rm", "del", "erase", "rd", "rmdir", "remove-item"].includes(program)) {
     if (flag(/^-[a-z]*[rf][a-z]*$/i) || flag(/^--(recursive|force)$/) || flag(/^\/[sq]$/) || flag(/^-(recurse|force)$/) || lower.some((arg) => arg.includes("*"))) return "it deletes files recursively or by force";
   }
   if (program === "find" && flag(/^-(delete|exec|execdir|ok)$/)) return "it can delete or change every file it finds";
   if (program === "git") {
+    // git -C <dir>, -c <key=value>, --git-dir=… come before the subcommand: skip them, and a
+    // repository named outside the folder is outside the grant.
+    let at = 0;
+    while (at < args.length && args[at].startsWith("-")) {
+      const [name, inline] = args[at].split(/=(.*)/s);
+      const value = GIT_VALUE_OPTIONS.has(name) ? (inline ?? args[at + 1]) : null;
+      if ((name === "-C" || name === "--git-dir" || name === "--work-tree") && value !== null && value !== undefined && reachesOutside(value)) return "it works on a repository outside the granted folder";
+      // -c alias.x='!…' or core.sshCommand=… runs any program.
+      if (name === "-c" || name === "--config-env" || name === "--exec-path") return "it changes git's settings for this command, which can run other programs";
+      at += GIT_VALUE_OPTIONS.has(name) && inline === undefined ? 2 : 1;
+    }
+    args.splice(0, at);
+    lower.splice(0, at);
     const sub = lower[0];
     if (sub === "push" && (flag(/^(-f|--force|--force-with-lease(=.*)?|--mirror|--delete|-d|--prune)$/) || args.slice(1).some((arg) => /^[+:]/.test(arg)))) return "it rewrites or deletes history on a remote";
     if (sub === "reset" && flag(/^--hard$/)) return "it throws away uncommitted work";
@@ -277,7 +296,8 @@ export function createPolicy(deps) {
     if (!autopilot) return false;
     if (scope.remote) return false;
     if (scope.server) return autopilot.servers.some((name) => sameApp(name, scope.server));
-    if (kind === "observe") return true;
+    // Looking at the screen is part of a task that was given apps; a task given only folders doesn't need it.
+    if (kind === "observe") return autopilot.apps.length > 0 || autopilot.browser;
     if (scope.browser) return autopilot.browser;
     if (kind === "control" && scope.session) return autopilot.apps.length > 0;
     if (scope.app || scope.bundleId) return autopilot.apps.some((name) => sameApp(name, scope.app) || sameApp(name, scope.bundleId));
@@ -323,7 +343,11 @@ export function createPolicy(deps) {
   }
 
   async function confirm(request = {}, dialog) {
-    const decision = await decide(request);
+    let decision = await decide(request);
+    // Autopilot's yes holds only while the same autopilot runs: Stop pressed
+    // while this was being logged means the action asks instead.
+    const session = decision === "allow" && autopilot && covers({ kind: request.kind, scope: request.scope ?? {} }) ? autopilot.id : null;
+    const stillOn = () => session !== null && autopilotState()?.id === session;
     const summary = request.detail?.summary || dialog?.message || request.kind;
     if (decision === "deny") {
       logLine({ decision: "refused", detail: summary });
@@ -331,11 +355,14 @@ export function createPolicy(deps) {
       return -1;
     }
     if (decision === "allow") {
-      const by = await reasonFor(request, decision);
+      const by = session ? "autopilot" : await reasonFor(request, decision);
       if (autopilot && by === "autopilot") autopilot.actions += 1;
       logLine({ decision: "allowed", by, detail: summary });
       await deps.record({ kind: "allowed-without-asking", detail: `${redact(summary, 160)} (${by === "autopilot" ? "autopilot" : by === "mode" ? "Ask for risky only" : "your rule"})` }).catch(() => undefined);
-      return 0;
+      // Checked last, after the awaits above: a Stop in between wins, and this asks.
+      if (!session || stillOn()) return 0;
+      logLine({ decision: "stopped first", detail: summary });
+      decision = "ask";
     }
     const { why } = assess(request);
     // While autopilot runs, say why this one still asks.
@@ -356,7 +383,7 @@ export function createPolicy(deps) {
     autopilotCovers: (request) => Boolean(autopilotState()) && covers(request),
     /** Anything the tools record also goes to autopilot's live log while it runs. */
     note(entry) {
-      if (autopilot && entry && !/^autopilot-/.test(entry.kind || "")) logLine({ decision: "done", detail: `${entry.kind}${entry.folder ? ` · ${entry.folder}` : ""}${entry.detail ? ` · ${entry.detail}` : ""}` });
+      if (autopilot && entry && !/^(autopilot-|allowed-without-asking$|policy-refused$)/.test(entry.kind || "")) logLine({ decision: "done", detail: `${entry.kind}${entry.folder ? ` · ${entry.folder}` : ""}${entry.detail ? ` · ${entry.detail}` : ""}` });
     },
 
     async permissionStatus() {
@@ -467,7 +494,7 @@ export function createPolicy(deps) {
       const choice = await deps.confirm({
         title: "Put HANNAH on autopilot for this task?",
         message: `HANNAH wants to work on this without asking at each step: “${what}”`,
-        detail: `For up to ${length} minutes, until the task is done or you press Stop:\n\n${lines.join("\n")}\n\nInside these she reads and writes files, runs commands, looks at the screen, and uses these apps without asking. She still asks before paying or buying, deleting or overwriting anything outside these folders, destructive commands (rm -rf, sudo, git push --force, curl | sh, disk tools), and anything in System Settings, a terminal or a security panel. 2FA codes, CAPTCHAs and passkeys are handed back to you, and password managers are never touched.\n\nEvery action is listed in HANNAH's window. Stop at once from the menu bar, the banner in HANNAH, or ${stopShortcut}. Autopilot also ends when the screen locks, the computer sleeps or HANNAH quits.`,
+        detail: `For up to ${length} minutes, until the task is done or you press Stop:\n\n${lines.join("\n")}\n\nInside these she reads and writes files, runs commands${appNames.length || browser ? ", looks at the screen" : ""}, and uses these apps without asking. Tasks a workflow or teammate sends still ask. She still asks before paying or buying, deleting or overwriting anything outside these folders, destructive commands (rm -rf, sudo, git push --force, curl | sh, disk tools), and anything in System Settings, a terminal or a security panel. 2FA codes, CAPTCHAs and passkeys are handed back to you, and password managers are never touched.\n\nEvery action is listed in HANNAH's window. Stop at once from the menu bar, the banner in HANNAH, or ${stopShortcut}. Autopilot also ends when the screen locks, the computer sleeps or HANNAH quits.`,
         buttons: [`Allow for ${length} minutes`, "Don't allow"],
       });
       if (choice !== 0) {

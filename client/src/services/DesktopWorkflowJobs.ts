@@ -147,7 +147,7 @@ export async function runControlTask(job: ControlJob, { desktop = hannahDesktop(
   if (status.accessibility === false) return { ok: false, error: "macOS hasn't given HANNAH Accessibility permission (System Settings → Privacy & Security → Accessibility), so the task didn't run." };
   if (!job.request || !job.plan.length) return { ok: false, error: "The desktop task had no request or plan." };
   try {
-    await desktop.startControl({ reason: `do what ${job.teammate} asked for “${job.task}”: ${job.request}`.slice(0, 200), minutes: Math.max(1, Math.min(30, job.minutes)) });
+    await desktop.startControl({ reason: `do what ${job.teammate} asked for “${job.task}”: ${job.request}`.slice(0, 200), minutes: Math.max(1, Math.min(30, job.minutes)), remote: true });
   } catch (error) {
     return { ok: false, error: /declin|DENIED/i.test(message(error)) ? "You didn't allow desktop control for this task." : message(error).slice(0, 900) };
   }
