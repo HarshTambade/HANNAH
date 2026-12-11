@@ -561,14 +561,14 @@ test("on Windows, element actions, clicks, typing and keys go through the helper
   assert.equal(seen.app.name, "Notepad");
   const set = await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "set-value", path: "0.0", text: "hello" });
   assert.equal(set.status, "action-confirmed");
-  assert.deepEqual(calls.find((call) => call.args.at(-1) === "set-value").stdin, { pid: 4242, path: "0.0", expect: { role: "Edit", label: "Text Editor" }, value: "hello" });
+  assert.deepEqual(calls.find((call) => call.args.at(-1) === "set-value").stdin, { pid: 4242, path: "0.0", expect: { role: "Edit", label: "Text Editor" }, value: "hello", expectWindow: "notes.txt - Notepad" });
   const typed = await tools.controlAct({ taskId: task.id, observationId: set.observationId, action: "type", text: " world" });
   assert.equal(typed.status, "action-confirmed");
   assert.equal(state.field, "hello world");
   const saved = await tools.controlAct({ taskId: task.id, observationId: typed.observationId, action: "key", key: "s", modifiers: ["ctrl"] });
-  assert.deepEqual(calls.at(-2).stdin, { pid: 4242, key: "s", modifiers: ["ctrl"] }, "the key went to the helper (then HANNAH looked again)");
+  assert.deepEqual(calls.at(-2).stdin, { pid: 4242, key: "s", modifiers: ["ctrl"], expectWindow: "notes.txt - Notepad" }, "the key went to the helper (then HANNAH looked again)");
   const clicked = await tools.controlAct({ taskId: task.id, observationId: saved.observationId, action: "double-click", x: 500, y: 300 });
-  assert.deepEqual(calls.at(-2).stdin, { pid: 4242, x: 500, y: 300, button: "left", count: 2 });
+  assert.deepEqual(calls.at(-2).stdin, { pid: 4242, x: 500, y: 300, button: "left", count: 2, expectWindow: "notes.txt - Notepad" });
   assert.equal(calls.at(-2).args.at(-1), "click");
   // Password fields: refused here before the helper is asked, by element and by point.
   seen = await tools.observeScreen({ taskId: task.id });
@@ -635,6 +635,34 @@ test("Windows security prompts, Credential Manager and the lock screen are never
   assert.match(declined[1].detail, /can run commands or change system settings/);
 });
 
+test("on Windows, a lock key is refused even where every action asks; the Start menu, Run and shutting down ask; File Explorer isn't quit", async () => {
+  for (const name of ["SearchHost", "SearchApp", "StartMenuExperienceHost", "ShellExperienceHost"]) assert.match(name, ASK_EVERY_PROCESS, name);
+  for (const title of ["Run", "Shut Down Windows"]) assert.match(title, ASK_EVERY_WINDOW, title);
+  assert.doesNotMatch("Running notes.txt - Notepad", ASK_EVERY_WINDOW);
+  const { state, calls, adapter } = windowsDesktop();
+  const { tools, dialogs } = setup({ platformAdapter: adapter });
+  await tools.startControl({ reason: "help" });
+  const task = await tools.startControlTask({ request: "x", plan: ["key"] });
+  state.app = { name: "Windows PowerShell", bundleId: "powershell", pid: 310 };
+  state.title = "Windows PowerShell";
+  let seen = await tools.observeScreen({ taskId: task.id });
+  const asked = dialogs.length;
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "key", key: "l", modifiers: ["win"] }), { code: "REFUSED", message: /locks/ });
+  assert.equal(dialogs.length, asked, "refused outright, not offered as a question");
+  // The Start menu's search starts whatever is typed into it: every action asks.
+  state.app = { name: "Search", bundleId: "SearchHost", pid: 311 };
+  state.title = "Search";
+  seen = await tools.observeScreen({ taskId: task.id });
+  await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "type", text: "regedit" });
+  assert.equal(dialogs.length, asked + 1);
+  assert.match(dialogs.at(-1).detail, /can run commands or change system settings/);
+  // File Explorer is the desktop and taskbar too: refused before any question, and the helper isn't asked to quit.
+  state.app = { name: "Windows Explorer", bundleId: "explorer", pid: 300 };
+  await assert.rejects(tools.quitApp({ app: "explorer", taskId: task.id }), { code: "REFUSED", message: /desktop and taskbar/ });
+  assert.equal(dialogs.length, asked + 1);
+  assert.ok(!calls.some((call) => call.args.at(-1) === "quit"));
+});
+
 test("Windows keys that lock or open system tools are refused or asked", () => {
   assert.equal(riskyKey("l", ["win"]).refuse, true);
   assert.equal(riskyKey("L", ["Windows"]).refuse, true);
@@ -690,6 +718,15 @@ test("the Windows helper answers every command HANNAH sends, in a form Windows P
   assert.doesNotMatch(code, /\bout var\b/);
   // A compiler warning would otherwise fail Add-Type.
   assert.match(source, /-IgnoreWarnings/);
+  // Starting the helper takes a second or two after the app checked what's in front: every input
+  // command checks the app and window again right before sending, and element paths check the window.
+  for (const name of ["Click", "Drag", "Scroll", "TypeText", "Key"]) {
+    const body = csharp.slice(csharp.indexOf(`static Dictionary<string, object> ${name}() {`));
+    assert.match(body.slice(0, body.indexOf("Send(")), /RequireForeground\(\);/, `${name} checks the window in front before sending input`);
+  }
+  assert.match(csharp, /windows\[indexes\[0\]\]\.Element;\s*CheckWindowTitle\(element\);/);
+  // Quitting File Explorer would ask to shut Windows down.
+  assert.match(csharp.slice(csharp.indexOf("Quit() {")), /^[\s\S]{0,400}"explorer"[\s\S]{0,80}throw Fail\("REFUSED"/);
   // The helper refuses password fields itself too, and never kills an app (quit asks it to close).
   assert.ok((source.match(/"SECURE_FIELD"/g) || []).length >= 3);
   assert.doesNotMatch(source, /\.Kill\(/);

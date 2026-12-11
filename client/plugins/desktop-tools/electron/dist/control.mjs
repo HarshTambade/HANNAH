@@ -70,14 +70,17 @@ export const ASK_EVERY_ACTION = /(terminal|iterm|warp|alacritty|kitty|wezterm|hy
 /**
  * The same by process name (Windows file descriptions are translated; process
  * names aren't): shells and consoles, Registry Editor, Task Manager, the
- * management consoles, Settings and Control Panel. Exported for tests.
+ * management consoles, Settings and Control Panel; the Start menu and its
+ * search, where typing a name and Enter starts any program or command; quick
+ * settings. Exported for tests.
  */
-export const ASK_EVERY_PROCESS = /^(cmd|conhost|openconsole|windowsterminal|powershell|powershell_ise|pwsh|wsl|wslhost|bash|mintty|regedit|regedt32|taskmgr|mmc|systemsettings|control|msconfig|gpedit|secpol|compmgmt|devmgmt|diskmgmt|eventvwr|services|perfmon|resmon|systempropertiesadvanced|netplwiz|lusrmgr)$/i;
+export const ASK_EVERY_PROCESS = /^(cmd|conhost|openconsole|windowsterminal|powershell|powershell_ise|pwsh|wsl|wslhost|bash|mintty|regedit|regedt32|taskmgr|mmc|systemsettings|control|msconfig|gpedit|secpol|compmgmt|devmgmt|diskmgmt|eventvwr|services|perfmon|resmon|systempropertiesadvanced|netplwiz|lusrmgr|searchhost|searchapp|searchui|startmenuexperiencehost|shellexperiencehost|shellhost)$/i;
 /**
  * Windows Control Panel pages open inside File Explorer, so they're told apart
- * by window title: every action there asks. Exported for tests.
+ * by window title: every action there asks. So do the Run box (it runs
+ * commands) and Shut Down Windows (Alt+F4 on the desktop). Exported for tests.
  */
-export const ASK_EVERY_WINDOW = /^(Control Panel|All Control Panel Items|System and Security|Network and Internet|Hardware and Sound|User Accounts|Programs and Features|Programs|System Properties|Windows Defender Firewall|Windows Firewall|Network Connections|Network and Sharing Center|BitLocker Drive Encryption|Internet Properties|Security and Maintenance|Windows Tools|Administrative Tools|Device Manager|Services|Task Scheduler|Event Viewer|Computer Management|Local Group Policy Editor|Local Security Policy|System Configuration|Settings)$/i;
+export const ASK_EVERY_WINDOW = /^(Run|Shut Down Windows|Control Panel|All Control Panel Items|System and Security|Network and Internet|Hardware and Sound|User Accounts|Programs and Features|Programs|System Properties|Windows Defender Firewall|Windows Firewall|Network Connections|Network and Sharing Center|BitLocker Drive Encryption|Internet Properties|Security and Maintenance|Windows Tools|Administrative Tools|Device Manager|Services|Task Scheduler|Event Viewer|Computer Management|Local Group Policy Editor|Local Security Policy|System Configuration|Settings)$/i;
 /**
  * Proving you're a person or that it's you: CAPTCHAs, passkeys and security
  * keys, one-time and verification codes. HANNAH never presses, clicks, types
@@ -656,14 +659,13 @@ export function createControlTools(deps) {
       const where = `${app?.name || "the app"}${before.window?.title ? ` — “${before.window.title}”` : ""}`;
       const describe = action === "type" || action === "set-value" ? `type “${String(options.text).slice(0, 120)}${String(options.text).length > 120 ? "…" : ""}”` : action === "key" ? `press ${[...(helperOptions.modifiers || []), helperOptions.key].join("+")}` : `${action.replace("-", " ")} ${targetName ? `“${targetName}”` : node?.role ? node.role.replace(/^AX/, "") : `at ${helperOptions.x}, ${helperOptions.y}`}`;
       if (["press", "click", "double-click"].includes(action) && targetName && deps.neverPress?.test(targetName)) fail("REFUSED", `HANNAH never presses “${targetName}”: paying and placing orders stay with you.`);
+      // A refused key stays refused everywhere, including in apps where every action asks anyway.
+      const risk = action === "key" ? riskyKey(helperOptions.key, helperOptions.modifiers) : null;
+      if (risk?.refuse) fail("REFUSED", `HANNAH doesn't press that: it ${risk.why}.`);
       let askWhy = null;
       if (asksEveryAction(app, before.window)) askWhy = `${app?.name || "this app"} can run commands or change system settings`;
       else if (["press", "click", "double-click"].includes(action) && targetName && deps.askBeforePress?.test(targetName)) askWhy = "this button may send, delete, change or publish something";
-      else if (action === "key") {
-        const risk = riskyKey(helperOptions.key, helperOptions.modifiers);
-        if (risk?.refuse) fail("REFUSED", `HANNAH doesn't press that: it ${risk.why}.`);
-        if (risk?.ask) askWhy = `it ${risk.why}`;
-      }
+      else if (risk?.ask) askWhy = `it ${risk.why}`;
       let rememberTyping = false;
       if (!askWhy && (action === "type" || action === "set-value") && !session.typingApps.has(app?.bundleId || app?.name)) { askWhy = `HANNAH hasn't typed in ${app?.name || "this app"} yet in this session`; rememberTyping = true; }
       if (askWhy) {
@@ -678,6 +680,10 @@ export function createControlTools(deps) {
         if (rememberTyping) session.typingApps.add(app?.bundleId || app?.name);
       }
       stillAllowed(started);
+      // On Windows each helper run takes a second or two to start, long enough for another window to
+      // come to the front after the check below: the helper checks the app and window again itself,
+      // right before it sends input or resolves an element.
+      if (adapter.platform === "win32") helperOptions.expectWindow = before.window?.title || "";
       // Coordinates and keys go to whatever is in front now: it must still be what was observed.
       if (!ELEMENT_ACTIONS.has(action)) {
         const front = await adapter.frontmost({});
@@ -763,6 +769,8 @@ export function createControlTools(deps) {
       if (!match) fail("NOT_RUNNING", `${app} isn't running.`);
       const refused = refusedApp(match);
       if (refused) fail("REFUSED_APP", `HANNAH doesn't control ${refused}.`);
+      // File Explorer is also the Windows desktop and taskbar: closing it opens Shut Down Windows.
+      if (adapter.platform === "win32" && /^explorer$/i.test(match.bundleId || "")) fail("REFUSED", "File Explorer is also the Windows desktop and taskbar, so HANNAH doesn't quit it. She can close its folder windows instead.");
       const task = taskId ? await taskById(String(taskId)) : null;
       const choice = await ask(task, { title: "Quit an app?", message: `HANNAH wants to quit ${match.name}.`, detail: "The app may ask to save unsaved work; HANNAH won't answer that for you.", buttons: [`Quit ${match.name}`, "Don't quit"] });
       if (choice !== 0) fail("DENIED", `You declined. ${match.name} is still open.`);

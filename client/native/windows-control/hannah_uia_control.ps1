@@ -725,12 +725,38 @@ public static class HannahUiaHelper {
     List<TopWindow> windows = AppWindows(pid);
     if (indexes[0] < 0 || indexes[0] >= windows.Count) throw Fail("CHANGED", "That window isn't there any more. Look at the screen again.");
     AutomationElement element = windows[indexes[0]].Element;
+    CheckWindowTitle(element);
     for (int depth = 1; depth < indexes.Count; depth++) {
       List<AutomationElement> kids = Children(element, null);
       if (indexes[depth] < 0 || indexes[depth] >= kids.Count) throw Fail("CHANGED", "The interface changed: that element isn't there any more. Look again before acting.");
       element = kids[indexes[depth]];
     }
     return element;
+  }
+
+  /** The app sends the observed window's title: a window that took its index (one opened or closed since) isn't it. */
+  static void CheckWindowTitle(AutomationElement window) {
+    string expected = Text("expectWindow");
+    if (expected == null) return;
+    string title = "";
+    try { title = Clip(window.Current.Name, 300) ?? ""; } catch (Exception) { }
+    if (title != expected) throw Fail("CHANGED", "The window HANNAH observed isn't the one there now (\"" + title + "\"). Look again before acting.");
+  }
+
+  /**
+   * Input goes to whatever is in front. The app checked that before starting this helper, but starting
+   * it takes a second or two: check again here, right before sending anything.
+   */
+  static void RequireForeground() {
+    double? pid = Number("pid");
+    if (!pid.HasValue) return;
+    int front = ForegroundPid();
+    if (front != (int)pid.Value) throw Fail("CHANGED", "Another app is in front now, not the one HANNAH observed. Look again before acting.");
+    if (Text("expectWindow") == null) return;
+    List<TopWindow> windows = AppWindows(front);
+    int index = FocusedIndex(windows, GetForegroundWindow());
+    if (index < 0) throw Fail("CHANGED", "The window HANNAH observed isn't in front any more. Look again before acting.");
+    CheckWindowTitle(windows[index].Element);
   }
 
   static void CheckExpected(AutomationElement element) {
@@ -894,6 +920,7 @@ public static class HannahUiaHelper {
   }
 
   static Dictionary<string, object> Click() {
+    RequireForeground();
     double[] at = ScreenPoint("");
     bool right = Text("button") == "right";
     int count = Math.Max(1, Math.Min(Integer("count", 1), 3));
@@ -910,6 +937,7 @@ public static class HannahUiaHelper {
   }
 
   static Dictionary<string, object> Drag() {
+    RequireForeground();
     double[] from = ScreenPoint("from");
     double[] to = ScreenPoint("to");
     Send(new List<INPUT> { MoveTo(from[0], from[1]) });
@@ -929,6 +957,7 @@ public static class HannahUiaHelper {
   }
 
   static Dictionary<string, object> Scroll() {
+    RequireForeground();
     if (Number("x").HasValue) { double[] at = ScreenPoint(""); Send(new List<INPUT> { MoveTo(at[0], at[1]) }); Thread.Sleep(30); }
     int dy = Math.Max(-50, Math.Min(50, Integer("dy", 0)));
     int dx = Math.Max(-50, Math.Min(50, Integer("dx", 0)));
@@ -954,6 +983,7 @@ public static class HannahUiaHelper {
     if (FocusedIsSecure()) throw Fail("SECURE_FIELD", "The focused field is a password field. HANNAH never types passwords.");
     string value = Text("text");
     if (string.IsNullOrEmpty(value)) throw Fail("BAD_INPUT", "Give the text to type.");
+    RequireForeground();
     IntPtr window = GetForegroundWindow();
     List<INPUT> chunk = new List<INPUT>();
     int typed = 0;
@@ -1026,6 +1056,7 @@ public static class HannahUiaHelper {
         names.Add(modifier);
       }
     }
+    RequireForeground();
     List<INPUT> inputs = new List<INPUT>();
     foreach (ushort modifier in modifiers) inputs.Add(VirtualKey(modifier, false));
     inputs.Add(VirtualKey(code, false));
@@ -1078,6 +1109,8 @@ public static class HannahUiaHelper {
 
   static Dictionary<string, object> Quit() {
     int pid = TargetPid();
+    // File Explorer is also the desktop and the taskbar: asking it to close opens Shut Down Windows.
+    if (string.Equals(NamesOf(pid)[1], "explorer", StringComparison.OrdinalIgnoreCase)) throw Fail("REFUSED", "File Explorer is also the Windows desktop and taskbar, so HANNAH doesn't quit it. Close its folder windows instead.");
     bool asked = false;
     // A close request, like clicking X: the app can still ask to save. Never a kill.
     try { using (Process process = Process.GetProcessById(pid)) asked = process.CloseMainWindow(); } catch (Exception) { asked = false; }

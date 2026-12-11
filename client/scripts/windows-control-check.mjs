@@ -16,7 +16,8 @@
  * tries set-value, clicks into the text, types with real key events (read back
  * through UI Automation), saves with Ctrl+S and checks the file on disk; scrolls;
  * minimizes and restores the window; checks that the Windows-only rules hold
- * (Win+L refused, Command refused by the helper, a stale observation refused);
+ * (Win+L refused, Command refused by the helper, typing refused by the helper when
+ * the app it was told about isn't in front, a stale observation refused);
  * quits Notepad (verified) and checks the emergency stop.
  */
 import { spawn } from "node:child_process";
@@ -105,6 +106,9 @@ try {
   check("Win+L (lock) is refused before anything is sent", lock?.code === "REFUSED", lock?.message);
   const command = await adapter.act("key", { key: "s", modifiers: ["cmd"] }).then(() => null, (error) => error);
   check("the helper refuses a Command key on Windows instead of guessing", command?.code === "BAD_INPUT", command?.message);
+  // The helper checks again right before sending input: keys meant for another app (this script's, which has no window) aren't sent.
+  const elsewhere = await adapter.act("type", { pid: process.pid, text: "x" }).then(() => null, (error) => error);
+  check("the helper doesn't type when the app it was told about isn't in front", elsewhere?.code === "CHANGED", elsewhere?.message);
 
   const minimized = await tools.controlWindow({ app: "notepad", action: "minimize", taskId: task.id });
   const restored = await tools.controlWindow({ app: "notepad", action: "restore", taskId: task.id });
