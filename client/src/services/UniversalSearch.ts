@@ -239,7 +239,9 @@ export async function runSearch(query: string, sources: SearchSource[], { timeou
   const settled = await Promise.all(sources.map(async (source) => {
     const controller = new AbortController();
     const onAbort = () => controller.abort();
-    signal?.addEventListener("abort", onAbort);
+    // A search stopped before it started never fires "abort" again: stop this source now.
+    if (signal?.aborted) controller.abort();
+    else signal?.addEventListener("abort", onAbort);
     try {
       const hits = await withTimeout(Promise.resolve().then(() => source.search(text, controller.signal)), timeoutMs, controller);
       return { source, hits: Array.isArray(hits) ? hits : [], unavailable: ((hits as { unavailableKinds?: SearchKind[] }).unavailableKinds || []) };

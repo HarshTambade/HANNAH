@@ -114,8 +114,8 @@ export const Account = {
     if (!getAccountHint()) return;
     void accountRequest("/api/account/events", { method: "POST", body: json({ event, data }) }).catch(() => undefined);
   },
-  readData: <T,>(namespace: string) => accountRequest<{ namespace: string; value: T | null; version: number; updatedAt: number | null }>(`/api/account/data/${namespace}`),
-  writeData: (namespace: string, value: unknown, baseVersion: number) => accountRequest<{ version: number; updatedAt: number }>(`/api/account/data/${namespace}`, { method: "PUT", body: json({ value, baseVersion }) }),
+  readData: <T,>(namespace: string) => accountRequest<{ namespace: string; value: T | null; version: number; updatedAt: number | null }>(`/api/account/data/${encodeURIComponent(namespace)}`),
+  writeData: (namespace: string, value: unknown, baseVersion: number) => accountRequest<{ version: number; updatedAt: number }>(`/api/account/data/${encodeURIComponent(namespace)}`, { method: "PUT", body: json({ value, baseVersion }) }),
 };
 
 /** Plain-language name for a database provider id from the server. */

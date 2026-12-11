@@ -104,6 +104,11 @@ describe("locking down a scope", () => {
     await expect(scope.fetch("https://cdn.test/pyodide/numpy.whl")).resolves.toBe("fetched https://cdn.test/pyodide/numpy.whl");
     await expect(scope.fetch("https://evil.test/")).rejects.toThrow(/blocked/);
     await expect(scope.fetch({ url: "https://evil.test/" })).rejects.toThrow(/blocked/);
+    // Dot segments and their encoded form resolve outside the prefix, so they are refused.
+    await expect(scope.fetch("https://cdn.test/pyodide/../npm/evil.js")).rejects.toThrow(/blocked/);
+    await expect(scope.fetch("https://cdn.test/pyodide/%2e%2e/npm/evil.js")).rejects.toThrow(/blocked/);
+    await expect(scope.fetch("https://cdn.test/pyodide/@evil.test/")).resolves.toBe("fetched https://cdn.test/pyodide/@evil.test/");
+    await expect(scope.fetch("not a url")).rejects.toThrow(/blocked/);
     expect(() => new scope.XMLHttpRequest()).toThrow(/blocked/);
     expect(() => new scope.WebSocket()).toThrow(/blocked/);
     expect("fetch" in proto).toBe(false);

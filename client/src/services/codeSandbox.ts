@@ -247,7 +247,10 @@ export function lockDownScope(scope: object, options: { allowFetch?: { prefix: s
       const { prefix, fetch: realFetch } = options.allowFetch;
       replacement = function guardedFetch(input: unknown, init?: unknown) {
         const url = typeof input === "string" ? input : String((input as { url?: string })?.url ?? input);
-        if (!url.startsWith(prefix)) return Promise.reject(new TypeError("fetch is blocked in HANNAH's code sandbox (no network)."));
+        // Compare the address fetch will really request: "…/full/../../other/" starts with the prefix as text but resolves outside it.
+        let resolved = "";
+        try { resolved = new URL(url, (scope as { location?: { href?: string } }).location?.href).href; } catch { /* not a URL: refused below */ }
+        if (!resolved.startsWith(prefix)) return Promise.reject(new TypeError("fetch is blocked in HANNAH's code sandbox (no network)."));
         return realFetch(input, init);
       };
     }

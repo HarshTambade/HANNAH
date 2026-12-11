@@ -1,7 +1,24 @@
 import { PluginManifestSchema, type PluginManifest, type InstalledPlugin } from "./PluginManifest";
 import { GuardianAgent } from "./GuardianAgent";
+import { getAppVersion } from "./appInfo";
 
 const STORAGE_KEY = "hannah.plugins.v1";
+
+/**
+ * Compare two dotted versions number by number ("1.10.0" is newer than
+ * "1.9.0", which a plain string comparison gets wrong). Missing or non-numeric
+ * parts count as 0; a pre-release suffix ("-beta") is ignored.
+ */
+export function compareVersions(a: string, b: string): number {
+  const parts = (value: string) => value.trim().replace(/^v/i, "").split(/[-+]/)[0].split(".").map((part) => Number.parseInt(part, 10) || 0);
+  const left = parts(a);
+  const right = parts(b);
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference) return difference > 0 ? 1 : -1;
+  }
+  return 0;
+}
 
 function readPlugins(): InstalledPlugin[] {
   try {
@@ -57,8 +74,8 @@ export const PluginLoader = {
 
     // Version check
     if (manifest.minHannahVersion) {
-      const current = "1.0.3";
-      if (manifest.minHannahVersion > current) {
+      const current = getAppVersion();
+      if (compareVersions(manifest.minHannahVersion, current) > 0) {
         issues.push(`Requires HANNAH v${manifest.minHannahVersion}, current is v${current}`);
       }
     }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BACKUP_VERSION, BackupError, canonical, collect, createBackup, mergeLists, NEVER_BACKED_UP, readBackup, restoreBackup } from "../services/Backup";
+import { BACKUP_VERSION, BackupError, canonical, collect, createBackup, mergeLists, NEVER_BACKED_UP, readBackup, restoreBackup, toBase64 } from "../services/Backup";
 
 /** localStorage with length/key, which the backup enumerates. */
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -84,6 +84,12 @@ describe("backup", () => {
     expect(backup.manifest.encrypted).toBe(true);
     expect((backup.sections.memories!["hannah.memory.v1"] as Array<{ content: string }>)[0].content).toBe("I live in Pune");
   }, 20_000);
+
+  it("encodes megabytes as base64 without overflowing the call stack", () => {
+    const bytes = new Uint8Array(3_000_000).map((_, index) => index % 251);
+    const encoded = toBase64(bytes);
+    expect(encoded).toBe(Buffer.from(bytes).toString("base64"));
+  });
 
   it("refuses a backup from a newer HANNAH instead of half-restoring it", async () => {
     const newer = { ...JSON.parse(await createBackup()), version: BACKUP_VERSION + 1 };

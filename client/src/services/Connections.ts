@@ -10,6 +10,7 @@ import { Capacitor } from "@capacitor/core";
 import { accountRequest } from "./Account";
 import { getAccountHint } from "./api";
 import type { HANNAHTool } from "./DeviceTools";
+import { webHref } from "./webHref";
 
 export type ConnectionProviderId = "google" | "microsoft";
 export type ConnectionProvider = {
@@ -59,7 +60,10 @@ const query = (params: Record<string, string | number | undefined>) => {
   return text ? `?${text}` : "";
 };
 
-async function openSignIn(url: string) {
+async function openSignIn(address: string) {
+  // Only ever navigate to a web address: a javascript: or other scheme from a bad answer would run in this page.
+  const url = webHref(address);
+  if (!url) throw new Error("The sign-in address from the server isn't a web address.");
   const platform = Capacitor.getPlatform();
   if (platform === "web") {
     window.location.assign(url);

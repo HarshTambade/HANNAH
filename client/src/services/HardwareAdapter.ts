@@ -134,8 +134,14 @@ export class WebSocketHardwareAdapter extends BaseHardwareAdapter {
       const timer = setTimeout(() => fail("The device didn't answer within 10 seconds."), this.timeoutMs);
       socket.onopen = () => socket.send(JSON.stringify({ type: "hello", app: "hannah", version: 1, pairingCode }));
       socket.onerror = () => fail("Couldn't connect to the device.");
-      socket.onclose = () => { if (!this.device) fail("The device closed the connection."); else this.handleClose(); };
+      // Events from a socket this adapter has already replaced (pairing again, or unpairing) are ignored:
+      // a late close from the old socket must not drop the new device's connection.
+      socket.onclose = () => {
+        if (this.socket !== socket) return fail("The device closed the connection.");
+        if (!this.device) fail("The device closed the connection."); else this.handleClose();
+      };
       socket.onmessage = (event) => {
+        if (this.socket !== socket) return;
         const message = this.parse(event.data);
         if (!message) return;
         this.lastSeen = Date.now();

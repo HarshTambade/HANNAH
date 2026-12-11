@@ -195,6 +195,21 @@ describe("hardware pairs and commands only with the device's own answer", () => 
     await adapter.pair("ws://lamp.local");
     await expect(adapter.sendCommand({ type: "expression", payload: {} })).rejects.toThrow(/didn't confirm/);
   });
+
+  it("a late close from the previous device doesn't drop the one paired after it", async () => {
+    const sockets: Array<{ onclose: ((event: unknown) => void) | null }> = [];
+    const first = fakeDevice((message) => (message.type === "hello" ? { type: "welcome", deviceId: "a", name: "Old", modalities: [] } : null));
+    const second = fakeDevice((message) => (message.type === "hello" ? { type: "welcome", deviceId: "b", name: "New", modalities: [] } : message.type === "command" ? { type: "ack", id: message.id, status: "ok" } : null));
+    let next = first.factory;
+    const adapter = new WebSocketHardwareAdapter((url) => { const socket = next(); sockets.push(socket as never); return socket as never; }, 500);
+    await adapter.pair("ws://old.local");
+    next = second.factory;
+    await adapter.pair("ws://new.local");
+    // The browser delivers the old socket's close event after the new device is paired.
+    sockets[0].onclose?.({});
+    expect(adapter.isPaired()).toBe(true);
+    expect(await adapter.sendCommand({ type: "audio", payload: {} })).toEqual({ status: "acknowledged" });
+  });
 });
 
 describe("delegated agents do real work", () => {
