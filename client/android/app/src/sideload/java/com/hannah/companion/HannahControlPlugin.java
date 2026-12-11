@@ -39,9 +39,14 @@ public class HannahControlPlugin extends Plugin {
         HannahControlService.listener = (state) -> notifyListeners("state", toJS(state));
     }
 
+    /** The autopilot question while it's on screen. */
+    private AlertDialog autopilotDialog;
+
     @Override
     protected void handleOnDestroy() {
         HannahControlService.listener = null;
+        // A dialog left behind by a closed activity would never answer, and phone control waits while one is open.
+        if (autopilotDialog != null) autopilotDialog.dismiss();
     }
 
     private static JSObject toJS(JSONObject json) {
@@ -90,7 +95,18 @@ public class HannahControlPlugin extends Plugin {
             return;
         }
         getActivity().runOnUiThread(() -> {
+            if (autopilotDialog != null && autopilotDialog.isShowing()) {
+                call.reject("The autopilot question is already on screen.", "BUSY");
+                return;
+            }
             boolean[] answered = { false };
+            boolean[] closed = { false };
+            // While this is on screen HannahControlService does nothing: a fallback tap is a real touch and could land on it.
+            Runnable close = () -> {
+                if (closed[0]) return;
+                closed[0] = true;
+                HannahControlService.questionsOpen.decrementAndGet();
+            };
             AlertDialog dialog = new AlertDialog.Builder(getActivity())
                 .setTitle("Turn on autopilot?")
                 .setMessage("HANNAH will stop asking before ordinary steps while she uses your phone: opening apps, typing, and buttons that send or post.\n\n"
@@ -98,19 +114,31 @@ public class HannahControlPlugin extends Plugin {
                     + "Every step is in Settings → Phone control, and Stop in the notification ends it at once.")
                 .setPositiveButton("Turn on autopilot", (d, which) -> {
                     answered[0] = true;
+                    close.run();
                     HannahControlService.saveMode(getContext(), HannahControlPolicy.MODE_AUTOPILOT);
                     call.resolve(new JSObject().put("mode", HannahControlPolicy.MODE_AUTOPILOT));
                 })
                 .setNegativeButton("Keep asking", (d, which) -> {
                     answered[0] = true;
+                    close.run();
                     call.resolve(new JSObject().put("mode", HannahControlService.savedMode(getContext())));
                 })
                 .create();
             dialog.setOnDismissListener((d) -> {
+                close.run();
+                if (autopilotDialog == d) autopilotDialog = null;
                 if (!answered[0]) call.resolve(new JSObject().put("mode", HannahControlService.savedMode(getContext())));
             });
             if (dialog.getWindow() != null) dialog.getWindow().getDecorView().setFilterTouchesWhenObscured(true);
-            dialog.show();
+            HannahControlService.questionsOpen.incrementAndGet();
+            autopilotDialog = dialog;
+            try {
+                dialog.show();
+            } catch (RuntimeException error) {
+                close.run();
+                autopilotDialog = null;
+                call.reject("Android couldn't show the autopilot question.", "FAILED");
+            }
         });
     }
 

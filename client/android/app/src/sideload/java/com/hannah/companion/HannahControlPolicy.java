@@ -194,14 +194,25 @@ final class HannahControlPolicy {
         if (isSettings(pkg) && SECURITY_SETTINGS.matcher(item.label).find()) return Decision.refuse("SECURITY_SETTINGS", "That opens Settings about security, privacy, accounts or accessibility. HANNAH never changes those.");
 
         boolean press = "click".equals(action) || "long-press".equals(action);
-        String label = item.label.toLowerCase(Locale.ROOT);
-        if (press && PAY_LABEL.matcher(label).find()) return Decision.ask("this looks like paying or buying (“" + shorten(item.label) + "”)");
-        if (press && DELETE_LABEL.matcher(label).find()) return Decision.ask("this looks like deleting something (“" + shorten(item.label) + "”)");
+        // Icon buttons often have no text, only an id like "btn_delete" or "payButton": its words count too.
+        String ids = idWords(item.viewId);
+        String label = (item.label + " " + ids).trim().toLowerCase(Locale.ROOT);
+        String shown = shorten(item.label.isEmpty() ? ids : item.label);
+        if (press && PAY_LABEL.matcher(label).find()) return Decision.ask("this looks like paying or buying (“" + shown + "”)");
+        if (press && DELETE_LABEL.matcher(label).find()) return Decision.ask("this looks like deleting something (“" + shown + "”)");
         if (asksEveryAction(pkg)) return Decision.ask(isSettings(pkg) ? "it's in Settings, which can change how your phone works" : "it's in the Play Store, where apps are installed and bought");
         if (autopilot) return Decision.allow();
-        if (press && ASK_LABEL.matcher(label).find()) return Decision.ask("this button may send, change or publish something (“" + shorten(item.label) + "”)");
+        if (press && ASK_LABEL.matcher(label).find()) return Decision.ask("this button may send, change or publish something (“" + shown + "”)");
         if ("set-text".equals(action) && !typedHere) return Decision.ask("HANNAH hasn't typed in this app yet in this session");
         return Decision.allow();
+    }
+
+    /** "com.app:id/btn_deleteChat" → "btn delete Chat": a view id's name as words, for the label checks. */
+    static String idWords(String viewId) {
+        String id = viewId == null ? "" : viewId;
+        int slash = id.indexOf(":id/");
+        if (slash >= 0) id = id.substring(slash + 4);
+        return id.replaceAll("([a-z0-9])([A-Z])", "$1 $2").replaceAll("[_\\-.]+", " ").trim();
     }
 
     static String shorten(String text) {

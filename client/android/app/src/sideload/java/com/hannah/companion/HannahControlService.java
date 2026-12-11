@@ -57,7 +57,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   session they agreed to in a native dialog. A session lasts 10 minutes by
  *   default (30 at most) and shows an ongoing notification with Stop the
  *   whole time; Stop, swiping the notification away, the Stop button in
- *   HANNAH, or turning the service off ends it before the next action.
+ *   HANNAH, or turning the service off ends it before the next action. A
+ *   new request ends the running session before asking, so a yes is never
+ *   stretched over a task the person didn't see.
  * - HANNAH acts only on what she just observed: every action names the
  *   latest observation (at most 30 seconds old) and, for an element, its
  *   ref; the element there must still be the same one, or nothing happens.
@@ -67,7 +69,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * - What needs a yes, and what is never done, is HannahControlPolicy. The
  *   yes comes from an AlertDialog this service draws as an accessibility
  *   overlay: it belongs to HANNAH's package, which the service never acts
- *   on, so neither the web page nor the model can press it.
+ *   on, so neither the web page nor the model can press it. While any of
+ *   HANNAH's questions is on screen nothing is done, and after a yes the
+ *   screen is checked again before acting.
  * - Every observation and action goes into a log the person sees in
  *   Settings → Phone control, and the last one is in the notification.
  *   Typed text is logged by length only.
@@ -119,6 +123,13 @@ public class HannahControlService extends AccessibilityService {
     private static final ArrayDeque<Long> recentActions = new ArrayDeque<>();
     private static final ArrayDeque<JSONObject> log = new ArrayDeque<>();
     private static String lastLine = "";
+
+    /**
+     * HANNAH's own approval dialogs on screen right now (this service's and
+     * HannahControlPlugin's autopilot dialog). While one is up, no action runs:
+     * a fallback tap is a real touch and could land on its buttons.
+     */
+    static final AtomicInteger questionsOpen = new AtomicInteger();
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -254,7 +265,10 @@ public class HannahControlService extends AccessibilityService {
 
     /** Ask the person, in a native dialog, to let HANNAH use the phone; resolves true when they agree. */
     void startSession(String reason, long minutes, Answer answer) {
-        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+        // A new request never extends the current session: it ends first, so nothing acts while the person decides,
+        // and the yes below covers only this request, this mode and this time.
+        stopSession("A new request to use the phone replaced this one.");
+        if (!stopVisible(this)) {
             answer.done(false, "NOTIFICATIONS_DENIED", "Notifications are off for HANNAH. Android needs them to show that HANNAH is using your phone, with a Stop button. Allow notifications, then ask again.");
             return;
         }
@@ -290,6 +304,15 @@ public class HannahControlService extends AccessibilityService {
             });
             answer.done(true, null, null);
         });
+    }
+
+    /** Whether the notification with Stop can be seen: notifications on for HANNAH and its channel not turned off. */
+    static boolean stopVisible(Context context) {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false;
+        if (Build.VERSION.SDK_INT < 26) return true;
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager == null ? null : manager.getNotificationChannel(CHANNEL);
+        return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
     /** Ends the session at once: the next action finds none. Safe from any thread, with or without the service. */
@@ -337,7 +360,13 @@ public class HannahControlService extends AccessibilityService {
     private void ask(String title, String message, String yes, String no, YesNo answered) {
         main.post(() -> {
             AtomicInteger once = new AtomicInteger();
-            YesNo reply = (value) -> { if (once.getAndIncrement() == 0) answered.answered(value); };
+            boolean[] counted = { false };
+            // The count drops before the answer goes out, so the approved action isn't held up by its own dialog.
+            YesNo reply = (value) -> {
+                if (once.getAndIncrement() != 0) return;
+                if (counted[0]) questionsOpen.decrementAndGet();
+                answered.answered(value);
+            };
             AlertDialog dialog = new AlertDialog.Builder(new ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault_Dialog_Alert))
                 .setTitle(title)
                 .setMessage(message)
@@ -356,6 +385,8 @@ public class HannahControlService extends AccessibilityService {
                 dialog.getWindow().getDecorView().setFilterTouchesWhenObscured(true);
             }
             try {
+                questionsOpen.incrementAndGet();
+                counted[0] = true;
                 dialog.show();
                 openDialog = dialog;
                 main.postDelayed(() -> { if (dialog.isShowing()) dialog.dismiss(); }, ASK_TIMEOUT_MS);
@@ -632,10 +663,25 @@ public class HannahControlService extends AccessibilityService {
                 throw new ControlException("DENIED", "The person declined, so HANNAH didn't do it.");
             }
             if (typingFirst) synchronized (lock) { typingAllowed.add(pkg); }
-            // The screen may have moved on while the dialog was up: it must still be what was observed.
-            if (before != null) node = sameElement(ref, before);
+            // The screen may have moved on while the dialog was up: it must still be the app and element observed,
+            // and must not have become one HANNAH never acts on (a code screen, a password manager).
+            if (before != null) {
+                Snapshot fresh = snapshot();
+                if (!fresh.pkg.equals(before.pkg)) throw new ControlException("CHANGED", "A different app is in front now than the one you approved. Observe again before acting.");
+                HannahControlPolicy.Decision again = HannahControlPolicy.decide(mode, action, fresh.pkg, getPackageName(), fresh.text, fresh.heading, target, openPackage, true);
+                if (again.verdict == HannahControlPolicy.Verdict.REFUSE) {
+                    addLog(action, appName, targetName, "refused");
+                    throw new ControlException(again.code, again.why);
+                }
+                node = sameElement(ref, before);
+            }
         }
         stillAllowed(session);
+        if (questionsOpen.get() > 0) throw new ControlException("BUSY", "One of HANNAH's questions is on screen. She waits for the person's answer before doing anything else.");
+        if (!stopVisible(this)) {
+            stopSession("Notifications were turned off.");
+            throw new ControlException("STOPPED", "Notifications are off for HANNAH, so the Stop button can't be seen. Phone control stopped.");
+        }
 
         boolean performed;
         try {
@@ -893,7 +939,7 @@ public class HannahControlService extends AccessibilityService {
             .build();
         NotificationManager manager = getSystemService(NotificationManager.class);
         // Notifications turned off mid-session: without the Stop button in view, control ends.
-        if (manager == null || !NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+        if (manager == null || !stopVisible(this)) {
             stopSession("Notifications were turned off.");
             return;
         }

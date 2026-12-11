@@ -119,6 +119,19 @@ public class HannahControlPolicyTest {
     }
 
     @Test
+    public void iconButtonsAreJudgedByTheirViewIdToo() {
+        assertEquals("btn delete Chat", HannahControlPolicy.idWords("com.app:id/btn_deleteChat"));
+        // No text, only an id: paying and deleting still ask in autopilot, sending asks in ask mode.
+        for (String id : new String[] { "com.shop:id/pay_button", "com.shop:id/buyNow", "com.app:id/menu_delete", "com.app:id/action_uninstall" }) {
+            assertEquals(id, Verdict.ASK, HannahControlPolicy.decide(AUTO, "click", "com.shop", OWN, "Cart", "Cart", new Target("", "", id, false, false), null, false).verdict);
+        }
+        assertEquals(Verdict.ASK, HannahControlPolicy.decide(ASK, "click", "com.whatsapp", OWN, "Chats", "Chats", new Target("", "", "com.whatsapp:id/send", false, false), null, false).verdict);
+        assertEquals(Verdict.ALLOW, HannahControlPolicy.decide(AUTO, "click", "com.whatsapp", OWN, "Chats", "Chats", new Target("", "", "com.whatsapp:id/send", false, false), null, false).verdict);
+        // "payment_history" is not "pay": only whole words count.
+        assertEquals(Verdict.ALLOW, HannahControlPolicy.decide(AUTO, "click", "com.shop", OWN, "Orders", "Orders", new Target("", "", "com.shop:id/payment_history", false, false), null, false).verdict);
+    }
+
+    @Test
     public void unknownActionsAreRefused() {
         assertEquals("INVALID", HannahControlPolicy.decide(AUTO, "swipe-notifications", "com.whatsapp", OWN, "", "", null, null, false).code);
     }
