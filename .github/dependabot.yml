@@ -46,6 +46,10 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    ignore:
+      # mkosi is pinned together with robot-os (test_pinned_versions_match_ci) and
+      # changes image output between releases; it is moved by hand with that pin.
+      - dependency-name: "systemd/mkosi"
 
   - package-ecosystem: docker
     directories: ["/", "/email-security"]
