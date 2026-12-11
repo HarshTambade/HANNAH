@@ -22,6 +22,7 @@ import { findApps } from "./apps.mjs";
 import { inspectPdf, notesDocument, pdfFileName } from "./notes.mjs";
 import { CONTROL_METHODS, createControlTools, createUnsupportedAdapter } from "./control.mjs";
 import { createLocalChannels, LOCAL_CHANNEL_METHODS } from "./messages.mjs";
+import { createMcpServers, MCP_METHODS } from "./mcp.mjs";
 
 export const LIMITS = Object.freeze({
   readBytes: 256 * 1024,
@@ -415,6 +416,16 @@ export function createDesktopTools(deps) {
     home,
     now,
   });
+  // ----- MCP servers the person added (mcp.mjs): started or reached from here, their calls decided here -----
+  const mcp = createMcpServers({
+    storePath: deps.mcpStorePath ?? path.join(path.dirname(deps.storePath), "mcp-servers.json"),
+    confirm: deps.confirm,
+    record,
+    secrets: deps.secrets,
+    connect: deps.mcpConnect,
+    onAutopilot: deps.onMcpAutopilot,
+    now,
+  });
 
   const publicFolder = (folder) => ({ id: folder.id, name: folder.name, path: folder.path, access: folder.access, addedAt: folder.addedAt, sandbox: folder.sandbox?.enabled ? { image: folder.sandbox.image, network: folder.sandbox.network === true } : null });
 
@@ -585,6 +596,7 @@ export function createDesktopTools(deps) {
   return {
     ...control,
     ...localChannels,
+    ...mcp,
 
     async listFolders() {
       const state = await load();
@@ -1405,4 +1417,5 @@ export const BRIDGED_METHODS = Object.freeze([
   "saveNotesPdf", "revealNotes",
   ...CONTROL_METHODS,
   ...LOCAL_CHANNEL_METHODS,
+  ...MCP_METHODS,
 ]);

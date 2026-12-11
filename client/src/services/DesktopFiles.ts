@@ -98,6 +98,19 @@ export interface HannahDesktopPlugin {
   removeLocalSender(options: { kind: LocalChannelKind; handle: string }): Promise<LocalChannel>;
   pollLocalChannels(): Promise<{ messages: LocalMessage[] }>;
   replyLocalChannel(options: { kind: LocalChannelKind; messageId: string; text: string }): Promise<{ sent: boolean; to: string }>;
+  /** MCP servers the person adds (mcp.mjs): added after a system dialog; calls decided in the main process. */
+  mcpServers(): Promise<McpOverview>;
+  addMcpServer(options: McpServerInput): Promise<{ server: UserMcpServer }>;
+  importMcpServers(options: { json: string }): Promise<{ added: UserMcpServer[]; skipped: Array<{ name: string; reason: string }> }>;
+  setMcpServerEnabled(options: { id: string; enabled: boolean }): Promise<{ server: UserMcpServer }>;
+  reconnectMcpServer(options: { id: string }): Promise<{ server: UserMcpServer }>;
+  removeMcpServer(options: { id: string }): Promise<{ removed: boolean }>;
+  forgetMcpToolApproval(options: { id: string; tool: string }): Promise<{ server: UserMcpServer }>;
+  mcpTools(): Promise<{ tools: UserMcpTool[]; stopped: boolean; servers: Array<{ id: string; name: string; status: McpServerStatus; error: string | null }> }>;
+  callMcpTool(options: { serverId: string; tool: string; arguments: Record<string, unknown> }): Promise<McpCallResult>;
+  setMcpAutopilot(options: { on: boolean; minutes?: number }): Promise<McpAutopilot>;
+  stopMcpTools(): Promise<{ stopped: boolean; autopilot: McpAutopilot }>;
+  resumeMcpTools(): Promise<{ stopped: boolean; autopilot: McpAutopilot }>;
   /** The desktop app itself: version, update channel and checks, tray, shortcut, hannah:// links. */
   desktopInfo(): Promise<DesktopInfo>;
   setUpdateChannel(options: { channel: UpdateChannel }): Promise<DesktopInfo>;
@@ -145,6 +158,23 @@ export type ControlActResult = Partial<ControlObservation> & { taskId: string; a
 export type LocalChannelKind = "imessage" | "signal";
 export type LocalChannel = { kind: LocalChannelKind; label: string; available: boolean; reason: string | null; enabled: boolean; account: string | null; allowed: string[]; asking: Array<{ from: string; name: string | null; at: number; preview: string }>; lastError: string | null };
 export type LocalMessage = { kind: LocalChannelKind; id: string; from: string; name: string; text: string };
+
+export type McpServerStatus = "off" | "not-started" | "connecting" | "connected" | "error";
+/** never: read-only, runs without asking; once: asks (or "always allow" / autopilot); always: asks every time; refused: never called. */
+export type McpToolAsks = "never" | "once" | "always" | "refused";
+export type UserMcpTool = { serverId: string; server: string; name: string; title: string | null; description: string; inputSchema: { type: "object"; properties?: Record<string, unknown>; required?: string[] }; readOnly: boolean; destructive: boolean; asks: McpToolAsks; alwaysAllowed?: boolean };
+export type UserMcpServer = {
+  id: string; name: string; type: "stdio" | "http"; enabled: boolean; addedAt: number;
+  command?: string; envNames?: string[]; cwd?: string | null; url?: string; headerNames?: string[];
+  status: McpServerStatus; error: string | null; tools: UserMcpTool[];
+};
+export type McpAutopilot = { on: boolean; until: number | null };
+export type McpCallRecord = { at: number; server: string; tool: string; decision: string; ok: boolean };
+export type McpOverview = { servers: UserMcpServer[]; autopilot: McpAutopilot; stopped: boolean; secureStorage: boolean; recentCalls: McpCallRecord[] };
+export type McpServerInput =
+  | { type: "stdio"; name: string; command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
+  | { type: "http"; name: string; url: string; headerName?: string; token?: string };
+export type McpCallResult = { server: string; tool: string; decision: string; isError: boolean; text: string; truncated: boolean };
 
 export type UpdateChannel = "stable" | "beta";
 export type DesktopInfo = {

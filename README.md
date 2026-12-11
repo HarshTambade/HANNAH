@@ -803,6 +803,7 @@ For fully offline use, pick the **WebLLM Local** or **On-device AI** inference m
 | `search_memories` | — | Searches the facts you asked HANNAH to remember. |
 | `save_memory` | ✅ | Saves one fact you asked her to remember. |
 | `mcp_<server>_<tool>` | ✅ | Tools from outside MCP servers the operator connected (operator sessions only). Every call needs approval. |
+| `mcp_my_<server>_<tool>` | Depends | Tools from MCP servers you added in the desktop app. Read-only tools run; others ask in a system dialog; see [MCP integration](#mcp-integration). |
 
 The Guardian reviews **every** tool, including the ones that need no approval. Memory writes and deletions and saved-credential removal also need approval. Shell execution, arbitrary file-system access and notification reading are not available.
 
@@ -1339,6 +1340,14 @@ The MCP server exposes no shell, file, messaging or computer-control tools. See 
 
 **HANNAH as an MCP client.** List outside Streamable HTTP servers in `HANNAH_MCP_SERVERS` and their tools become available in chat for sessions with the operator token. Each call goes through the Guardian and an approval card that shows the server, tool and arguments, because HANNAH can't know what an outside tool changes. URLs must be https, or http on localhost. [`server/mcp-client.js`](./server/mcp-client.js) is tested against HANNAH's own MCP server.
 
+**Your own MCP servers (desktop app).** As in Claude Code or Claude Desktop, you can add MCP servers yourself in **Settings → Desktop access → MCP servers**, or paste a Claude-Desktop-style `mcpServers` JSON to import them. Their tools reach HANNAH as `mcp_my_<server>_<tool>`. The rules live in Electron's main process ([`client/plugins/desktop-tools/electron/dist/mcp.mjs`](./client/plugins/desktop-tools/electron/dist/mcp.mjs)), using the official `@modelcontextprotocol/sdk` client:
+
+- **Local (stdio) servers** run on your computer as you, started by the desktop app (never by HANNAH's server), without a shell. Adding one shows the exact command line in a system dialog first. **Remote servers** use Streamable HTTP: https, or http on localhost, with an optional header token.
+- **Secrets:** tokens and environment variables are sealed with Electron `safeStorage` (the system keychain) and never written in the clear, shown in Settings or written to the activity list. Without secure storage they aren't stored at all.
+- **Calls:** tools their server marks `readOnlyHint` run without asking. Others ask in a system dialog (**Allow once**, **Always allow this tool**, **Don't allow**) unless you turn on **autopilot** for up to two hours (itself confirmed in a system dialog). Tools marked `destructiveHint` ask every time.
+- **Always asks, in every mode and whatever the hints say:** tools that pay or buy, delete, overwrite files, run commands, or touch system settings, security or a password manager, and calls whose arguments press a pay button or delete. Tools for CAPTCHAs, passkeys and verification codes are never called; HANNAH hands them back to you.
+- **Your record and stop:** every call (server, tool and decision, never the arguments) is listed in Settings. **Stop MCP tools** there, in the HANNAH menu, or the emergency-stop shortcut ends autopilot, cancels calls in flight and refuses new ones until you turn them back on. Status and start-up errors (with the server's output, secrets blanked out) show next to each server.
+
 **Agent2Agent (A2A).** `GET /.well-known/agent-card.json` serves HANNAH's agent card, and `POST /api/a2a` accepts JSON-RPC `message/send` with text parts. Remote agents get conversation only, with no device tools, memories or account data. They use the same credentials as the API.
 
 ---
@@ -1664,7 +1673,7 @@ curl -s http://localhost:3001/api/chat \
 │   ├── android/ · ios/         # Checked-in native projects
 │   ├── native/macos-control/   # Swift helper: Accessibility API + mouse and keyboard (computer control)
 │   ├── plugins/desktop-tools/  # Desktop rules in Electron's main process: files, commands, sandbox,
-│   │                           #   screen, apps, browser, computer control, iMessage and Signal
+│   │                           #   screen, apps, browser, computer control, iMessage and Signal, your MCP servers
 │   ├── scripts/                # Avatar compression, native patches, size checks, macOS control build and check
 │   └── playwright.config.ts
 ├── cli/                        # `hannah` command-line tool

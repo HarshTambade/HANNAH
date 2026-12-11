@@ -1,7 +1,7 @@
 // Electron side of the HannahDesktop Capacitor plugin. One instance lives in
 // the main process; the web page reaches only the methods in BRIDGED_METHODS.
 // Native dialogs come from here, so web content can't fake an approval.
-import { app, BrowserWindow, desktopCapturer, dialog, Notification, screen, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, Notification, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import { promises as fsp } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -94,6 +94,14 @@ const loginItem = {
   },
 };
 
+// Tokens and environment variables of the person's MCP servers (mcp.mjs), sealed with the system keychain.
+// On Linux without a keyring Electron falls back to a fixed key ("basic_text"), which isn't secret, so that counts as unavailable.
+const mcpSecrets = {
+  available: () => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend?.() !== "basic_text"),
+  seal: (text) => safeStorage.encryptString(text).toString("base64"),
+  open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, "base64")),
+};
+
 const launchedAtLogin = () => process.argv.includes(LOGIN_FLAG) || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin === true);
 
 class HannahDesktopImpl {
@@ -161,7 +169,12 @@ class HannahDesktopImpl {
       renderPdf: createPdfRenderer({ BrowserWindow, session }),
       openUrl: (url) => shell.openExternal(url),
       notify: ({ title, body }) => { if (Notification.isSupported()) new Notification({ title, body }).show(); },
+      // MCP servers the person added: local ones run as child processes of this app and stop when it quits.
+      mcpStorePath: path.join(app.getPath("userData"), "mcp-servers.json"),
+      secrets: mcpSecrets,
+      onMcpAutopilot: (state) => globalThis.__hannahMain?.setMcpAutopilotIndicator?.(state),
     });
+    app.on("will-quit", () => { void this.tools.closeMcpServers(); });
     // The tray menu (main.ts) can stop or pause screen viewing.
     globalThis.__hannahDesktopTools = this.tools;
     if (launchedAtLogin()) {

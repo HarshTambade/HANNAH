@@ -24,6 +24,7 @@ export default function McpServersCard() {
       </div>
       <pre className="mt-4 overflow-x-auto whitespace-pre-wrap break-all rounded-2xl bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-100">{example}</pre>
       <p className="mt-2 text-xs text-slate-500">Streamable HTTP servers only. URLs must be https (http only on localhost).</p>
+      <p className="mt-1 text-xs text-slate-500">Your own MCP servers, local or remote, go in the desktop app: Settings → Desktop access → MCP servers. They run on your computer, not on this server.</p>
       {operator && servers && (
         servers.length === 0
           ? <p className="mt-3 text-sm text-slate-500">No MCP servers are configured on this server yet.</p>

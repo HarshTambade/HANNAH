@@ -28,6 +28,18 @@ function findPackageRoot(entryPath, expectedName) {
   return null;
 }
 
+function manifestInNodeModules(packageName, fromDirectory) {
+  let current = fromDirectory;
+  while (current.startsWith(`${electronRoot}${sep}`) || current === electronRoot) {
+    const manifestPath = join(current, "node_modules", packageName, "package.json");
+    if (existsSync(manifestPath)) return manifestPath;
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
 function vendorPackage(packageName, requiringDirectory = electronRoot) {
   if (copied.has(packageName)) return;
   const requireFromDirectory = createRequire(join(requiringDirectory, "package.json"));
@@ -35,6 +47,11 @@ function vendorPackage(packageName, requiringDirectory = electronRoot) {
   try {
     entryPath = requireFromDirectory.resolve(packageName);
   } catch {
+    // Some packages export only subpaths (@modelcontextprotocol/sdk has no root entry), so
+    // resolving the bare name fails: find the package's folder the way Node looks for it.
+    entryPath = manifestInNodeModules(packageName, requiringDirectory);
+  }
+  if (!entryPath) {
     throw new Error(`Could not resolve Electron runtime dependency "${packageName}" from ${relative(electronRoot, requiringDirectory)}.`);
   }
   const found = findPackageRoot(entryPath, packageName);

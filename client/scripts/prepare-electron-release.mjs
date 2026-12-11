@@ -20,10 +20,14 @@ electronPackage.version = releaseRequested ? releaseTag.slice(1) : appPackage.ve
 // the entire application dependency tree into the packaged app. It is still
 // installed for `capacitor-electron vendor` and copied into vendor/node_modules.
 electronPackage.dependencies = {};
+// The MCP client SDK runs in the main process too: plugins/desktop-tools/electron/dist/mcp.mjs
+// starts and reaches the MCP servers the person adds. Same version as the web app's.
+const runtimePackages = ["electron-updater", "@modelcontextprotocol/sdk"];
 electronPackage.devDependencies = {
   ...electronPackage.devDependencies,
   electron: "^45.3.2",
   "electron-updater": "^6.6.2",
+  "@modelcontextprotocol/sdk": appPackage.dependencies["@modelcontextprotocol/sdk"],
 };
 // Build-tool security fixes the packager's own dependency ranges don't pick up yet.
 // minimatch < 11.0.1 (GHSA-g3hv-75wg-m249) comes in through @electron/universal and
@@ -47,14 +51,18 @@ const alreadyPrepared = typeof packScript === "string" && packScript.includes("e
 if (!alreadyPrepared && (typeof packScript !== "string" || !packScript.includes("electron-builder --config electron-builder.config.js") || !packScript.includes("capacitor-electron vendor"))) {
   throw new Error("Could not find the generated Capacitor Electron pack script.");
 }
-// Re-runnable: a folder prepared earlier (local development) keeps its rewritten pack script.
-electronPackage.scripts.pack = alreadyPrepared ? packScript : packScript.replace(
-  "electron-builder --config electron-builder.config.js",
-  "electron-builder --config electron-builder.yml",
-).replace(
-  "capacitor-electron vendor",
-  "capacitor-electron vendor && node ../scripts/vendor-electron-dependencies.mjs electron-updater",
-);
+// Re-runnable: a folder prepared earlier (local development) keeps its rewritten pack script,
+// with the vendored package list brought up to date.
+const vendorCommand = `node ../scripts/vendor-electron-dependencies.mjs ${runtimePackages.join(" ")}`;
+electronPackage.scripts.pack = alreadyPrepared
+  ? packScript.replace(/node \.\.\/scripts\/vendor-electron-dependencies\.mjs[^&]*?(?=\s*&&|$)/, vendorCommand)
+  : packScript.replace(
+    "electron-builder --config electron-builder.config.js",
+    "electron-builder --config electron-builder.yml",
+  ).replace(
+    "capacitor-electron vendor",
+    `capacitor-electron vendor && ${vendorCommand}`,
+  );
 writeFileSync(electronPackagePath, `${JSON.stringify(electronPackage, null, 2)}\n`);
 
 copyFileSync(resolve(clientRoot, "electron-main.ts"), resolve(electronRoot, "main.ts"));
