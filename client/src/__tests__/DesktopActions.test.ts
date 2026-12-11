@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ platform: "electron" }));
-vi.mock("@capacitor/core", () => ({ Capacitor: { getPlatform: () => state.platform }, registerPlugin: () => ({}) }));
+const state = vi.hoisted(() => ({ platform: "electron", plugin: {} as Record<string, unknown> }));
+vi.mock("@capacitor/core", () => ({ Capacitor: { getPlatform: () => state.platform }, registerPlugin: () => state.plugin }));
 vi.mock("../services/api", () => ({ apiFetch: vi.fn(), apiUrl: (path: string) => path }));
 vi.mock("../services/ModelRouting", () => ({ routingRequest: () => ({ mode: "balanced" }) }));
 
@@ -52,5 +52,17 @@ describe("desktop actions", () => {
       expect(chosen.length).toBeLessThanOrEqual(MAX_TOOLS_PER_REQUEST);
     }
     expect(selectToolsForRequest(many, "Open VS Code and my project").map((tool) => tool.name)).toContain("desktop_open_app");
+  });
+
+  it("starting control without accessibility gives the platform's own reason: macOS's permission prompt only on a Mac", async () => {
+    const start = getDesktopActionTools().find((tool) => tool.name === "desktop_control_start")!;
+    const asked: string[] = [];
+    state.plugin.requestControlAccess = async () => { asked.push("asked"); return { accessibility: false }; };
+    state.plugin.controlStatus = async () => ({ platform: "win32", available: true, accessibility: false, reason: "PowerShell on this computer runs in Constrained Language Mode (set by your organization)." });
+    expect(await start.execute({ request: "Write a note", plan: ["type"] })).toEqual({ started: false, reason: "PowerShell on this computer runs in Constrained Language Mode (set by your organization)." });
+    expect(asked).toEqual([]);
+    state.plugin.controlStatus = async () => ({ platform: "darwin", available: true, accessibility: false, reason: null });
+    expect(await start.execute({ request: "Write a note", plan: ["type"] })).toMatchObject({ started: false, needsPermission: "accessibility", reason: expect.stringContaining("Privacy & Security") });
+    expect(asked).toEqual(["asked"]);
   });
 });

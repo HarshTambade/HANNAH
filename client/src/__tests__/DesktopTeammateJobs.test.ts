@@ -85,11 +85,11 @@ describe("teammate jobs on the desktop", () => {
   });
 
   type Desktop = NonNullable<Parameters<typeof runControlTask>[1]>["desktop"];
-  function controlDesktop({ allow = true, finish = "completed" as "completed" | "failed" | null } = {}) {
+  function controlDesktop({ allow = true, finish = "completed" as "completed" | "failed" | null, status = {} as Record<string, unknown> } = {}) {
     const log: string[] = [];
     let task = { id: "task_c1", request: "", plan: [] as string[], status: "planned", createdAt: 0, finishedAt: null, actions: [] as Array<{ kind: string; status?: string }>, observations: 0, failure: null as string | null, summary: null as string | null };
     const desktop = {
-      controlStatus: async () => ({ platform: "darwin", available: true, reason: null, accessibility: true, screenRecording: true, frontmost: null, session: {} }),
+      controlStatus: async () => ({ platform: "darwin", available: true, reason: null, accessibility: true, screenRecording: true, frontmost: null, session: {}, ...status }),
       startControl: async (options: { reason: string }) => { log.push(`start:${options.reason}`); if (!allow) throw new Error("You declined. HANNAH won't control the computer."); return {}; },
       startControlTask: async (options: { request: string; plan: string[] }) => { task = { ...task, request: options.request, plan: options.plan }; return task; },
       controlTasks: async () => ({ tasks: [task], session: {} }),
@@ -124,5 +124,13 @@ describe("teammate jobs on the desktop", () => {
     expect(await runControlTask(control, unfinished)).toMatchObject({ ok: false });
     expect(unfinished.log).toContain("finish:failed");
     expect(unfinished.log.at(-1)).toBe("stop");
+  });
+
+  it("without accessibility, a control job says why in the platform's own words and doesn't start", async () => {
+    const mac = controlDesktop({ status: { accessibility: false } });
+    expect(await runControlTask(control, mac)).toEqual({ ok: false, error: expect.stringContaining("System Settings → Privacy & Security → Accessibility") });
+    const windows = controlDesktop({ status: { platform: "win32", accessibility: false, reason: "PowerShell on this computer runs in Constrained Language Mode (set by your organization)." } });
+    expect(await runControlTask(control, windows)).toEqual({ ok: false, error: "The task didn't run: PowerShell on this computer runs in Constrained Language Mode (set by your organization)." });
+    expect(windows.log).toEqual([]);
   });
 });

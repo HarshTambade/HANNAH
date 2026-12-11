@@ -28,8 +28,10 @@
 // Python helper (client/native/linux-control, createLinuxAdapter): element
 // actions only, no synthetic clicks or keys (Wayland allows those only through
 // the RemoteDesktop portal). It's unit-tested with fakes and unverified on a
-// real GNOME session. Windows (UI Automation) isn't built yet: it reports that
-// honestly instead of guessing.
+// real GNOME session. Windows uses UI Automation and SendInput through a
+// PowerShell helper (client/native/windows-control, createWindowsAdapter) that
+// needs nothing beyond Windows itself; CI runs it against Notepad on a real
+// Windows runner (scripts/windows-control-check.mjs).
 import { execFile as nodeExecFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, promises as fsp } from "node:fs";
@@ -53,9 +55,29 @@ export const NEVER_CONTROL = [
   { test: (app) => /^(Keychain Access|Passwords|SecurityAgent)$/i.test(app.name || ""), why: "macOS passwords" },
   // Linux (AT-SPI app names and executables): the shell draws polkit and lock-screen prompts; keyrings and their prompts.
   { test: (app) => /^(gnome-shell|polkit-gnome-authentication-agent-1|polkit-kde-authentication-agent-1|gcr-prompter4?|pinentry(-[a-z0-9]+)?|seahorse|org\.gnome\.seahorse(\.application)?|gnome-keyring(-daemon)?|kwalletd[0-9]*|kwalletmanager[0-9]*|ksecretd)$/i.test(app.bundleId || "") || /^(gnome-shell|Passwords and Keys)$/i.test(app.name || ""), why: "the desktop's security prompts and passwords" },
+  // Windows (process names, which aren't translated, and file descriptions): UAC and sign-in prompts, the lock
+  // screen, Windows Hello enrollment, the Windows Security app.
+  { test: (app) => /^(consent|CredentialUIBroker|LogonUI|LockApp|SecHealthUI|SecurityHealthHost|SecurityHealthSystray|CredentialEnrollmentManager|PinEnrollmentBroker|BioEnrollmentHost|UserAccountControlSettings)$/i.test(app.bundleId || "") || /^(Windows Security|User Account Control|Windows Defender)$/i.test(app.name || ""), why: "Windows security prompts and sign-in" },
 ];
+/**
+ * Windows whose title alone says they're off limits: Credential Manager is a
+ * Control Panel page inside File Explorer, so its process says nothing.
+ * Exported for tests.
+ */
+export const NEVER_CONTROL_WINDOW = /^(Credential Manager|Stored User Names and Passwords|User Account Control|Windows Security|Windows Hello setup)$/i;
 /** Apps where every action asks first: typing there runs commands or changes the system. Exported for tests. */
-export const ASK_EVERY_ACTION = /(terminal|iterm|warp|alacritty|kitty|wezterm|hyper|ghostty|powershell|command prompt|windows terminal|konsole|gnome-terminal|xterm|ptyxis|kgx|tilix|terminator|system settings|system preferences|gnome-control-center|registry editor|activity monitor|disk utility|gnome-disks|console$)/i;
+export const ASK_EVERY_ACTION = /(terminal|iterm|warp|alacritty|kitty|wezterm|hyper|ghostty|powershell|command prompt|windows terminal|konsole|gnome-terminal|xterm|ptyxis|kgx|tilix|terminator|system settings|system preferences|gnome-control-center|registry editor|activity monitor|disk utility|gnome-disks|console$|command processor|console window host|task manager|microsoft management console|control panel|system configuration|^settings$)/i;
+/**
+ * The same by process name (Windows file descriptions are translated; process
+ * names aren't): shells and consoles, Registry Editor, Task Manager, the
+ * management consoles, Settings and Control Panel. Exported for tests.
+ */
+export const ASK_EVERY_PROCESS = /^(cmd|conhost|openconsole|windowsterminal|powershell|powershell_ise|pwsh|wsl|wslhost|bash|mintty|regedit|regedt32|taskmgr|mmc|systemsettings|control|msconfig|gpedit|secpol|compmgmt|devmgmt|diskmgmt|eventvwr|services|perfmon|resmon|systempropertiesadvanced|netplwiz|lusrmgr)$/i;
+/**
+ * Windows Control Panel pages open inside File Explorer, so they're told apart
+ * by window title: every action there asks. Exported for tests.
+ */
+export const ASK_EVERY_WINDOW = /^(Control Panel|All Control Panel Items|System and Security|Network and Internet|Hardware and Sound|User Accounts|Programs and Features|Programs|System Properties|Windows Defender Firewall|Windows Firewall|Network Connections|Network and Sharing Center|BitLocker Drive Encryption|Internet Properties|Security and Maintenance|Windows Tools|Administrative Tools|Device Manager|Services|Task Scheduler|Event Viewer|Computer Management|Local Group Policy Editor|Local Security Policy|System Configuration|Settings)$/i;
 /**
  * Proving you're a person or that it's you: CAPTCHAs, passkeys and security
  * keys, one-time and verification codes. HANNAH never presses, clicks, types
@@ -65,9 +87,16 @@ export const HUMAN_CHECK = /(captcha|i'?m not a robot|verify (that )?you('| a)re
 /** Keys that close, quit, delete or sign out. Exported for tests. */
 export function riskyKey(key, modifiers = []) {
   const k = String(key || "").toLowerCase();
-  const mods = new Set(modifiers.map((item) => String(item).toLowerCase().replace("command", "cmd").replace("option", "alt").replace("control", "ctrl")));
+  const mods = new Set(modifiers.map((item) => String(item).toLowerCase().replace("command", "cmd").replace("option", "alt").replace("control", "ctrl").replace(/^(windows|super)$/, "win")));
   if ((mods.has("cmd") && mods.has("shift") && k === "q") || (mods.has("ctrl") && mods.has("cmd") && k === "q")) return { refuse: true, why: "signs you out or locks the computer" };
   if (mods.has("cmd") && mods.has("alt") && (k === "escape" || k === "esc")) return { refuse: true, why: "opens Force Quit" };
+  // Windows: Win+L locks; Ctrl+Alt+Delete is the secure attention sequence (Windows ignores a synthetic one anyway).
+  if (mods.has("win") && k === "l") return { refuse: true, why: "locks the computer" };
+  if (mods.has("ctrl") && mods.has("alt") && ["delete", "forwarddelete", "backspace"].includes(k)) return { refuse: true, why: "opens the Windows security screen" };
+  if (mods.has("ctrl") && mods.has("shift") && (k === "escape" || k === "esc")) return { ask: true, why: "opens Task Manager" };
+  if (mods.has("win") && k === "r") return { ask: true, why: "opens Run, which runs commands" };
+  if (mods.has("win") && k === "x") return { ask: true, why: "opens the Windows power menu (shut down, terminal, settings)" };
+  if (mods.has("win") && k === "i") return { ask: true, why: "opens Windows Settings" };
   if ((mods.has("cmd") || mods.has("ctrl")) && ["q", "w"].includes(k)) return { ask: true, why: k === "q" ? "quits the app" : "closes the window or tab" };
   if ((mods.has("cmd") || mods.has("ctrl")) && ["delete", "backspace", "forwarddelete"].includes(k)) return { ask: true, why: "deletes" };
   if (mods.has("alt") && k === "f4") return { ask: true, why: "closes the window" };
@@ -92,7 +121,9 @@ export function createUnsupportedAdapter(platform) {
     ? "This build doesn't include HANNAH's macOS control helper, so she can't control apps here."
     : platform === "linux"
       ? "This build doesn't include HANNAH's Linux accessibility (AT-SPI) helper, so she can't control apps here. HANNAH can still open apps, use her own browser, files and approved commands."
-      : `Controlling apps isn't built for ${name} yet (planned: ${plan}). HANNAH can still open apps, use her own browser, files and approved commands here.`;
+      : platform === "win32"
+        ? "This build doesn't include HANNAH's Windows UI Automation helper, so she can't control apps here. HANNAH can still open apps, use her own browser, files and approved commands."
+        : `Controlling apps isn't built for ${name} yet (planned: ${plan}). HANNAH can still open apps, use her own browser, files and approved commands here.`;
   const refuse = async () => fail("UNSUPPORTED", reason);
   return { platform, available: false, reason, status: async () => ({ platform, available: false, reason }), requestAccess: refuse, observe: refuse, frontmost: refuse, act: refuse, running: refuse, activate: refuse, quit: refuse, window: refuse };
 }
@@ -118,8 +149,13 @@ export function createMacAdapter({ helperPath, execFile = nodeExecFile, timeoutM
   };
 }
 
+/** JSON with everything outside ASCII as \u escapes: it reads the same in any console code page. Exported for tests. */
+export function asciiJson(value) {
+  return JSON.stringify(value).replace(/[\u007f-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 /** One helper request: a process per command, JSON options on stdin, one JSON answer on stdout. */
-function helperRunner({ execFile, file, args, timeoutMs, missing }) {
+function helperRunner({ execFile, file, args, timeoutMs, missing, ascii = false }) {
   return (command, options = {}) => new Promise((resolve, reject) => {
     const child = execFile(file, [...args, command], { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
       let body = null;
@@ -130,7 +166,7 @@ function helperRunner({ execFile, file, args, timeoutMs, missing }) {
       if (error?.killed) return reject(new ControlError("TIMEOUT", "The app didn't answer in time."));
       reject(new ControlError("FAILED", "HANNAH's control helper stopped unexpectedly."));
     });
-    child.stdin?.end(JSON.stringify(options));
+    child.stdin?.end(ascii ? asciiJson(options) : JSON.stringify(options));
   });
 }
 
@@ -176,10 +212,57 @@ export function createLinuxAdapter({ helperPath, execFile = nodeExecFile, python
   };
 }
 
-/** The adapter for this platform. On Linux, only when the helper is in this build. */
+/** Windows PowerShell 5.1, by full path (every Windows 10 and 11 has it; a `powershell` on PATH could be anything). Exported for tests. */
+export function windowsPowerShellPath(env = process.env) {
+  return path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
+/**
+ * Windows: the UI Automation helper (client/native/windows-control/hannah_uia_control.ps1),
+ * run by Windows PowerShell 5.1 without profiles. `-ExecutionPolicy Bypass`
+ * applies to this one process, so the helper runs on PCs whose policy blocks
+ * scripts; a policy set by the organization (Group Policy) still wins, and
+ * the helper then can't start. Same protocol as the macOS helper, including
+ * clicks and keys (SendInput). PowerShell starts and compiles the helper's C#
+ * on every request, so each answer takes a second or two: the timeout is longer
+ * than on macOS, and a successful status is reused for a few seconds.
+ */
+export function createWindowsAdapter({ helperPath, execFile = nodeExecFile, env = process.env, powershell, timeoutMs = 20_000, statusMs = 5_000, now = Date.now } = {}) {
+  const run = helperRunner({
+    execFile,
+    file: powershell || windowsPowerShellPath(env),
+    args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helperPath],
+    timeoutMs,
+    missing: "Windows PowerShell isn't available, so HANNAH's UI Automation helper can't run.",
+    ascii: true,
+  });
+  let lastStatus = null;
+  const status = async () => {
+    if (lastStatus && now() - lastStatus.at < statusMs) return lastStatus.value;
+    const value = await run("status");
+    lastStatus = { at: now(), value };
+    return value;
+  };
+  return {
+    platform: "win32",
+    available: true,
+    status,
+    requestAccess: () => run("request-access"),
+    observe: (options) => run("observe", options),
+    frontmost: (options) => run("frontmost", options),
+    act: (command, options) => run(command, options),
+    running: () => run("running"),
+    activate: (options) => run("activate", options),
+    quit: (options) => run("quit", options),
+    window: (options) => run("window", options),
+  };
+}
+
+/** The adapter for this platform. On Linux and Windows, only when the helper is in this build. */
 export function createPlatformAdapter({ platform = process.platform, helperPath, execFile, exists = existsSync, env } = {}) {
   if (platform === "darwin" && helperPath) return createMacAdapter({ helperPath, execFile });
   if (platform === "linux" && helperPath && exists(helperPath)) return createLinuxAdapter({ helperPath, execFile, env });
+  if (platform === "win32" && helperPath && exists(helperPath)) return createWindowsAdapter({ helperPath, execFile, env });
   return createUnsupportedAdapter(platform);
 }
 
@@ -322,6 +405,7 @@ export function createControlTools(deps) {
     if (status.error) throw status.error;
     if (status.accessibility === false) {
       if (adapter.platform === "linux") fail("ACCESSIBILITY_UNAVAILABLE", status.reason || "The desktop's accessibility bus (AT-SPI) isn't reachable, so HANNAH can't read app windows.");
+      if (adapter.platform === "win32") fail("ACCESSIBILITY_UNAVAILABLE", status.reason || "Windows UI Automation isn't available, so HANNAH can't read app windows.");
       fail("ACCESSIBILITY_PERMISSION", "macOS hasn't given HANNAH Accessibility permission, which controlling apps needs. Open System Settings → Privacy & Security → Accessibility, turn on HANNAH, then try again.");
     }
     return status;
@@ -332,11 +416,21 @@ export function createControlTools(deps) {
     if (/^(HANNAH|Electron)$/i.test(app.name || "") || /^com\.hannah\.companion$|^com\.github\.Electron$/i.test(app.bundleId || "")) return "HANNAH's own windows (she can't approve her own requests)";
     return NEVER_CONTROL.find((rule) => rule.test(app))?.why || null;
   }
+  function refusedWindow(window) {
+    const title = String(window?.title || "").trim();
+    return title && NEVER_CONTROL_WINDOW.test(title) ? `${title} (passwords and security prompts)` : null;
+  }
+  /** Apps and windows where every action asks: shells, Registry Editor, Task Manager, settings. */
+  function asksEveryAction(app, window) {
+    return ASK_EVERY_ACTION.test(app?.name || "") || ASK_EVERY_PROCESS.test(app?.bundleId || "") || ASK_EVERY_WINDOW.test(String(window?.title || "").trim());
+  }
 
   async function observe(options = {}) {
     const raw = await adapter.observe({ pid: options.pid, maxNodes: options.maxNodes });
     const refused = refusedApp(raw.app);
     if (refused) fail("REFUSED_APP", `The app in front is ${raw.app.name}: HANNAH doesn't look into or control ${refused}. Switch to another app.`);
+    const refusedTitle = refusedWindow(raw.window);
+    if (refusedTitle) fail("REFUSED_APP", `The window in front is ${refusedTitle}: HANNAH doesn't look into or control it. Switch to another window.`);
     observation = { id: randomUUID().slice(0, 8), at: now(), raw, byPath: new Map((raw.elements || []).map((node) => [node.path, node])) };
     return observation;
   }
@@ -563,7 +657,7 @@ export function createControlTools(deps) {
       const describe = action === "type" || action === "set-value" ? `type “${String(options.text).slice(0, 120)}${String(options.text).length > 120 ? "…" : ""}”` : action === "key" ? `press ${[...(helperOptions.modifiers || []), helperOptions.key].join("+")}` : `${action.replace("-", " ")} ${targetName ? `“${targetName}”` : node?.role ? node.role.replace(/^AX/, "") : `at ${helperOptions.x}, ${helperOptions.y}`}`;
       if (["press", "click", "double-click"].includes(action) && targetName && deps.neverPress?.test(targetName)) fail("REFUSED", `HANNAH never presses “${targetName}”: paying and placing orders stay with you.`);
       let askWhy = null;
-      if (ASK_EVERY_ACTION.test(app?.name || "")) askWhy = `${app.name} can run commands or change system settings`;
+      if (asksEveryAction(app, before.window)) askWhy = `${app?.name || "this app"} can run commands or change system settings`;
       else if (["press", "click", "double-click"].includes(action) && targetName && deps.askBeforePress?.test(targetName)) askWhy = "this button may send, delete, change or publish something";
       else if (action === "key") {
         const risk = riskyKey(helperOptions.key, helperOptions.modifiers);
@@ -700,6 +794,7 @@ export function createControlTools(deps) {
       const front = await adapter.frontmost({ pid: match.pid });
       const target = (front.windows || []).find((window) => window.index === Number(index ?? front.window?.index ?? 0));
       if (!target) fail("NO_WINDOW", `${match.name} has no window ${index ?? ""}.`);
+      if (refusedWindow(target)) fail("REFUSED_APP", `HANNAH doesn't control ${refusedWindow(target)}.`);
       const task = taskId ? await taskById(String(taskId)) : null;
       if (action === "close") {
         const choice = await ask(task, { title: "Close a window?", message: `HANNAH wants to close “${target.title || "a window"}” in ${match.name}.`, detail: "Unsaved work in it may be lost if the app doesn't ask.", buttons: ["Close it", "Don't close"] });

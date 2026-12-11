@@ -18,7 +18,11 @@ const controlHelper = () => path.join(app.getAppPath().replace(/app\.asar$/, "ap
 const linuxControlHelper = () => (app.isPackaged
   ? path.join(process.resourcesPath, "linux-control", "hannah_atspi_control.py")
   : path.resolve(app.getAppPath(), "..", "native", "linux-control", "hannah_atspi_control.py"));
-const platformControlHelper = () => (process.platform === "darwin" ? controlHelper() : process.platform === "linux" ? linuxControlHelper() : undefined);
+// The Windows UI Automation helper is a PowerShell script, shipped the same way (resources/windows-control/).
+const windowsControlHelper = () => (app.isPackaged
+  ? path.join(process.resourcesPath, "windows-control", "hannah_uia_control.ps1")
+  : path.resolve(app.getAppPath(), "..", "native", "windows-control", "hannah_uia_control.ps1"));
+const platformControlHelper = () => (process.platform === "darwin" ? controlHelper() : process.platform === "linux" ? linuxControlHelper() : process.platform === "win32" ? windowsControlHelper() : undefined);
 const STOP_SHORTCUT = process.platform === "darwin" ? "Control+Option+Shift+Escape" : "Ctrl+Alt+Shift+Escape";
 
 const parentWindow = () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -136,7 +140,7 @@ class HannahDesktopImpl {
       captureScreen,
       onScreenSession: (state) => globalThis.__hannahMain?.setScreenIndicator?.(state),
       // Computer control (control.mjs): the platform adapter, its task history, and the menu bar indicator.
-      // Linux: used only when the helper file is there; otherwise control reports that it's unavailable.
+      // Linux and Windows: used only when the helper file is there; otherwise control reports that it's unavailable.
       control: createPlatformAdapter({ platform: process.platform, helperPath: platformControlHelper() }),
       controlStorePath: path.join(app.getPath("userData"), "control-tasks.json"),
       ownPid: process.pid,

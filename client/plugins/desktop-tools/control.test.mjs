@@ -4,14 +4,16 @@
 // The real macOS adapter is exercised by scripts/macos-control-check.mjs. The
 // Linux adapter is tested here with a fake execFile, and its Python helper by
 // client/native/linux-control/test_hannah_atspi_control.py with a fake Atspi;
-// neither has been run against a real GNOME session (unverified).
+// neither has been run against a real GNOME session (unverified). The Windows
+// adapter is tested here with a fake execFile too; its PowerShell helper runs
+// against Notepad only on CI's Windows runner (scripts/windows-control-check.mjs).
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ASK_EVERY_ACTION, createControlTools, createLinuxAdapter, createPlatformAdapter, createUnsupportedAdapter, HUMAN_CHECK, linuxSessionType, NEVER_CONTROL, riskyKey } from "./electron/dist/control.mjs";
+import { ASK_EVERY_ACTION, ASK_EVERY_PROCESS, ASK_EVERY_WINDOW, asciiJson, CONTROL_ACTIONS, createControlTools, createLinuxAdapter, createPlatformAdapter, createUnsupportedAdapter, createWindowsAdapter, HUMAN_CHECK, linuxSessionType, NEVER_CONTROL, NEVER_CONTROL_WINDOW, riskyKey, windowsPowerShellPath } from "./electron/dist/control.mjs";
 import { ASK_BEFORE_PRESS, NEVER_PRESS } from "./electron/dist/core.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -240,6 +242,13 @@ test("Windows, and Linux without its helper, say control isn't available instead
   const present = createPlatformAdapter({ platform: "linux", helperPath: "/h.py", exists: () => true, env: { XDG_SESSION_TYPE: "wayland" } });
   assert.equal(present.platform, "linux");
   assert.equal(present.available, true);
+  // The same on Windows: the UI Automation helper only when the script is in this build.
+  const noScript = createPlatformAdapter({ platform: "win32", helperPath: "C:\\HANNAH\\resources\\windows-control\\hannah_uia_control.ps1", exists: () => false });
+  assert.equal(noScript.available, false);
+  assert.match(noScript.reason, /Windows UI Automation helper/);
+  const windows = createPlatformAdapter({ platform: "win32", helperPath: "C:\\h.ps1", exists: () => true, env: { SystemRoot: "C:\\Windows" } });
+  assert.equal(windows.platform, "win32");
+  assert.equal(windows.available, true);
 });
 
 test("CAPTCHAs, passkeys and verification codes are never pressed, clicked, filled or typed into", async () => {
@@ -307,6 +316,7 @@ function fakeExec(reply) {
     return {
       stdin: {
         end(text) {
+          call.raw = text;
           call.stdin = JSON.parse(text);
           const answer = reply(args.at(-1), call.stdin);
           setImmediate(() => {
@@ -452,4 +462,235 @@ test("the Linux helper's packaging and development paths point at the helper in 
   assert.match(plugin, /process\.resourcesPath, "linux-control", "hannah_atspi_control\.py"/);
   assert.match(plugin, /app\.getAppPath\(\), "\.\.", "native", "linux-control", "hannah_atspi_control\.py"/);
   assert.ok(existsSync(path.resolve(clientRoot, "electron", "..", "native", "linux-control", "hannah_atspi_control.py")));
+});
+
+// ----- Windows: the UI Automation helper through a fake execFile (no PowerShell, no desktop) -----
+
+const WINDOWS_HELPER = path.join(clientRoot, "native", "windows-control", "hannah_uia_control.ps1");
+
+test("the Windows adapter runs the helper with Windows PowerShell by full path, without profiles, one command per process", async () => {
+  const { execFile, calls } = fakeExec((command) => (command === "status" ? { ok: true, platform: "win32", accessibility: true, input: true } : { ok: true, typed: 1 }));
+  let clock = 0;
+  const adapter = createWindowsAdapter({ helperPath: "C:\\Program Files\\HANNAH\\resources\\windows-control\\hannah_uia_control.ps1", execFile, env: { SystemRoot: "D:\\Windows" }, now: () => clock });
+  assert.equal(adapter.platform, "win32");
+  assert.equal(adapter.inputUnavailable, undefined, "clicks and keys are available on Windows");
+  assert.equal((await adapter.status()).accessibility, true);
+  // Not "powershell" from PATH, which anything could shadow.
+  assert.equal(calls[0].file, "D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+  assert.deepEqual(calls[0].args, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\Program Files\\HANNAH\\resources\\windows-control\\hannah_uia_control.ps1", "status"]);
+  assert.equal(calls[0].options.timeout, 20_000);
+  assert.equal(calls[0].options.windowsHide, true);
+  assert.equal(windowsPowerShellPath({}), "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+  // Text outside ASCII reaches PowerShell as \u escapes, whatever the console's code page.
+  await adapter.act("type", { text: "café “quotes” 😀" });
+  assert.match(calls[1].raw, /^[\x20-\x7e]*$/);
+  assert.equal(calls[1].stdin.text, "café “quotes” 😀");
+  assert.equal(calls[1].args.at(-1), "type");
+  assert.equal(JSON.parse(asciiJson({ text: "naïve\n" })).text, "naïve\n");
+  // Starting PowerShell takes a while: a status answer is reused for a few seconds.
+  await adapter.status();
+  assert.equal(calls.length, 2);
+  clock += 6_000;
+  await adapter.status();
+  assert.equal(calls.length, 3);
+});
+
+test("the Windows adapter turns helper errors, a missing PowerShell and timeouts into clear errors", async () => {
+  const errorExec = fakeExec(() => ({ ok: false, code: "CHANGED", error: "The interface changed." }));
+  await assert.rejects(createWindowsAdapter({ helperPath: "C:\\h.ps1", execFile: errorExec.execFile }).act("press", { path: "0.2" }), { code: "CHANGED", message: "The interface changed." });
+  const missing = fakeExec(() => ({ processError: Object.assign(new Error("spawn powershell.exe ENOENT"), { code: "ENOENT" }) }));
+  await assert.rejects(createWindowsAdapter({ helperPath: "C:\\h.ps1", execFile: missing.execFile }).status(), { code: "UNAVAILABLE", message: /Windows PowerShell/ });
+  const slow = fakeExec(() => ({ processError: Object.assign(new Error("killed"), { killed: true, signal: "SIGTERM" }) }));
+  await assert.rejects(createWindowsAdapter({ helperPath: "C:\\h.ps1", execFile: slow.execFile, timeoutMs: 50 }).observe({}), { code: "TIMEOUT" });
+  // A warning PowerShell printed before the answer doesn't hide it: the last line is the answer.
+  const chatty = fakeExec(() => ({ processError: null, stdout: "WARNING: something\r\n{\"ok\":true,\"apps\":[]}\r\n" }));
+  assert.deepEqual((await createWindowsAdapter({ helperPath: "C:\\h.ps1", execFile: chatty.execFile }).running()).apps, []);
+  // A failed status isn't reused.
+  let fails = true;
+  const flaky = fakeExec(() => (fails ? { processError: Object.assign(new Error("exit 1"), { code: 1 }), stdout: "" } : { ok: true, accessibility: true }));
+  const adapter = createWindowsAdapter({ helperPath: "C:\\h.ps1", execFile: flaky.execFile });
+  await assert.rejects(adapter.status(), { code: "FAILED" });
+  fails = false;
+  assert.equal((await adapter.status()).accessibility, true);
+});
+
+/** A Windows desktop behind the fake helper: the app in front with a text field, a button and a password field. */
+function windowsDesktop({ accessibility = true, reason } = {}) {
+  const state = {
+    app: { name: "Notepad", bundleId: "notepad", pid: 4242, active: true },
+    title: "notes.txt - Notepad",
+    field: "",
+    pressed: [],
+  };
+  const observation = () => ({
+    ok: true,
+    app: state.app,
+    window: { index: 0, title: state.title, frame: { x: 0, y: 0, width: 1000, height: 700 } },
+    windows: [{ index: 0, title: state.title, minimized: false }],
+    focused: { role: "Edit", label: "Text Editor" },
+    dialogs: [], errors: [], text: "",
+    elements: [
+      { path: "0.0", role: "Edit", label: "Text Editor", value: state.field, focused: true, actions: ["Value"], frame: { x: 10, y: 60, width: 980, height: 600 } },
+      { path: "0.1", role: "Button", label: "Apply", actions: ["Invoke"], frame: { x: 10, y: 10, width: 60, height: 24 } },
+      { path: "0.2", role: "Edit", label: "Password", secure: true, frame: { x: 100, y: 10, width: 120, height: 24 } },
+    ],
+    fingerprint: `${state.title}|${state.field}|${state.pressed.length}`,
+  });
+  const { execFile, calls } = fakeExec((command, options) => {
+    if (command === "status") return accessibility ? { ok: true, platform: "win32", accessibility: true, input: true, frontmost: state.app } : { ok: true, platform: "win32", accessibility: false, reason };
+    if (command === "observe" || command === "frontmost") return observation();
+    if (command === "running") return { ok: true, apps: [state.app] };
+    if (command === "set-value") { state.field = options.value; return { ok: true, value: options.value }; }
+    if (command === "type") { state.field += options.text; return { ok: true, typed: options.text.length }; }
+    if (command === "press") { state.pressed.push(options.path); return { ok: true, action: "Invoke" }; }
+    return { ok: true };
+  });
+  return { state, calls, adapter: createWindowsAdapter({ helperPath: "C:\\h.ps1", execFile, env: { SystemRoot: "C:\\Windows" } }) };
+}
+
+test("on Windows, element actions, clicks, typing and keys go through the helper with the usual rules", async () => {
+  const { state, calls, adapter } = windowsDesktop();
+  const { tools, dialogs } = setup({ platformAdapter: adapter });
+  const status = await tools.controlStatus();
+  assert.equal(status.platform, "win32");
+  assert.equal(status.input, undefined, "nothing says input is unavailable");
+  await tools.startControl({ reason: "write a note" });
+  assert.match(dialogs[0].detail, /press buttons, type, use keys, scroll, click/);
+  const task = await tools.startControlTask({ request: "Write hello in Notepad", plan: ["set text", "type", "save"] });
+  let seen = await tools.observeScreen({ taskId: task.id });
+  assert.equal(seen.app.name, "Notepad");
+  const set = await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "set-value", path: "0.0", text: "hello" });
+  assert.equal(set.status, "action-confirmed");
+  assert.deepEqual(calls.find((call) => call.args.at(-1) === "set-value").stdin, { pid: 4242, path: "0.0", expect: { role: "Edit", label: "Text Editor" }, value: "hello" });
+  const typed = await tools.controlAct({ taskId: task.id, observationId: set.observationId, action: "type", text: " world" });
+  assert.equal(typed.status, "action-confirmed");
+  assert.equal(state.field, "hello world");
+  const saved = await tools.controlAct({ taskId: task.id, observationId: typed.observationId, action: "key", key: "s", modifiers: ["ctrl"] });
+  assert.deepEqual(calls.at(-2).stdin, { pid: 4242, key: "s", modifiers: ["ctrl"] }, "the key went to the helper (then HANNAH looked again)");
+  const clicked = await tools.controlAct({ taskId: task.id, observationId: saved.observationId, action: "double-click", x: 500, y: 300 });
+  assert.deepEqual(calls.at(-2).stdin, { pid: 4242, x: 500, y: 300, button: "left", count: 2 });
+  assert.equal(calls.at(-2).args.at(-1), "click");
+  // Password fields: refused here before the helper is asked, by element and by point.
+  seen = await tools.observeScreen({ taskId: task.id });
+  const before = calls.length;
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "set-value", path: "0.2", text: "hunter2" }), { code: "SECURE_FIELD" });
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "click", x: 150, y: 20 }), { code: "SECURE_FIELD" });
+  // Win+L locks the computer: refused. Win+R opens Run: asked.
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: clicked.observationId, action: "key", key: "l", modifiers: ["win"] }), { code: "STALE" }, "only the latest observation");
+  await assert.rejects(tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "key", key: "l", modifiers: ["win"] }), { code: "REFUSED", message: /locks/ });
+  assert.equal(calls.length, before, "the helper wasn't asked");
+  const asked = dialogs.length;
+  await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "key", key: "r", modifiers: ["windows"] });
+  assert.equal(dialogs.length, asked + 1);
+  assert.match(dialogs.at(-1).detail, /Run, which runs commands/);
+});
+
+test("Windows security prompts, Credential Manager and the lock screen are never controlled; Registry Editor, Task Manager, consoles and Control Panel ask every time", async () => {
+  const refused = (app) => NEVER_CONTROL.some((rule) => rule.test(app));
+  for (const bundleId of ["consent", "CredentialUIBroker", "LogonUI", "LockApp", "SecHealthUI", "PinEnrollmentBroker"]) assert.ok(refused({ name: "x", bundleId }), bundleId);
+  assert.ok(refused({ name: "Windows Security", bundleId: "SecHealthUI" }));
+  assert.ok(refused({ name: "KeePass Password Safe", bundleId: "KeePass" }), "password managers, as everywhere");
+  assert.ok(!refused({ name: "Notepad", bundleId: "notepad" }));
+  assert.ok(!refused({ name: "Windows Explorer", bundleId: "explorer" }), "File Explorer itself is fine");
+  for (const title of ["Credential Manager", "Stored User Names and Passwords", "User Account Control", "Windows Security"]) assert.match(title, NEVER_CONTROL_WINDOW);
+  assert.doesNotMatch("Credential Manager - how to use it - Microsoft Edge", NEVER_CONTROL_WINDOW);
+  for (const name of ["regedit", "Taskmgr", "cmd", "conhost", "WindowsTerminal", "powershell", "pwsh", "mmc", "SystemSettings", "control", "wsl"]) assert.match(name, ASK_EVERY_PROCESS, name);
+  assert.doesNotMatch("notepad", ASK_EVERY_PROCESS);
+  for (const name of ["Registry Editor", "Task Manager", "Windows Command Processor", "Console Window Host", "Windows PowerShell", "Microsoft Management Console", "Settings"]) assert.match(name, ASK_EVERY_ACTION, name);
+  assert.doesNotMatch("Notepad", ASK_EVERY_ACTION);
+  for (const title of ["Control Panel", "All Control Panel Items", "Programs and Features", "System Properties", "Settings"]) assert.match(title, ASK_EVERY_WINDOW, title);
+  assert.doesNotMatch("notes.txt - Notepad", ASK_EVERY_WINDOW);
+
+  const { state, adapter } = windowsDesktop();
+  const { tools, dialogs } = setup({ platformAdapter: adapter });
+  await tools.startControl({ reason: "help" });
+  const task = await tools.startControlTask({ request: "Change a setting", plan: ["press"] });
+  // Credential Manager is a page in File Explorer: refused by its title.
+  state.app = { name: "Windows Explorer", bundleId: "explorer", pid: 300 };
+  state.title = "Credential Manager";
+  await assert.rejects(tools.observeScreen({ taskId: task.id }), { code: "REFUSED_APP", message: /Credential Manager/ });
+  await assert.rejects(tools.controlWindow({ app: "Windows Explorer", action: "minimize" }), { code: "REFUSED_APP" });
+  state.app = { name: "consent", bundleId: "consent", pid: 301 };
+  state.title = "User Account Control";
+  await assert.rejects(tools.observeScreen({ taskId: task.id }), { code: "REFUSED_APP" });
+  // Registry Editor in German: the process name still says what it is, so every action asks.
+  state.app = { name: "Registrierungs-Editor", bundleId: "regedit", pid: 302 };
+  state.title = "Registrierungs-Editor";
+  let seen = await tools.observeScreen({ taskId: task.id });
+  let asked = dialogs.length;
+  await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "press", path: "0.1" });
+  assert.equal(dialogs.length, asked + 1);
+  assert.match(dialogs.at(-1).detail, /can run commands or change system settings/);
+  // A Control Panel page in File Explorer: asked by its title, and declining means nothing is pressed.
+  state.app = { name: "Windows Explorer", bundleId: "explorer", pid: 300 };
+  state.title = "Control Panel";
+  const { tools: declining, dialogs: declined } = setup({ platformAdapter: adapter, answers: [0, 1] });
+  await declining.startControl({ reason: "help" });
+  const other = await declining.startControlTask({ request: "x", plan: ["press"] });
+  seen = await declining.observeScreen({ taskId: other.id });
+  const pressedBefore = state.pressed.length;
+  await assert.rejects(declining.controlAct({ taskId: other.id, observationId: seen.observationId, action: "press", path: "0.1" }), { code: "DENIED" });
+  assert.equal(state.pressed.length, pressedBefore);
+  assert.equal(declined.length, 2);
+  assert.match(declined[1].detail, /can run commands or change system settings/);
+});
+
+test("Windows keys that lock or open system tools are refused or asked", () => {
+  assert.equal(riskyKey("l", ["win"]).refuse, true);
+  assert.equal(riskyKey("L", ["Windows"]).refuse, true);
+  assert.equal(riskyKey("delete", ["ctrl", "alt"]).refuse, true);
+  assert.deepEqual(riskyKey("escape", ["ctrl", "shift"]), { ask: true, why: "opens Task Manager" });
+  assert.equal(riskyKey("r", ["win"]).ask, true);
+  assert.equal(riskyKey("x", ["super"]).ask, true);
+  assert.equal(riskyKey("i", ["win"]).ask, true);
+  assert.equal(riskyKey("f4", ["alt"]).ask, true);
+  assert.equal(riskyKey("w", ["ctrl"]).ask, true);
+  assert.equal(riskyKey("s", ["ctrl"]), null);
+  assert.equal(riskyKey("e", ["win"]), null, "File Explorer is harmless");
+});
+
+test("on Windows without UI Automation (Constrained Language Mode), starting control says why", async () => {
+  const { adapter } = windowsDesktop({ accessibility: false, reason: "PowerShell on this computer runs in Constrained Language Mode (set by your organization)." });
+  const { tools } = setup({ platformAdapter: adapter });
+  await assert.rejects(tools.startControl({ reason: "x" }), { code: "ACCESSIBILITY_UNAVAILABLE", message: /Constrained Language Mode/ });
+});
+
+// A static check of the packaging. CI's windows-latest Electron job checks the packaged file and runs it against Notepad.
+test("the Windows helper's packaging and development paths point at the helper in the source tree", () => {
+  const yml = readFileSync(path.join(clientRoot, "electron-builder.yml"), "utf8");
+  const win = yml.slice(yml.indexOf("\nwin:"), yml.indexOf("\nnsis:"));
+  const from = win.match(/- from: (\S+windows-control\S*)/)?.[1];
+  const to = win.match(/to: (windows-control\/\S+)/)?.[1];
+  assert.ok(from && to, "electron-builder.yml ships the helper with win.extraResources");
+  assert.ok(existsSync(path.resolve(clientRoot, "electron", from)), `${from} exists, resolved from client/electron`);
+  assert.equal(to, "windows-control/hannah_uia_control.ps1");
+  const plugin = readFileSync(path.join(here, "electron", "dist", "plugin.mjs"), "utf8");
+  assert.match(plugin, /process\.resourcesPath, "windows-control", "hannah_uia_control\.ps1"/);
+  assert.match(plugin, /app\.getAppPath\(\), "\.\.", "native", "windows-control", "hannah_uia_control\.ps1"/);
+  assert.match(plugin, /process\.platform === "win32" \? windowsControlHelper\(\)/);
+  const workflow = readFileSync(path.join(clientRoot, "..", ".github", "workflows", "build.yml"), "utf8");
+  assert.match(workflow, /win-unpacked\/resources\/windows-control\/hannah_uia_control\.ps1/);
+  assert.match(workflow, /scripts\/windows-control-check\.mjs/);
+});
+
+// The helper can't run on macOS or on the Linux CI job, so these guard what would break it on Windows.
+test("the Windows helper answers every command HANNAH sends, in a form Windows PowerShell 5.1 can run", () => {
+  const source = readFileSync(WINDOWS_HELPER, "utf8");
+  // Without a byte order mark, Windows PowerShell reads scripts in the ANSI code page: ASCII only.
+  assert.match(source, /^[\x09\x0a\x0d\x20-\x7e]*$/, "the helper is plain ASCII");
+  const commands = ["status", "request-access", "running", "observe", "frontmost", "activate", "quit", "window", ...CONTROL_ACTIONS.filter((action) => !["double-click", "right-click"].includes(action))];
+  for (const command of commands) assert.match(source, new RegExp(`case "${command}":`), `the helper handles ${command}`);
+  // The .NET Framework's compiler is C# 5: no interpolated strings, null-conditional operators, nameof or out var.
+  const csharp = source.slice(source.indexOf("$source = @'"), source.indexOf("\n'@"));
+  assert.ok(csharp.length > 1000);
+  const code = csharp.split("\n").filter((line) => !/^\s*(\/\/|\/\*\*|\*)/.test(line)).join("\n").replace(/"(?:[^"\\\n]|\\.)*"/g, '""');
+  assert.doesNotMatch(code, /\$"/);
+  assert.doesNotMatch(code, /\?\.[A-Za-z]/);
+  assert.doesNotMatch(code, /\bnameof\(/);
+  assert.doesNotMatch(code, /\bout var\b/);
+  // A compiler warning would otherwise fail Add-Type.
+  assert.match(source, /-IgnoreWarnings/);
+  // The helper refuses password fields itself too, and never kills an app (quit asks it to close).
+  assert.ok((source.match(/"SECURE_FIELD"/g) || []).length >= 3);
+  assert.doesNotMatch(source, /\.Kill\(/);
 });
