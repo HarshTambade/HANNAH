@@ -6,6 +6,9 @@ All notable changes to HANNAH. Versions follow [Semantic Versioning](https://sem
 
 ### Added
 
+- **Live sync across your devices.** Signed in, a change on one device shows on your others within a few seconds, on Vercel and on a self-hosted server alike. Every account-data write bumps a per-account change sequence in the same transaction (device tasks and approvals bump it too), and each open device long-polls `GET /api/account/changes?since=<seq>`, which checks the database every 1.5 seconds for up to 25 seconds and names what changed; the device syncs only those namespaces. Changes made on a device go out about 1.5 seconds after they happen. The loop pauses while HANNAH is in the background or offline, catches up when it comes back and backs off after errors; the 5-minute sync stays as the fallback. New migration 42 (`hannah_account_seq`, `hannah_account_changes`).
+- **More of HANNAH follows you:** knowledge documents (the newest that fit in 1 MB), the personal knowledge graph, style feedback and the user model, memory, companion and daily-briefing settings, the model chosen for each cloud provider, installed plugins, marketplace agents and skills, connectors (name, address and tools only; each device signs in itself) and research history. [docs/SYNC.md](./SYNC.md) lists every key the app stores and whether it syncs, stays on the device, or is a secret that never leaves it.
+- **Settings → Account → Sync** shows whether live sync is connected, and each namespace's last sync, item count, errors and anything kept on this device only because it's over the size limit.
 - **Project health files:** `CONTRIBUTING.md` (setup, the rules that don't bend, test commands for every area), `SECURITY.md` (private reporting, scope, response targets), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), issue and pull request templates, `CODEOWNERS` and `.editorconfig`.
 - **Supply-chain checks in CI:** CodeQL (JavaScript/TypeScript, Python, workflows), OpenSSF Scorecard, dependency review on pull requests, weekly grouped Dependabot updates (npm, pip, Docker, GitHub Actions), and a workflow that builds the Docker image and checks that it starts. New workflows pin actions to commit SHAs.
 
@@ -21,7 +24,12 @@ All notable changes to HANNAH. Versions follow [Semantic Versioning](https://sem
 
 ### Changed
 
+- Account sync keeps going when one namespace fails (each has its own status), and trims a list over the 1 MB sync limit to its newest items instead of failing; what doesn't fit stays on the device.
 - `agent_profiles.yaml` now matches the task profiles the app uses (`AgentRouter.ts`), and the README no longer says the file overrides them: nothing loads it at runtime.
+
+### Removed
+
+- The unused passphrase sync paths: `SyncService`, `CRDTSyncProvider` and `memorySync` in the app and the standalone relay `server/sync-relay.js`, with their tests. No screen used them; account sync is the one path the app uses. `/api/sync/memory` (`server/cloud-sync.js`) stays: HANNAH OS memory sync uses it.
 
 ## 1.9.0 — 2026-12-01
 

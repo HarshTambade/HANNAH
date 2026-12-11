@@ -1,5 +1,6 @@
 import { MemoryService } from "./MemoryService";
 import { TaskSpineService } from "./TaskSpineService";
+import { announceChange } from "./syncEvents";
 
 export const MemoryEvolutionEngine = {
   async schedule(sessionText: string) {
@@ -14,6 +15,8 @@ export const MemoryEvolutionEngine = {
       MemoryService.add("long_term", insight, 2);
       const userModel = MemoryService.list("long_term").map((m) => m.content).slice(0, 10).join("\n");
       window.localStorage.setItem("hannah.userModel", userModel);
+      // Account sync pushes the user model to your other devices (AccountSync.ts).
+      announceChange("hannah:user-model");
       TaskSpineService.update(taskId, { status: "completed", progress: 1, result: { insight } });
     } catch (error) {
       TaskSpineService.update(taskId, { status: "failed", error: error instanceof Error ? error.message : "evolution failed" });

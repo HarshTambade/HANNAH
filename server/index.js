@@ -63,6 +63,7 @@ const { createA2ARouter } = require("./a2a");
 const { createWebhookRouter, emitUserEvent, onUserEvent } = require("./webhooks");
 const { createDownloadRouter } = require("./downloads");
 const { createDeviceTaskRouter } = require("./device-tasks");
+const { createAccountChangesRouter } = require("./account-changes");
 const { createPhoneBridgeRouter } = require("./phone-bridge");
 const { createTaskRunRouter } = require("./task-runs");
 const { createConnectionsRouter, publicBaseUrl } = require("./connections");
@@ -640,6 +641,8 @@ app.use("/api", createShareRouter());
 app.use("/api", createWebhookRouter());
 // Tasks across devices and approvals from another device (signed-in accounts).
 app.use("/api", createDeviceTaskRouter());
+// Live sync: a signed-in device long-polls for what changed in its account (database-backed, no WebSocket).
+app.use("/api", createAccountChangesRouter());
 // Durable task runs: checkpoints, a one-device lease, resume on another device.
 app.use("/api", createTaskRunRouter());
 app.use("/api", createWorkflowRouter({ runtime: workflowRuntime, publicBaseUrl }));

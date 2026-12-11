@@ -74,11 +74,13 @@ From `hannah-os/platform/hannah_os/intelligence/config.py`
   spending, workforce, workflows, device and robot registries, in the
   operator's database (`server/db/index.js`). Without a database the app works
   on-device only.
-- **Between a person's devices:** either account sync (namespaces such as
-  memories, reminders, chat history and settings; `client/src/services/AccountSync.ts`,
-  `server/accounts.js`) or the self-hosted relay (`server/sync-relay.js`),
-  which only stores AES-256-GCM envelopes encrypted with the person's sync
-  passphrase (`client/src/services/SyncService.ts`).
+- **Between a person's devices:** account sync (namespaces such as
+  memories, reminders, chat history, knowledge and settings, live through the
+  account's change feed; `client/src/services/AccountSync.ts`,
+  `server/accounts.js`, `server/account-changes.js`, [SYNC.md](../SYNC.md)).
+  The OS's own memory syncs through `/api/sync/memory`
+  (`server/cloud-sync.js`), which only stores AES-256-GCM envelopes encrypted
+  with the person's sync passphrase.
 - The app's memory and the OS memory are separate stores. Joining them is not
   planned until a privacy design for it exists.
 

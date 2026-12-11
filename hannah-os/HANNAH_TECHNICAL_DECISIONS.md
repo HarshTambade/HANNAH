@@ -33,7 +33,7 @@ The spec prefers Rust for new security-sensitive services "when justified". The 
 The OS adds local-model discovery and feasibility (`hannah_os/models.py`) and calls the server gateway for cloud models. It does not get a router of its own. Local Only and Offline are modes of the same router.
 
 **D-5. Local-first memory on the OS, one envelope everywhere.**
-`hannah_os/memory.py` is the OS store; sync uses the same AES-256-GCM envelope as the client (`SyncService.ts`) so there is one format. Credentials are refused by memory and kept in the vault or the user's keyring.
+`hannah_os/memory.py` is the OS store; sync uses one AES-256-GCM envelope format, pinned by the test vector in `tests/test_memory_sync.py` (it was the app's former `SyncService.ts` format, which the app no longer uses). Credentials are refused by memory and kept in the vault or the user's keyring.
 
 **D-6. Images are built and booted only in CI.**
 This development machine is macOS with 17 GiB free and no VM tools by the owner's choice. `hannah-os-images.yml` builds every edition and boots x86-64 in QEMU with OVMF; `--image-check` makes the image report its own health on the serial console. Release images are built without it.

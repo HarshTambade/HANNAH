@@ -7,9 +7,6 @@ const storage = () => { const store = new Map<string, string>(); return { getIte
 const stubWindow = () => vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: storage(), sessionStorage: storage(), location: { origin: "https://app.example", href: "https://app.example/" } }));
 stubWindow();
 
-const { SyncService, encryptForSync, decryptFromSync } = await import("../services/SyncService");
-const { CRDTSyncProvider, compareClocks } = await import("../services/CRDTSyncProvider");
-const { mergeAll, mergeMemories } = await import("../services/memorySync");
 const { AgentOrchestrator } = await import("../services/AgentOrchestrator");
 const { checkServer } = await import("../services/AgentNativeHomeService");
 const { PAPAdapter } = await import("../services/PAPAdapter");
@@ -23,76 +20,6 @@ const { selectMemoriesForPrompt } = await import("../services/MemoryStore");
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 beforeEach(stubWindow);
-
-describe("sync is end-to-end encrypted", () => {
-  it("encrypts with AES-GCM under the passphrase; the relay never sees the text; a wrong passphrase fails", async () => {
-    const envelope = await encryptForSync([{ note: "My dog Bruno" }], "correct horse battery", 1_000);
-    expect(JSON.stringify(envelope)).not.toMatch(/Bruno/);
-    expect(atob(envelope.ciphertext)).not.toMatch(/Bruno/);
-    expect(await decryptFromSync(envelope, "correct horse battery")).toEqual([{ note: "My dog Bruno" }]);
-    await expect(decryptFromSync(envelope, "wrong passphrase!")).rejects.toThrow(/wrong, or the data was changed/);
-    await expect(encryptForSync([], "short")).rejects.toThrow(/at least 8/);
-  });
-
-  it("keeps the queue when the relay refuses, and clears only what the relay stored", async () => {
-    SyncService.enqueue({ type: "memory" });
-    const refused = await SyncService.sync("https://relay.example/sync", "correct horse battery", { fetchImpl: async () => new Response("", { status: 500 }), iterations: 1_000 });
-    expect(refused).toMatchObject({ ok: false, pendingOps: 1, connected: false });
-    const bodies: string[] = [];
-    const stored = await SyncService.sync("https://relay.example/sync", "correct horse battery", { fetchImpl: async (_url, init) => { bodies.push(String(init?.body)); return new Response("{}", { status: 200 }); }, iterations: 1_000 });
-    expect(stored).toMatchObject({ ok: true, pendingOps: 0, connected: true });
-    expect(JSON.parse(bodies[0]).envelope.alg).toBe("AES-256-GCM");
-    expect(bodies[0]).not.toMatch(/"memory"/);
-  });
-});
-
-describe("CRDT sync converges", () => {
-  const update = (device: string, clock: Record<string, number>, data: unknown, operation: "insert" | "update" | "delete" = "update", timestamp = 1) =>
-    ({ id: `${device}-${JSON.stringify(clock)}-${operation}`, collection: "memory" as const, operation, data, timestamp, vectorClock: clock, deviceId: device });
-
-  it("orders by vector clock, resolves concurrent writes the same way in any order, keeps deletes, ignores repeats", () => {
-    expect(compareClocks({ a: 1 }, { a: 2 })).toBe(-1);
-    expect(compareClocks({ a: 2, b: 0 }, { a: 1, b: 1 })).toBe(0);
-    const first = update("a", { a: 1 }, { id: "m1", content: "Pune" });
-    const later = update("a", { a: 2 }, { id: "m1", content: "Mumbai" });
-    const concurrentB = update("b", { a: 1, b: 1 }, { id: "m1", content: "Delhi" }, "update", 5);
-    const results: unknown[] = [];
-    for (const order of [[first, later, concurrentB], [concurrentB, later, first], [later, first, concurrentB]]) {
-      CRDTSyncProvider.reset("device-x");
-      for (const item of order) CRDTSyncProvider.applyUpdate(item);
-      results.push(CRDTSyncProvider.values("memory"));
-    }
-    expect(results[0]).toEqual(results[1]);
-    expect(results[1]).toEqual(results[2]);
-    expect(results[0]).toEqual([{ id: "m1", content: "Delhi" }]);
-    // A delete that follows wins, and an older copy arriving later doesn't bring it back.
-    CRDTSyncProvider.applyUpdate(update("b", { a: 2, b: 2 }, { id: "m1" }, "delete", 6));
-    CRDTSyncProvider.applyUpdate(update("a", { a: 1 }, { id: "m1", content: "old copy" }, "insert", 0));
-    expect(CRDTSyncProvider.values("memory")).toEqual([]);
-    expect(CRDTSyncProvider.applyUpdate(concurrentB)).toBe(false);
-  });
-
-  it("sends encrypted updates, merges other devices' envelopes, and keeps its own queued if the relay fails", async () => {
-    CRDTSyncProvider.reset("device-x");
-    CRDTSyncProvider.createUpdate("memory", "insert", { id: "m2", content: "Gym at 7" });
-    const remote = await encryptForSync([update("device-y", { "device-y": 1 }, { id: "m3", content: "Call Aman" }, "insert")], "correct horse battery", 1_000);
-    const failing = await CRDTSyncProvider.sync("https://relay.example", "correct horse battery", { iterations: 1_000, fetchImpl: async (url) => (String(url).includes("/sync/") ? json({ envelopes: [remote] }) : new Response("", { status: 503 })) });
-    expect(failing).toEqual({ synced: 0, merged: 1, pending: 1 });
-    expect(CRDTSyncProvider.values("memory")).toEqual(expect.arrayContaining([{ id: "m2", content: "Gym at 7" }, { id: "m3", content: "Call Aman" }]));
-    const ok = await CRDTSyncProvider.sync("https://relay.example", "correct horse battery", { iterations: 1_000, fetchImpl: async (url) => (String(url).includes("/sync/") ? json({ envelopes: [] }) : json({})) });
-    expect(ok.pending).toBe(0);
-  });
-});
-
-describe("memory sync keeps deletes", () => {
-  it("a delete on one device isn't undone by another's older copy", () => {
-    const deleted = { id: "a", content: "x", updatedAt: 20, deleted: true };
-    const older = { id: "a", content: "x", updatedAt: 10 };
-    expect(mergeAll([older], [deleted])).toEqual([deleted]);
-    expect(mergeMemories([older], [deleted])).toEqual([]);
-    expect(mergeAll([{ id: "b", content: "y", updatedAt: 5 }], [{ id: "b", content: "y", updatedAt: 5, deleted: true }])[0].deleted).toBe(true);
-  });
-});
 
 describe("orchestration runs real agent turns", () => {
   it("each step's answer comes from the model, with what earlier steps found; reviewers' points reach the synthesis", async () => {
@@ -238,32 +165,5 @@ describe("memories are checked again before they reach the model", () => {
     vi.spyOn(ChaosEngine, "consume").mockImplementation((fault) => fault === "corrupted-memory");
     expect(selectMemoriesForPrompt("what breed is bruno").texts).toEqual([]);
     vi.restoreAllMocks();
-  });
-});
-
-describe("relay sync end to end (server/sync-relay.js)", () => {
-  it("two devices exchange encrypted updates through the real relay", async () => {
-    const { createRequire } = await import("node:module");
-    const { createRelayServer } = createRequire(import.meta.url)("../../../server/sync-relay.js") as { createRelayServer: () => import("node:http").Server };
-    const server = createRelayServer().listen(0, "127.0.0.1");
-    await new Promise((resolve) => server.once("listening", resolve));
-    const relay = `http://127.0.0.1:${(server.address() as { port: number }).port}/sync`;
-    try {
-      CRDTSyncProvider.reset("laptop");
-      CRDTSyncProvider.createUpdate("memory", "insert", { id: "trip", content: "Goa on 12 December" });
-      const sent = await CRDTSyncProvider.sync(relay, "correct horse battery", { iterations: 1_000 });
-      expect(sent).toEqual({ synced: 1, merged: 0, pending: 0 });
-
-      CRDTSyncProvider.reset("phone");
-      const received = await CRDTSyncProvider.sync(relay, "correct horse battery", { iterations: 1_000 });
-      expect(received.merged).toBe(1);
-      expect(CRDTSyncProvider.values("memory")).toEqual([{ id: "trip", content: "Goa on 12 December" }]);
-
-      // The wrong passphrase merges nothing (and doesn't throw).
-      CRDTSyncProvider.reset("tablet");
-      expect((await CRDTSyncProvider.sync(relay, "wrong passphrase", { iterations: 1_000 })).merged).toBe(0);
-    } finally {
-      server.close();
-    }
   });
 });

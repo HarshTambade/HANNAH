@@ -34,7 +34,7 @@ Desktop hardware is supported through Ubuntu's kernel and drivers (ADR 0010). Ro
 | Model Gateway (`server/gateway.js`, `router.js`, `providers/`) | Cloud API | **Shared service**: the cloud gateway for every client; the OS calls it for cloud models | One gateway. The OS adds only local discovery and feasibility (`hannah_os/models.py`), not a second router. |
 | Local models | WebLLM/llama.cpp in the app; OS detects Ollama/LM Studio/vLLM | **Local execution**: OpenAI-compatible endpoints on the machine, chosen by measured resources | Private and Offline modes never leave the machine. |
 | Agents and tasks (`server/workforce`) | Cloud | **Shared service** with a local client; agent actions on the OS go through the broker | Durable tasks, approvals and the vault already exist and are tested. |
-| Memory | Server store + client sync; OS SQLite | **Local-first** on the OS (`hannah_os/memory.py`) with optional encrypted sync to the server | Same envelope as `SyncService.ts`; credentials are refused. |
+| Memory | Server store + client sync; OS SQLite | **Local-first** on the OS (`hannah_os/memory.py`) with optional encrypted sync to the server | Envelope format pinned by `memory_sync.py` and its test vector; credentials are refused. |
 | Voice | App engines; OS whisper.cpp + Piper | **Local execution** on the OS, cloud engines optional | Wake word and recognition stay on the device. |
 | 3D companion | `AvatarScene.tsx` | **Unchanged** in the app; a companion window on the desktop | The asset is replaceable (blocker A1); fallbacks when 3D is unavailable. |
 | Privileged operations | — | **Native system service**: `hannah-broker` | Root work only through allowlisted actions, polkit and audit (ADR 0007). |

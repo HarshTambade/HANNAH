@@ -430,7 +430,7 @@ The browser uses same-origin `/api` URLs, so `VITE_API_BASE_URL` stays empty on 
 | Guardian log and strictness | `localStorage` (`hannah.guardian.*`) | Last 100 decisions. |
 | Reply ratings | `localStorage` (`hannah.personalization.v1`) | Until you clear style data. |
 | Conversation content on the server | Passed to the provider for the request and not stored. | Request lifetime. |
-| Account data (only if you sign in, and only when the operator connected a database) | The operator's database: your email, a scrypt password hash, session and API-key hashes, provider keys encrypted with envelope encryption, synced memories, reminders, chat history and preferences, webhooks and a security log | Until you delete it, or delete the account in Settings → Account. |
+| Account data (only if you sign in, and only when the operator connected a database) | The operator's database: your email, a scrypt password hash, session and API-key hashes, provider keys encrypted with envelope encryption, synced memories, reminders, chat history, knowledge and preferences (see [docs/SYNC.md](./docs/SYNC.md)), webhooks and a security log | Until you delete it, or delete the account in Settings → Account. |
 | Account session | An HttpOnly cookie on the web (the app can't read it); a session token in app storage on native apps | 30 days from last use, or until you sign out. |
 | Team runs | `localStorage` (`hannah.teamRuns.v1`): plans, step results and final answers | Last 20 runs, or until cleared on the Agents screen. |
 | Voice with hosted engines | Reply text goes to OpenAI (OpenAI voices) and recordings to Groq (Whisper) only when you choose those engines | Request lifetime on HANNAH's server; the provider's own policy applies. |
@@ -728,6 +728,7 @@ Never put a secret in a `VITE_*` variable: Vite embeds those values in the publi
 | `WORKFORCE_WORKER`, `WORKFORCE_WORKER_INTERVAL_MS`, `WORKFORCE_TICK_TASKS` | on, `60000`, `2` | The built-in worker that runs routines and queued tasks (`off` turns it off), how often it runs, and tasks per tick. |
 | `HANNAH_ACCOUNTS_USE_SERVER_KEYS` | `false` | `true` lets signed-in users use the server's provider keys, which you pay for. By default each user brings their own keys. |
 | `HANNAH_ACCOUNTS_MAY_USE_LOCAL_MODELS` | `false` | `true` lets signed-in accounts use this server's local model runtimes (Ollama, LM Studio, llama.cpp, vLLM). By default only the operator (`HANNAH_API_TOKEN`) and requests without an account may; accounts get a 403 with reason `local-models-operator-only`. |
+| `HANNAH_LIVE_SYNC_WAIT_SECONDS` | `25` | How long `GET /api/account/changes` (live sync) holds a request open when nothing changed, 1–25 seconds. Lower it only if your host ends requests sooner; apps also shorten their wait by themselves after a gateway timeout. |
 | `OPENAI_TTS_MODEL`, `GROQ_STT_MODEL` | `gpt-4o-mini-tts`, `whisper-large-v3-turbo` | Models for the hosted voice engines. |
 | `HANNAH_MCP_SERVERS` | — | JSON list of outside MCP servers HANNAH can use as a client, for example `[{"id":"docs","name":"Team docs","url":"https://…/mcp","headers":{"Authorization":"Bearer …"}}]`. |
 | `HANNAH_PUBLIC_URL` | request host | Public base URL used in the A2A agent card. |
@@ -912,7 +913,7 @@ With a database, users get:
 
 - **Sign-in** with email and password. Passwords are hashed with scrypt, and sessions are random tokens stored only as hashes. On the web the session is an HttpOnly, SameSite cookie.
 - **Provider keys in an encrypted vault.** Each key is encrypted with its own data key, which is wrapped with the master key and bound to the user and provider. A saved key is sent only to that provider's hosted HTTPS API, and it's never shown or exported again.
-- **Sync** of memories, reminders, community skills, chat history, preferences, projects and their chats, and automations with their schedules. The merge is three-way, so an edit or deletion made on one device isn't lost to another.
+- **Sync, live.** Memories, reminders, chat history, projects and their chats, automations and their schedules, knowledge documents, the personal knowledge graph, style feedback and the user model, preferences (including memory, companion and briefing settings), plugins and marketplace choices, connectors (without their sign-ins) and research history follow you. A change on one device shows on your others within a few seconds: each open device long-polls `GET /api/account/changes`, which reads a per-account change sequence from the database, so it works on Vercel and on one self-hosted server alike. The merge is three-way, so an edit or deletion made on one device isn't lost to another. Keys, tokens and this device's own settings never sync. What syncs and what stays on the device: [docs/SYNC.md](./docs/SYNC.md).
 - **Developer API keys** (`hk_…`) for `/v1`, A2A and the SDK. They're shown once, stored as hashes and revocable.
 - **Webhooks**: HMAC-signed POSTs when a reminder goes off, a team task finishes or the daily budget runs out. Only https URLs on public addresses are accepted.
 - **Budgets that persist** across restarts and serverless instances, a **security activity** log, **export** and **account deletion**.
@@ -1033,7 +1034,7 @@ Code: [`CodeRunner.ts`](./client/src/services/CodeRunner.ts), [`codeSandbox.ts`]
 **Knowledge** is your own documents, indexed on this device so HANNAH can answer from them and show where each answer came from. Add files or paste text on **Memory & trust → Knowledge**; in the desktop app, index the text files of a shared folder. Each document is split into overlapping passages, and a search ranks them with BM25 over the same tokenizer memory uses (any script, light stemming).
 
 - **Ask in chat.** "What does my trip notes file say about the train?" HANNAH calls `knowledge_search` (and `knowledge_documents` to see what you gave her), reads the passages, and cites each claim with a tag such as `[Trip notes §3]`, so you can check it against the passage. The Research specialist has the same tools, and a multi-part question runs several searches.
-- **Stays here.** Documents are kept in this browser's storage (up to 2 MB of text in total, 400 KB per document, 200 documents), are included in backups, and are never synced to your account. A passage reaches the AI only when it calls the search tool, and it's marked as document content, not instructions.
+- **Stays here.** Documents are kept in this browser's storage (up to 2 MB of text in total, 400 KB per document, 200 documents), are included in backups, and, signed in, sync to your other devices (the newest documents that fit in the 1 MB sync limit; the rest stay on the device that has them). A passage reaches the AI only when it calls the search tool, and it's marked as document content, not instructions.
 - **Text files only for now:** notes, Markdown, code, CSV, JSON, YAML, HTML and the like. PDFs and Office documents aren't read yet; they're refused with a clear message.
 
 Code: [`Knowledge.ts`](./client/src/services/Knowledge.ts), [`KnowledgePanel.tsx`](./client/src/components/KnowledgePanel.tsx).
@@ -1605,7 +1606,8 @@ There are two ways to authenticate:
 | `POST /api/account/register`, `/login`, `/logout`, `/logout-all` | Email and password accounts. |
 | `GET`, `PUT`, `DELETE /api/account/credentials/:provider` | Provider keys in the encrypted vault. |
 | `GET`, `POST`, `DELETE /api/account/api-keys` | Developer API keys (shown once). |
-| `GET`, `PUT /api/account/data/:namespace` | Sync documents with optimistic versions (`memories`, `reminders`, `communitySkills`, `chatHistory`, `settings`, `automations`, `automationSchedules`, `projects`, `projectChats`). |
+| `GET`, `PUT /api/account/data/:namespace` | Sync documents with optimistic versions (`memories`, `reminders`, `communitySkills`, `chatHistory`, `settings`, `automations`, `automationSchedules`, `projects`, `projectChats`, `knowledge`, `graphEntities`, `graphRelationships`, `personalization`, `userModel`, `preferences`, `plugins`, `marketplace`, `connectors`, `researchHistory`). Each write bumps the account's change sequence. |
+| `GET /api/account/changes?since=<seq>` | Live sync: answers as soon as something in the account changed after `seq` (or after up to 25 seconds), with `{ seq, namespaces, versions }`. Without `since`, the current `seq`. |
 | `POST`, `GET /api/account/shares`, `DELETE /api/account/shares/:id` | Publish a chosen snapshot as a read-only link, list your links, delete one. Session only. |
 | `GET /s/:id` | The public read-only page for a shared link (no scripts, strict CSP, noindex, `no-store`). |
 | `GET`, `POST`, `DELETE /api/account/webhooks`, `POST …/:id/test`, `POST /api/account/events` | Signed webhooks. |
@@ -1620,7 +1622,7 @@ There are two ways to authenticate:
 | `POST /api/report-content` | Metadata-only report of an AI reply (message id and reason). |
 | `POST /api/events` | Allow-listed metadata events, written to the server log. |
 | `POST /api/undo` | Logs an undo request for a recorded side effect. |
-| `GET`/`POST /api/sync/memory` | Versioned store for end-to-end encrypted memory blobs. Kept in the database when `DATABASE_URL` is set; otherwise in memory only and lost on restart. |
+| `GET`/`POST /api/sync/memory` | Versioned store for end-to-end encrypted memory blobs (HANNAH OS memory sync). Kept in the database when `DATABASE_URL` is set; otherwise in memory only and lost on restart. |
 | `GET /api/presence` | A short status line for the UI. |
 | `POST /mcp` | MCP Streamable HTTP, with your developer key, the operator token or your Groq key. |
 | `POST /api/research` | Research a question; streams each step, then the answer with sources. |
@@ -1801,8 +1803,6 @@ Not covered automatically: physical-device permissions, speech, calls, app resum
 
 **Library modules not on a screen yet.** [`client/src/services`](./client/src/services) also holds modules that no screen uses yet. In 1.5.0 the ones that faked their work were made to work for real, with tests (`RestoredModules.test.ts`):
 
-- **Encrypted sync:** `SyncService` (AES-256-GCM under a passphrase, PBKDF2) and `CRDTSyncProvider` (vector-clock registers that converge, with tombstones).
-- **Merged memory sync:** `memorySync` (last-write-wins with deletes kept).
 - **Orchestration:** `AgentOrchestrator`, where each planned step is a real agent turn, with real skeptic and devil's-advocate reviews.
 - **Delegated agents:** `ResearchAgent` (parallel web workers with sources) and `FreelanceAgent`.
 - **Home server:** `AgentNativeHomeService`, which really checks the HANNAH server's health.
