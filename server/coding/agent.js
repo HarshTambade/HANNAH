@@ -168,10 +168,19 @@ ${Object.entries(context.related).map(([path, info]) => `${path}: imports ${info
   };
 }
 
-/** A path a change may touch: inside the repository, and not git's own data. */
+/**
+ * A path a change may touch: inside the repository, and not git's own data.
+ * ".GIT", ".git." and "git~1" are the same folder on macOS and Windows file
+ * systems, so the name is compared the way those file systems compare it, and
+ * a backslash (a separator on Windows) is refused outright.
+ */
+function isGitDir(part) {
+  const name = part.toLowerCase().replace(/[. ]+$/, "");
+  return name === ".git" || name === "git~1";
+}
 function safePath(path) {
   const value = String(path || "");
-  return Boolean(value) && value.length < 300 && !value.startsWith("/") && !/^[A-Za-z]:/.test(value) && !value.split("/").some((part) => part === ".." || part === "" || part === ".git") && !/[\u0000-\u001f]/.test(value);
+  return Boolean(value) && value.length < 300 && !value.startsWith("/") && !value.includes("\\") && !/^[A-Za-z]:/.test(value) && !value.split("/").some((part) => part === ".." || part === "" || isGitDir(part)) && !/[\u0000-\u001f]/.test(value);
 }
 
 /**
@@ -426,4 +435,4 @@ function reviewChanges({ snapshot, changes, plan, buildIndex, baseline = [] }) {
   };
 }
 
-module.exports = { UNTRUSTED, applyEdits, diffLines, locate, parseEdits, planChange, readJson, reviewChanges, reviewCode, reviewOrder, safePath, unifiedDiff, writeEdits };
+module.exports = { UNTRUSTED, applyEdits, diffLines, isGitDir, locate, parseEdits, planChange, readJson, reviewChanges, reviewCode, reviewOrder, safePath, unifiedDiff, writeEdits };

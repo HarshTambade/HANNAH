@@ -146,15 +146,25 @@ function sessionKey(userId, computerId) {
   return `${userId}:${computerId}`;
 }
 
-async function contextFor({ userId, computerId, workspace, profile = "default" }) {
+// A browser being started, by computer: two actions at once share one launch
+// instead of both opening the same profile (Chromium refuses the second).
+const starting = new Map();
+
+async function contextFor(options) {
   const library = loadPlaywright();
   if (!library?.chromium) throw fail(503, "Browser automation isn't available on this server: Playwright isn't installed.", "browser-unavailable");
-  const key = sessionKey(userId, computerId);
-  let entry = sessions.get(key);
+  const key = sessionKey(options.userId, options.computerId);
+  const entry = sessions.get(key);
   if (entry) {
     entry.lastUse = Date.now();
     return entry;
   }
+  if (!starting.has(key)) starting.set(key, launch(library, key, options).finally(() => starting.delete(key)));
+  return starting.get(key);
+}
+
+async function launch(library, key, { userId, computerId, workspace, profile = "default" }) {
+  let entry = null;
   const profileDir = path.join(workspace, ".hannah", "browser", clean(profile, 40) || "default");
   await fsp.mkdir(profileDir, { recursive: true });
   // Every request leaves through this computer's own proxy, which checks the
@@ -175,7 +185,11 @@ async function contextFor({ userId, computerId, workspace, profile = "default" }
     await proxy.close();
     throw fail(503, `The browser couldn't start (${error?.message?.split("\n")[0] || "launch failed"}).`, "browser-unavailable");
   }
-  context.on("close", () => { proxy.close().catch(() => {}); });
+  context.on("close", () => {
+    proxy.close().catch(() => {});
+    // A browser that crashed or was closed is started again on the next action, not reused.
+    if (entry && sessions.get(key) === entry) sessions.delete(key);
+  });
   await context.route("**/*", (route) => guardRoute(route, entry)).catch(() => {});
   context.setDefaultTimeout(15_000);
   // A page can start a download without the download action: cancel it when downloads are off.

@@ -96,6 +96,11 @@ function once(url, { method, headers, body, timeoutMs, maxBytes, signal }) {
   });
 }
 
+// The only headers a redirect carries to another origin. A credential can sit
+// in any header (a saved "API key header" names its own), so the rest stay behind.
+const CROSS_ORIGIN_HEADERS = new Set(["user-agent", "accept", "accept-language", "content-type", "idempotency-key", "x-hannah-hops"]);
+const BODY_HEADERS = new Set(["content-type", "content-length", "content-encoding", "transfer-encoding"]);
+
 /**
  * Make a request. Returns { status, headers, body (Buffer), truncated, url }.
  * Throws RequestBlockedError for addresses workflows may not reach.
@@ -104,19 +109,23 @@ async function safeRequest(rawUrl, { method = "GET", headers = {}, body, timeout
   let url = checkUrl(rawUrl);
   let currentMethod = method.toUpperCase();
   let currentBody = body;
+  // A copy: the caller's object is left as it was, for a retry.
+  let currentHeaders = { ...headers };
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    const response = await once(url, { method: currentMethod, headers, body: currentBody, timeoutMs, maxBytes, signal });
+    const response = await once(url, { method: currentMethod, headers: currentHeaders, body: currentBody, timeoutMs, maxBytes, signal });
     const location = response.headers.location;
     if (response.status >= 300 && response.status < 400 && location && hop < maxRedirects) {
       const nextUrl = checkUrl(new URL(location, url).toString());
       if (httpsOnly && nextUrl.protocol !== "https:") throw new RequestBlockedError("The server redirected to a plain http address, which isn't followed.");
-      // Never forward credentials to a different host.
-      if (nextUrl.host !== url.host) {
-        for (const key of Object.keys(headers)) if (/^(authorization|cookie|x-api-key|api-key)$/i.test(key) || /token|secret/i.test(key)) delete headers[key];
+      // Never forward credentials to a different origin (another host, or the same one over plain http).
+      if (nextUrl.origin !== url.origin) {
+        currentHeaders = Object.fromEntries(Object.entries(currentHeaders).filter(([key]) => CROSS_ORIGIN_HEADERS.has(key.toLowerCase())));
       }
       if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === "POST")) {
         currentMethod = "GET";
         currentBody = undefined;
+        // No body now, so nothing may announce one (a stale Content-Length leaves the server waiting).
+        currentHeaders = Object.fromEntries(Object.entries(currentHeaders).filter(([key]) => !BODY_HEADERS.has(key.toLowerCase())));
       }
       url = nextUrl;
       continue;

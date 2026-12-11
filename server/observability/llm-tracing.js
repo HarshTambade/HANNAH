@@ -194,11 +194,20 @@ function sanitizeTraceObject(trace) {
   };
 }
 
+/** The local log is cut at this size (LLM_TRACE_LOG_MAX_MB, default 20): the full file becomes "<name>.1", replacing the one before. */
+function traceLogMaxBytes() {
+  const mb = Number(process.env.LLM_TRACE_LOG_MAX_MB);
+  return (Number.isFinite(mb) && mb > 0 ? mb : 20) * 1024 * 1024;
+}
+
 async function appendTrace(trace) {
   if (tracingDisabled()) return;
   const target = traceLogPath();
   writeQueue = writeQueue.then(async () => {
     await fsp.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    // A long-running server would otherwise grow this file without end.
+    const size = (await fsp.stat(target).catch(() => null))?.size || 0;
+    if (size >= traceLogMaxBytes()) await fsp.rename(target, `${target}.1`).catch(() => {});
     await fsp.appendFile(target, `${serializeTrace(trace)}\n`, { encoding: "utf8", mode: 0o600 });
   }).catch((error) => {
     if (!writeWarningShown) {

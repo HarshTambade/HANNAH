@@ -35,6 +35,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { fromDirectory, fromTarball, git } = require("./snapshot");
 const { assertBranch } = require("./github");
+const { isGitDir } = require("./agent");
 
 const fail = (status, message, reason, extra = {}) => Object.assign(new Error(message), { status, reason, ...extra });
 const COMMAND_TIMEOUT_MS = 10 * 60_000;
@@ -67,6 +68,15 @@ function commandFor(index, { script, dir = "." }) {
       : entry.script === "cargo test" ? ["cargo", "test"]
         : [manager, "run", entry.script, ...(manager === "npm" ? ["--silent"] : [])];
   return { argv, dir: entry.dir, script: entry.script, shown: `${argv.join(" ")}${entry.dir === "." ? "" : ` (in ${entry.dir})`}`, runs: entry.runs };
+}
+
+// What a git command that runs the project's hooks (checkout, push) keeps: the
+// checks' environment plus what git needs to reach the remote as the person.
+const GIT_PASS_ENV = ["SSH_AUTH_SOCK", "SSH_AGENT_PID", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "DISPLAY"];
+function hookEnv() {
+  const env = {};
+  for (const name of [...PASS_ENV, ...GIT_PASS_ENV]) if (process.env[name]) env[name] = process.env[name];
+  return env;
 }
 
 function run(argv, cwd, { timeoutMs = COMMAND_TIMEOUT_MS } = {}) {
@@ -135,7 +145,8 @@ function createLocalWorkspace({ root, roots = codeRoots() }) {
       }
       fs.mkdirSync(worktreesDir(), { recursive: true });
       const base = (await git(repo, ["rev-parse", "HEAD"])).trim();
-      await git(repo, ["worktree", "add", "-b", assertBranch(branch), dir, base]);
+      // A post-checkout hook may run: it gets the checks' environment, not the server's secrets.
+      await git(repo, ["worktree", "add", "-b", assertBranch(branch), dir, base], { env: hookEnv() });
       // The project's installed dependencies, so its checks can run without a fresh install.
       for (const name of (await git(repo, ["ls-files", "--", "package.json", "*/package.json"])).split("\n").filter(Boolean)) {
         const modules = path.join(repo, path.dirname(name), "node_modules");
@@ -151,6 +162,8 @@ function createLocalWorkspace({ root, roots = codeRoots() }) {
       for (const change of changes) {
         const target = path.resolve(dir, change.path);
         if (!target.startsWith(dir + path.sep)) throw fail(400, `${change.path} is outside the repository.`, "bad-path");
+        // git's own data (hooks, config) would let a change run commands on the next git call.
+        if (path.relative(dir, target).split(path.sep).some(isGitDir)) throw fail(400, `${change.path} is inside git's own folder.`, "bad-path");
         // The nearest folder that exists, resolved through links, has to be inside the working copy, before anything is made or removed.
         let existing = path.dirname(target);
         while (!fs.existsSync(existing)) existing = path.dirname(existing);
@@ -196,7 +209,8 @@ function createLocalWorkspace({ root, roots = codeRoots() }) {
       const dir = worktreeOf(taskId);
       const branch = (await git(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
       if (!branch.startsWith("hannah/")) throw fail(403, "HANNAH only pushes branches it created for a task.", "forbidden");
-      await git(dir, ["push", "--set-upstream", "origin", branch], { timeoutMs: 120_000 });
+      // A pre-push hook is the project's code (and a change may have edited it): no server secrets reach it.
+      await git(dir, ["push", "--set-upstream", "origin", branch], { timeoutMs: 120_000, env: hookEnv() });
       const remoteSha = (await git(dir, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 60_000 })).split(/\s+/)[0] || "";
       return { branch, remoteSha };
     },
@@ -253,4 +267,4 @@ function createRemoteWorkspace({ github, name, userId = "" }) {
   };
 }
 
-module.exports = { branchFor, codeRoots, commandFor, createLocalWorkspace, createRemoteWorkspace, insideRoots, run, slug };
+module.exports = { branchFor, codeRoots, commandFor, createLocalWorkspace, createRemoteWorkspace, hookEnv, insideRoots, run, slug };

@@ -231,8 +231,16 @@ async function readPdf(buffer) {
     if (/password/i.test(String(error?.message))) throw fail("This PDF is password-protected. Remove the password and add it again.", "protected");
     throw fail("This PDF is damaged or isn't a PDF.");
   }
-  const { text: pages, totalPages } = await extractText(pdf, { mergePages: false });
-  const meta = await getMeta(pdf).catch(() => ({}));
+  let pages;
+  let totalPages;
+  let meta;
+  try {
+    ({ text: pages, totalPages } = await extractText(pdf, { mergePages: false }));
+    meta = await getMeta(pdf).catch(() => ({}));
+  } finally {
+    // A document opened here is closed here: PDF.js keeps its pages and fonts until it's destroyed.
+    await pdf.loadingTask?.destroy?.().catch(() => {});
+  }
   const lines = [];
   let withText = 0;
   pages.forEach((page, index) => {

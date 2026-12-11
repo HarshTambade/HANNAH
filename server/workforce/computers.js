@@ -583,10 +583,12 @@ function createComputersRouter() {
     const session = await loadSession(db, account.id, req.params.id);
     const body = readBody(req);
     const checkpoint = asObject(body.checkpoint);
+    if (session.status === "ended") throw fail(409, "That session has ended.", "ended");
     const activity = parse(session.activity, []);
     activity.push({ at: Date.now(), kind: "checkpoint", note: clean(body.note, 300) });
-    await db.query("UPDATE hannah_computer_sessions SET checkpoint = $1, activity = $2, status = $3, updated_at = $4 WHERE user_id = $5 AND id = $6",
-      [JSON.stringify({ ...parse(session.checkpoint, {}), ...checkpoint }).slice(0, 50_000), JSON.stringify(activity.slice(-200)), clean(body.status, 30) || session.status, Date.now(), account.id, session.id]);
+    // The status moves only through handoff, resume and end, which also hold or release the browser.
+    await db.query("UPDATE hannah_computer_sessions SET checkpoint = $1, activity = $2, updated_at = $3 WHERE user_id = $4 AND id = $5",
+      [JSON.stringify({ ...parse(session.checkpoint, {}), ...checkpoint }).slice(0, 50_000), JSON.stringify(activity.slice(-200)), Date.now(), account.id, session.id]);
     res.json({ session: publicSession((await db.query("SELECT * FROM hannah_computer_sessions WHERE user_id = $1 AND id = $2", [account.id, session.id])).rows[0]) });
   }));
 
@@ -728,6 +730,8 @@ function createComputersRouter() {
     const recent = (inputRate.get(key) || []).filter((stamp) => stamp > at - 60_000);
     if (recent.length >= INPUTS_PER_MINUTE) throw fail(429, "That's a lot of input in a minute. Slow down a little.", "rate-limited");
     inputRate.set(key, [...recent, at]);
+    // Finished sessions' counters are dropped, so the map doesn't grow for the life of the process.
+    if (inputRate.size > 1000) for (const [other, stamps] of inputRate) if (!stamps.some((stamp) => stamp > at - 60_000)) inputRate.delete(other);
     const result = await browser.humanInput({ userId: account.id, computerId: row.id, input: readBody(req) });
     // Inputs are summarized once per minute in the activity, by kind only.
     if (recent.length === 0) await appendActivity(db, session, { kind: "human.input", url: result.url });

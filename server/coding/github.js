@@ -34,7 +34,9 @@ function createGitHub({ token, fetchImpl = (...args) => fetch(...args), api = AP
   if (!token) throw fail(401, "GitHub isn't connected. Add a token in Settings → Integrations → GitHub.", "not-connected");
 
   async function request(path, { method = "GET", body, raw = false, accept, timeoutMs = 25_000, maxBytes = 0 } = {}) {
-    const url = path.startsWith("http") ? path : `${api}${path}`;
+    // The token goes to the API host only: every call names a path on it.
+    if (!String(path).startsWith("/")) throw fail(400, "GitHub requests name a path on the API host.", "bad-request");
+    const url = `${api}${path}`;
     let response;
     try {
       response = await fetchImpl(url, {
@@ -183,7 +185,7 @@ function createGitHub({ token, fetchImpl = (...args) => fetch(...args), api = AP
      */
     async commit(name, { branch, parentSha, message, changes }) {
       const repo = assertRepo(name);
-      const parent = await get(`/repos/${repo}/git/commits/${parentSha}`);
+      const parent = await get(`/repos/${repo}/git/commits/${encodeURIComponent(parentSha)}`);
       const tree = [];
       for (const change of changes) {
         if (change.delete) { tree.push({ path: change.path, mode: "100644", type: "blob", sha: null }); continue; }

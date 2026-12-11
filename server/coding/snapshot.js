@@ -94,9 +94,10 @@ function fromTarball(gz) {
   return collector.result();
 }
 
-function git(cwd, args, { timeoutMs = 30_000, maxBuffer = 64 * 1024 * 1024 } = {}) {
+/** `env` replaces the server's environment, for a git command that runs the project's hooks. */
+function git(cwd, args, { timeoutMs = 30_000, maxBuffer = 64 * 1024 * 1024, env = process.env } = {}) {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd, timeout: timeoutMs, maxBuffer, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout, stderr) => {
+    execFile("git", args, { cwd, timeout: timeoutMs, maxBuffer, windowsHide: true, env: { ...env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" } }, (error, stdout, stderr) => {
       if (error) return reject(Object.assign(new Error(String(stderr || error.message).trim().split("\n").slice(-3).join(" ").slice(0, 400)), { code: error.code, stdout: String(stdout), stderr: String(stderr) }));
       return resolve(String(stdout));
     });
