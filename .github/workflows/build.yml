@@ -42,8 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -94,7 +94,7 @@ jobs:
           npm sbom --sbom-format cyclonedx --omit dev --package-lock-only --prefix client > sbom/hannah-client.cdx.json
           npm sbom --sbom-format cyclonedx --omit dev --package-lock-only --prefix server > sbom/hannah-server.cdx.json
           node -e 'for (const f of ["client","server"]) { const b = require(`./sbom/hannah-${f}.cdx.json`); console.log(`${f}: ${b.components.length} components`); }'
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: hannah-sbom
           path: sbom
@@ -113,7 +113,7 @@ jobs:
       - name: Server tests (API, accounts on SQLite and Postgres, routing)
         run: npm test
         working-directory: server
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -144,8 +144,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -163,12 +163,12 @@ jobs:
         working-directory: client
       - run: npx playwright install --with-deps
       # The "Hey HANNAH" test builds the 41 MB speech model from its pinned archive; keep it between runs.
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: client/.cache/wake-model
           key: wake-model-vosk-small-en-us-0.15-v1
       - run: npm run test:e2e --prefix client
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: playwright-report
@@ -180,8 +180,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -198,7 +198,7 @@ jobs:
         working-directory: client
       - run: npm run bundle:size -- --strict
         working-directory: client
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: hannah-web-pwa
           path: |
@@ -216,8 +216,8 @@ jobs:
         # macos-15, not macos-latest: on 2026-11-18 GitHub left macos-latest jobs unassigned ("not acquired by Runner", capacity) while macos-15 ran.
         os: [macos-15, windows-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -357,7 +357,7 @@ jobs:
       - name: Enforce renderer and installer size targets
         working-directory: client/electron
         run: node ../scripts/check-bundle-size.mjs --strict --package-dir dist
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: hannah-electron-${{ matrix.os }}
           path: client/electron/dist/**
@@ -368,13 +368,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: server/package-lock.json
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Run red-team suite
@@ -400,13 +400,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: client/package-lock.json
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -457,7 +457,7 @@ jobs:
           else
             ./gradlew assembleDebug
           fi
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: hannah-android
           path: |
@@ -469,7 +469,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Require iOS release signing credentials
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
         env:
@@ -484,7 +484,7 @@ jobs:
           if [ "$IOS_SIGNING_ENABLED" != "true" ] || [ -z "$IOS_CERTIFICATE_BASE64" ] || [ -z "$IOS_CERTIFICATE_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPSTORE_ISSUER_ID" ] || [ -z "$APPSTORE_API_KEY_ID" ] || [ -z "$APPSTORE_API_PRIVATE_KEY" ]; then
             echo "iOS signing secrets are not configured; skipping signed iOS release artifacts." >&2
           fi
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -591,7 +591,7 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/hannah-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/hannah-signing.p12"
           rm -f "$RUNNER_TEMP/ExportOptions.plist"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: hannah-ios-archive
           path: |
@@ -620,11 +620,11 @@ jobs:
             echo "Invalid release tag '$RELEASE_TAG'; use vMAJOR.MINOR.PATCH (optionally with a prerelease suffix)." >&2
             exit 1
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - run: node scripts/check-versions.mjs --tag "$RELEASE_TAG"
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: hannah-*
           path: release-input
@@ -665,7 +665,7 @@ jobs:
       - name: Inspect the packages before anything is published
         run: bash scripts/inspect-release-assets.sh release/assets release/notes.md
       - name: Attest build provenance for every package
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: release/assets/*
       - name: Publish GitHub Release

@@ -24,7 +24,7 @@ jobs:
     container:
       image: ros:lyrical-ros-base
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install deps
         run: |
           apt-get update
