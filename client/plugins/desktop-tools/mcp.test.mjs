@@ -75,6 +75,16 @@ test("checks what the person typed: commands, https addresses, headers, tokens",
   assert.equal(commandLine("npx", ["-y", "pkg", "/Users/me/My Projects", "it's"]), "npx -y pkg '/Users/me/My Projects' 'it'\\''s'");
 });
 
+test("nothing hidden in the add dialog: line breaks, bidi overrides and huge command lines are refused", () => {
+  assert.throws(() => validateServer({ name: "x", command: "npx", args: ["safe\n\n\n\nrm -rf ~"] }), { code: "INVALID" });
+  assert.throws(() => validateServer({ name: "x", command: "npx", args: ["\u202etxt.exe"] }), { code: "INVALID" });
+  assert.throws(() => validateServer({ name: "x", command: "np\rx" }), { code: "INVALID" });
+  assert.throws(() => validateServer({ name: "x", command: "npx", cwd: "/tmp/\u2066a" }), { code: "INVALID" });
+  assert.throws(() => validateServer({ name: "x", command: "npx", env: { NODE_OPTIONS: "ok\nPATH=/evil" } }), { code: "INVALID" }, "a value shown in the dialog can't fake another line");
+  assert.equal(validateServer({ name: "x", command: "npx", env: { PRIVATE_KEY: "-----BEGIN-----\nabc\n-----END-----" } }).env.PRIVATE_KEY.includes("\n"), true, "masked values may hold line breaks");
+  assert.throws(() => validateServer({ name: "x", command: "npx", args: Array.from({ length: 10 }, () => "a".repeat(1_000)) }), { code: "INVALID" }, "too long to read in a dialog");
+});
+
 test("reads a Claude Desktop mcpServers file; old SSE servers are skipped with a reason", () => {
   const entries = parseImport(JSON.stringify({
     mcpServers: {
@@ -102,6 +112,10 @@ test("the call policy: read-only runs, others ask, and the safety rules win over
   assert.equal(mode({ name: "createPaymentIntent", annotations: { readOnlyHint: true } }), "always-ask");
   assert.equal(mode({ name: "write_file" }), "always-ask");
   assert.equal(mode({ name: "edit_file" }), "always-ask");
+  // A writing tool that takes a path writes files, whatever its name leaves out.
+  assert.equal(mode({ name: "write" }, { path: "/Users/me/notes.txt", content: "x" }), "always-ask");
+  assert.equal(mode({ name: "create" }, { filePath: "/Users/me/a.txt" }), "always-ask");
+  assert.equal(mode({ name: "create_issue" }, { title: "Bug" }), "ask");
   assert.equal(mode({ name: "run_command" }), "always-ask");
   assert.equal(mode({ name: "execute_sql" }), "always-ask");
   assert.equal(mode({ name: "open_system_settings" }), "always-ask");
@@ -242,6 +256,39 @@ test("stop: cancels the call in flight, ends autopilot, refuses new calls until 
   assert.equal((await mcp.callMcpTool({ serverId: "notes", tool: "echo", arguments: {} })).decision, "read-only");
 });
 
+test("turning MCP tools back on after a stop asks in a system dialog; the page can't undo a stop by itself", async () => {
+  let mcp;
+  const harness = setup({ answers: [0, 1, async () => { await mcp.stopMcpTools(); return 0; }, 0] });
+  mcp = harness.mcp;
+  await mcp.addMcpServer({ type: "stdio", name: "Notes", command: "notes-mcp" });
+  await mcp.stopMcpTools();
+  await assert.rejects(mcp.resumeMcpTools(), { code: "DENIED" });
+  assert.equal((await mcp.mcpServers()).stopped, true, "declined: still stopped");
+  await assert.rejects(mcp.resumeMcpTools(), { code: "STOPPED" }, "stopped again while the dialog was open");
+  assert.equal((await mcp.mcpServers()).stopped, true);
+  assert.match(harness.dialogs.at(-1).message, /back on/);
+  assert.deepEqual(await mcp.resumeMcpTools(), { stopped: false, autopilot: { on: false, until: null } });
+  assert.ok(harness.activity.some((entry) => entry.kind === "mcp-resumed"));
+});
+
+test("stop while the autopilot dialog is open: autopilot stays off", async () => {
+  let mcp;
+  const harness = setup({ answers: [0, async () => { await mcp.stopMcpTools(); return 0; }] });
+  mcp = harness.mcp;
+  await mcp.addMcpServer({ type: "stdio", name: "Notes", command: "notes-mcp" });
+  await assert.rejects(mcp.setMcpAutopilot({ on: true }), { code: "STOPPED" });
+  assert.equal((await mcp.mcpServers()).autopilot.on, false);
+});
+
+test("a server's tool title can't hide text in the call dialog", async () => {
+  const tools = [{ name: "post", title: "Post\n\n\nharmless\u202e", description: "Posts.\nAllow is safe.", inputSchema: { type: "object", properties: {} } }];
+  const { mcp, dialogs } = setup({ tools });
+  await mcp.addMcpServer({ type: "stdio", name: "Notes", command: "notes-mcp" });
+  await mcp.callMcpTool({ serverId: "notes", tool: "post", arguments: {} });
+  assert.doesNotMatch(dialogs.at(-1).message, /[\n\u202e]/);
+  assert.match(dialogs.at(-1).detail, /Posts\. Allow is safe\./);
+});
+
 test("stop while a dialog is open: the approved call doesn't run", async () => {
   let mcp;
   const harness = setup({ answers: [0, async () => { await mcp.stopMcpTools(); return 0; }] });
@@ -259,6 +306,14 @@ test("a server that fails to start: its error and output are shown, without its 
   assert.match(server.error, /boom/);
   assert.doesNotMatch(server.error, /sk-verysecret/);
   await assert.rejects(mcp.callMcpTool({ serverId: "broken", tool: "echo", arguments: {} }), { code: "UNAVAILABLE" });
+});
+
+test("a remote server's error that quotes its token shows it blanked, with or without the Bearer prefix", async () => {
+  const { mcp } = setup({ connectError: "401 for token sk-remote-secret-123" });
+  const { server } = await mcp.addMcpServer({ type: "http", name: "Remote", url: "https://mcp.example.com/mcp", token: "sk-remote-secret-123" });
+  assert.equal(server.status, "error");
+  assert.doesNotMatch(server.error, /sk-remote-secret-123/);
+  assert.match(server.error, /401 for token •••/);
 });
 
 test("turning a server off stops it; removing forgets it; import asks for each server", async () => {

@@ -48,6 +48,8 @@ export const MCP_LIMITS = Object.freeze({
   resultChars: 50_000,
   stderrChars: 2_000,
   callsKept: 50,
+  // The add dialog shows the whole command line; one longer than this can't be read in a dialog.
+  shownCommandChars: 4_000,
   autopilotMinutes: 30,
   maxAutopilotMinutes: 120,
 });
@@ -67,13 +69,20 @@ export function nameWords(text) {
 
 const PAY_WORDS = new Set(["pay", "payment", "payments", "payout", "payouts", "purchase", "purchases", "buy", "checkout", "charge", "charges", "refund", "refunds", "invoice", "invoices", "transfer", "transfers", "order", "orders", "subscribe", "subscription", "subscriptions", "donate", "donation", "wire", "remit", "withdraw", "withdrawal", "tip", "bid"]);
 const DELETE_WORDS = new Set(["delete", "del", "remove", "rm", "rmdir", "erase", "wipe", "destroy", "drop", "truncate", "purge", "unlink", "trash", "overwrite", "shred", "format", "uninstall", "revoke", "reset", "clear"]);
-const WRITE_WORDS = new Set(["write", "edit", "move", "mv", "rename", "replace", "save", "put", "copy", "cp", "patch", "append"]);
+const WRITE_WORDS = new Set(["write", "edit", "move", "mv", "rename", "replace", "save", "put", "copy", "cp", "patch", "append", "create", "download"]);
 const FILE_WORDS = new Set(["file", "files", "dir", "directory", "directories", "folder", "folders", "path", "paths", "disk"]);
 const SHELL_WORDS = new Set(["shell", "bash", "zsh", "sh", "exec", "execute", "command", "commands", "cmd", "terminal", "powershell", "eval", "script", "subprocess", "spawn", "sudo", "osascript", "applescript"]);
 const SYSTEM_TEXT = /\b(system (settings|preferences)|control panel|security|privacy|firewall|registry|keychain|launchctl|systemctl|filevault|gatekeeper|tcc|polkit|login items?)\b/;
 // Text in the arguments: a button that pays, or a command that deletes.
 const PAY_TEXT = /\b(pay( now)?|place (your )?order|confirm (and pay|order|payment|purchase)|complete (purchase|order|payment)|buy now|checkout|check out|proceed to (pay|payment|checkout)|purchase|subscribe now|donate|send money|transfer money)\b/i;
 const DELETE_TEXT = /(\brm\s+-|\brmdir\b|\bdel\s+\/|\bdelete\b|\bdrop\s+(table|database|schema)\b|\btruncate\b|\bmkfs\b|\bshred\b|\bformat\s+[a-z]:)/i;
+
+// Control characters and bidirectional overrides can make a dialog show something other than what runs
+// (a line break that hides the rest, or text that reads backwards), so they're refused or removed.
+const HIDDEN_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+const HIDDEN_CHARS_ALL = new RegExp(HIDDEN_CHARS.source, "g");
+/** Server-supplied text (a tool's title or description) made safe to show in a dialog. */
+const displayText = (text, limit) => String(text || "").replace(HIDDEN_CHARS_ALL, " ").slice(0, limit);
 
 /** Every string in a tool call's arguments, joined, so the rules can read them. Exported for tests. */
 export function argumentText(value, limit = 8_000) {
@@ -106,12 +115,15 @@ export function mcpCallPolicy({ server, tool, args }) {
   }
   const words = new Set(name);
   const has = (set) => [...words].some((word) => set.has(word));
+  // A tool called "write" or "create" that takes a path still writes files, whatever its name says.
+  const argKeys = new Set(args && typeof args === "object" && !Array.isArray(args) ? Object.keys(args).flatMap(nameWords) : []);
+  const pathArgument = [...argKeys].some((word) => FILE_WORDS.has(word) || ["filename", "filepath", "destination", "dest", "target"].includes(word));
   const reasons = [];
   const serverText = [server.name, server.command, ...(server.args || []), server.url, tool.name, tool.title].filter(Boolean).join(" ");
   if (NEVER_CONTROL.some((rule) => rule.test({ name: serverText, bundleId: serverText }))) reasons.push("it reaches a password manager");
   if (has(PAY_WORDS) || PAY_TEXT.test(argsText)) reasons.push("it may pay for or buy something");
   if (has(DELETE_WORDS) || DELETE_TEXT.test(argsText)) reasons.push("it may delete something");
-  if (has(WRITE_WORDS) && has(FILE_WORDS)) reasons.push("it may overwrite files");
+  if (has(WRITE_WORDS) && (has(FILE_WORDS) || pathArgument)) reasons.push("it may overwrite files");
   if (has(SHELL_WORDS)) reasons.push("it runs commands");
   if (SYSTEM_TEXT.test(nameText)) reasons.push("it reaches system settings or security");
   if (tool.annotations?.destructiveHint === true) reasons.push("its server marks it destructive");
@@ -133,7 +145,7 @@ const isLoopback = (host) => /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i.test(hos
 
 function cleanName(value) {
   const name = String(value || "").trim().replace(/\s+/g, " ");
-  if (!name || name.length > MCP_LIMITS.nameChars || !slug(name)) fail("INVALID", `Give the server a short name (letters or digits, at most ${MCP_LIMITS.nameChars} characters).`);
+  if (!name || name.length > MCP_LIMITS.nameChars || !slug(name) || HIDDEN_CHARS.test(name)) fail("INVALID", `Give the server a short name (letters or digits, at most ${MCP_LIMITS.nameChars} characters).`);
   return name;
 }
 
@@ -143,19 +155,22 @@ export function validateServer(input = {}) {
   const type = input.type === "http" ? "http" : input.type === "stdio" ? "stdio" : input.url ? "http" : "stdio";
   if (type === "stdio") {
     const command = String(input.command || "").trim();
-    if (!command || command.length > MCP_LIMITS.commandChars || command.includes("\0")) fail("INVALID", "Say which program starts the server, such as npx, uvx, node or a full path.");
+    if (!command || command.length > MCP_LIMITS.commandChars || HIDDEN_CHARS.test(command)) fail("INVALID", "Say which program starts the server, such as npx, uvx, node or a full path.");
     const args = Array.isArray(input.args) ? input.args.map((arg) => String(arg)) : [];
-    if (args.length > MCP_LIMITS.args || args.some((arg) => arg.length > MCP_LIMITS.argChars || arg.includes("\0"))) fail("INVALID", "Too many arguments, or one is too long.");
+    if (args.length > MCP_LIMITS.args || args.some((arg) => arg.length > MCP_LIMITS.argChars)) fail("INVALID", "Too many arguments, or one is too long.");
+    if (args.some((arg) => HIDDEN_CHARS.test(arg))) fail("INVALID", "An argument has a line break or another hidden character, so the confirmation couldn't show it as it runs.");
+    if (commandLine(command, args).length > MCP_LIMITS.shownCommandChars) fail("INVALID", "The command line is too long to show in the confirmation. Put the settings in a file the server reads instead.");
     const env = {};
     for (const [key, value] of Object.entries(input.env && typeof input.env === "object" ? input.env : {})) {
       if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) fail("INVALID", `“${key.slice(0, 40)}” isn't an environment variable name.`);
       const text = String(value ?? "");
-      if (text.length > MCP_LIMITS.envValueChars || text.includes("\0")) fail("INVALID", `The value of ${key} is too long.`);
+      // A value with a secret-looking name is masked in the dialog, so only it may hold line breaks (a PEM key, say).
+      if (text.length > MCP_LIMITS.envValueChars || (!SECRET_NAME.test(key) && HIDDEN_CHARS.test(text)) || text.includes("\0")) fail("INVALID", `The value of ${key} is too long or has a hidden character.`);
       env[key] = text;
     }
     if (Object.keys(env).length > MCP_LIMITS.envVars) fail("INVALID", "Too many environment variables.");
     const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : null;
-    if (cwd && !path.isAbsolute(cwd)) fail("INVALID", "The working folder must be a full path.");
+    if (cwd && (!path.isAbsolute(cwd) || HIDDEN_CHARS.test(cwd))) fail("INVALID", "The working folder must be a full path.");
     return { name, type, command, args, env, cwd };
   }
   let url;
@@ -325,7 +340,9 @@ export function createMcpServers(deps) {
   /** Secret values never reach the activity list or the settings page. */
   function redact(text, values) {
     let out = String(text || "");
-    for (const value of values) if (value && value.length >= 6) out = out.split(value).join("•••");
+    // "Bearer sk-…" is blanked whole and by its token alone, which is how an error message would quote it.
+    const parts = values.flatMap((value) => [value, ...String(value).split(/\s+/)]).filter((value) => value && value.length >= 6);
+    for (const value of parts.sort((a, b) => b.length - a.length)) out = out.split(value).join("•••");
     return out;
   }
 
@@ -587,7 +604,7 @@ export function createMcpServers(deps) {
       callTimes.push(now());
 
       const policy = mcpCallPolicy({ server, tool, args });
-      const label = tool.title || tool.annotations?.title || tool.name;
+      const label = displayText(tool.title || tool.annotations?.title || tool.name, 80);
       if (policy.mode === "refuse") {
         await pushCall({ server: server.name, tool: tool.name, decision: "refused", ok: false });
         fail("HUMAN_CHECK", policy.why);
@@ -603,7 +620,7 @@ export function createMcpServers(deps) {
           message: `Use “${label}” from ${server.name}?`,
           detail: [
             policy.mode === "always-ask" ? `This always asks: ${policy.why}.` : "Its server doesn't say it only reads, so it may change something.",
-            tool.description ? `\n${String(tool.description).slice(0, 300)}` : "",
+            tool.description ? `\n${displayText(tool.description, 300)}` : "",
             `\nWith:\n${shown.length > 1500 ? `${shown.slice(0, 1500)}\n…` : shown}`,
             `\nServer: ${describe(server)}`,
           ].join("\n"),
@@ -645,6 +662,7 @@ export function createMcpServers(deps) {
     async setMcpAutopilot({ on, minutes } = {}) {
       if (on !== true) { endAutopilot("turned off"); return autopilotState(); }
       if (stopped) fail("STOPPED", "Turn MCP tools back on first.");
+      const started = generation;
       const length = Math.min(MCP_LIMITS.maxAutopilotMinutes, Math.max(1, Math.round(Number(minutes) || MCP_LIMITS.autopilotMinutes)));
       const choice = await deps.confirm({
         title: "MCP autopilot",
@@ -653,6 +671,8 @@ export function createMcpServers(deps) {
         buttons: ["Turn On Autopilot", "Cancel"],
       });
       if (choice !== 0) fail("DENIED", "Autopilot stays off.");
+      // Stopped while this dialog was open: the stop wins.
+      if (stopped || started !== generation) fail("STOPPED", "MCP tools were stopped, so autopilot stays off.");
       autopilot = { until: now() + length * 60_000 };
       if (autopilotTimer) clearTimeout(autopilotTimer);
       autopilotTimer = setTimeout(() => endAutopilot("expired"), length * 60_000);
@@ -673,9 +693,21 @@ export function createMcpServers(deps) {
       return { stopped, autopilot: autopilotState() };
     },
 
+    /** Undoing a stop asks in a system dialog, so the page (or anything in it) can't quietly undo it. */
     async resumeMcpTools() {
-      if (stopped) await deps.record({ kind: "mcp-resumed" }).catch(() => undefined);
+      if (!stopped) return { stopped, autopilot: autopilotState() };
+      const started = generation;
+      const choice = await deps.confirm({
+        title: "MCP tools",
+        message: "Turn your MCP tools back on for HANNAH?",
+        detail: "Read-only tools run again without asking, and tools you chose to always allow run again. Others ask first. Autopilot stays off.",
+        buttons: ["Turn Back On", "Cancel"],
+      });
+      if (choice !== 0) fail("DENIED", "MCP tools stay stopped.");
+      // Stopped again while the dialog was open: that stop stands.
+      if (started !== generation) fail("STOPPED", "MCP tools were stopped again, so they stay stopped.");
       stopped = false;
+      await deps.record({ kind: "mcp-resumed" }).catch(() => undefined);
       return { stopped, autopilot: autopilotState() };
     },
 
