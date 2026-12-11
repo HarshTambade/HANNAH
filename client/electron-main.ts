@@ -401,25 +401,36 @@ type ScreenControls = {
   pauseScreenSession: (options: { paused: boolean }) => Promise<unknown>;
   stopControl: (options: { emergency?: boolean }) => Promise<unknown>;
   pauseControl: (options: { paused: boolean }) => Promise<unknown>;
+  stopAutopilot: (options: { reason?: string }) => Promise<unknown>;
 };
 type ControlState = { state: "inactive" | "controlling" | "paused"; expiresAt: number | null };
+type AutopilotState = { state: "inactive" | "active"; task?: string; expiresAt?: number | null; actions?: number };
 let screenIndicator: ScreenState = { state: "inactive", expiresAt: null };
 let controlIndicator: ControlState = { state: "inactive", expiresAt: null };
+// Autopilot (plugins/desktop-tools/electron/dist/policy.mjs): one task, no dialogs inside its scope, always visible here.
+let autopilotIndicator: AutopilotState = { state: "inactive" };
 // "Hey HANNAH" listening on this computer (plugins/desktop-tools setWakeListening).
 let wakeListening = false;
 const screenControls = () => (globalThis as Record<string, unknown>).__hannahDesktopTools as ScreenControls | undefined;
 // Stops computer control at once, from anywhere (plugins/desktop-tools/electron/dist/plugin.mjs shows it in the consent dialog).
 const STOP_CONTROL_SHORTCUT = isMac ? "Control+Option+Shift+Escape" : "Ctrl+Alt+Shift+Escape";
+/** The emergency stop: autopilot first (so nothing more runs without asking), then control. */
+function stopEverything() {
+  void screenControls()?.stopAutopilot({ reason: "emergency-stop" });
+  void screenControls()?.stopControl({ emergency: true });
+}
 
 /** While HANNAH may look at the screen or control apps, the tray says so and offers Pause and Stop. */
 function refreshIndicator() {
   if (!tray) return;
   const until = (at: number | null) => (at ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
   const controlling = controlIndicator.state === "controlling";
-  tray.setToolTip(controlling ? `HANNAH is controlling your computer until ${until(controlIndicator.expiresAt)}. ${STOP_CONTROL_SHORTCUT} stops her.`
+  const autopilot = autopilotIndicator.state === "active";
+  tray.setToolTip(autopilot ? `HANNAH is on autopilot until ${until(autopilotIndicator.expiresAt ?? null)}: “${(autopilotIndicator.task ?? "").slice(0, 80)}”. ${STOP_CONTROL_SHORTCUT} stops her.`
+    : controlling ? `HANNAH is controlling your computer until ${until(controlIndicator.expiresAt)}. ${STOP_CONTROL_SHORTCUT} stops her.`
     : controlIndicator.state === "paused" ? "HANNAH: computer control paused"
       : screenIndicator.state === "observing" ? `HANNAH can see your screen until ${until(screenIndicator.expiresAt)}` : screenIndicator.state === "paused" ? "HANNAH: screen viewing paused" : wakeListening ? "HANNAH is listening for “Hey HANNAH” (on this computer)" : "HANNAH");
-  if (isMac) tray.setTitle(controlling ? " Controlling" : controlIndicator.state === "paused" ? " Control paused" : screenIndicator.state === "observing" ? " Seeing screen" : screenIndicator.state === "paused" ? " Paused" : "");
+  if (isMac) tray.setTitle(autopilot ? " Autopilot" : controlling ? " Controlling" : controlIndicator.state === "paused" ? " Control paused" : screenIndicator.state === "observing" ? " Seeing screen" : screenIndicator.state === "paused" ? " Paused" : "");
   tray.setContextMenu(trayMenu());
 }
 function setScreenIndicator(state: ScreenState) {
@@ -434,14 +445,24 @@ function setControlIndicator(state: ControlState) {
   controlIndicator = state;
   refreshIndicator();
 }
+function setAutopilotIndicator(state: AutopilotState) {
+  autopilotIndicator = state?.state === "active" ? state : { state: "inactive" };
+  refreshIndicator();
+}
 
 function trayMenu() {
   const watching = screenIndicator.state !== "inactive";
   const controlling = controlIndicator.state !== "inactive";
   return Menu.buildFromTemplate([
+    ...(autopilotIndicator.state === "active" ? [
+      { label: `Autopilot: ${(autopilotIndicator.task ?? "").slice(0, 60)}`, enabled: false },
+      { label: "Stop Autopilot Now", accelerator: STOP_CONTROL_SHORTCUT, click: () => stopEverything() },
+      { label: "Show What HANNAH Did", click: () => showWindow() },
+      { type: "separator" },
+    ] as MenuItemConstructorOptions[] : []),
     ...(controlling ? [
       { label: controlIndicator.state === "controlling" ? "HANNAH is controlling your computer" : "Computer control is paused", enabled: false },
-      { label: "Stop Controlling Now", accelerator: STOP_CONTROL_SHORTCUT, click: () => void screenControls()?.stopControl({ emergency: true }) },
+      { label: "Stop Controlling Now", ...(autopilotIndicator.state === "active" ? {} : { accelerator: STOP_CONTROL_SHORTCUT }), click: () => stopEverything() },
       { label: controlIndicator.state === "controlling" ? "Pause Control" : "Resume Control", click: () => void screenControls()?.pauseControl({ paused: controlIndicator.state === "controlling" }) },
       { type: "separator" },
     ] as MenuItemConstructorOptions[] : []),
@@ -579,6 +600,7 @@ function desktopInfo() {
   openDeepLink,
   setScreenIndicator,
   setControlIndicator,
+  setAutopilotIndicator,
   setWakeIndicator,
 };
 
@@ -596,7 +618,7 @@ app.whenReady().then(() => {
   recordVersion();
   if (!globalShortcut.register(TALK_SHORTCUT, () => openScreen("/chat"))) console.error(`HANNAH couldn't register ${TALK_SHORTCUT}; another app holds it.`);
   // The emergency stop works even when HANNAH's window is hidden or another app is in front.
-  if (!globalShortcut.register(STOP_CONTROL_SHORTCUT, () => void screenControls()?.stopControl({ emergency: true }))) console.error(`HANNAH couldn't register ${STOP_CONTROL_SHORTCUT} (emergency stop); use the HANNAH menu to stop control.`);
+  if (!globalShortcut.register(STOP_CONTROL_SHORTCUT, stopEverything)) console.error(`HANNAH couldn't register ${STOP_CONTROL_SHORTCUT} (emergency stop); use the HANNAH menu to stop control.`);
   // hannah:// links. Registered for the installed app only, so a development copy doesn't take over the scheme.
   if (app.isPackaged) app.setAsDefaultProtocolClient("hannah");
   const link = deepLinkFromArgs(process.argv);

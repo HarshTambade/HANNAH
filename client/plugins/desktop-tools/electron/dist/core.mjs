@@ -6,6 +6,8 @@
 //   included) and must stay inside its folder.
 // - Writing a file or running a command shows a native confirmation dialog
 //   with the exact path or command. Web content can't fake or skip it.
+//   Whether a dialog is needed is decided in one place, policy.mjs: the
+//   person's mode, their always-allow rules and a running autopilot.
 // - Commands run one program directly (no shell, so no pipes, redirects or
 //   chaining), inside a granted folder, with a minimal environment, a time
 //   limit and capped output. Some programs are never allowed.
@@ -20,8 +22,9 @@ import os from "node:os";
 import path from "node:path";
 import { findApps } from "./apps.mjs";
 import { inspectPdf, notesDocument, pdfFileName } from "./notes.mjs";
-import { CONTROL_METHODS, createControlTools, createUnsupportedAdapter } from "./control.mjs";
+import { ASK_EVERY_ACTION, CONTROL_METHODS, createControlTools, createUnsupportedAdapter, NEVER_CONTROL } from "./control.mjs";
 import { createLocalChannels, LOCAL_CHANNEL_METHODS } from "./messages.mjs";
+import { createPolicy, POLICY_METHODS } from "./policy.mjs";
 
 export const LIMITS = Object.freeze({
   readBytes: 256 * 1024,
@@ -48,6 +51,8 @@ export const LIMITS = Object.freeze({
  * the window. Exported for tests.
  */
 export const NEVER_PRESS = /\b(pay( now)?|place (your )?order|confirm (and pay|order|payment|purchase)|complete (purchase|order|payment)|buy now|checkout|check out|proceed to (pay|payment|checkout)|purchase|subscribe now|donate|transfer)\b/i;
+/** Buttons that may delete something: they ask in every mode, autopilot included. Exported for tests. */
+export const DELETES = /\b(delete|remove|erase|discard|trash|wipe|deactivate|close (my |your |the )?account)\b/i;
 /** Buttons that change something for you elsewhere: asked about each time. Exported for tests. */
 export const ASK_BEFORE_PRESS = /\b(add to (cart|bag|basket)|order|book|reserve|send|post|publish|share|comment|reply|like|follow|subscribe|join|delete|remove|cancel|unsubscribe|sign ?(in|up|out)|log ?(in|out)|register|submit|save|apply|accept|agree|confirm|upload|report|block|message|call)\b/i;
 
@@ -318,6 +323,8 @@ export function createDesktopTools(deps) {
         folders: Array.isArray(parsed.folders) ? parsed.folders.filter((item) => item && typeof item.id === "string" && typeof item.path === "string") : [],
         allowedCommands: Array.isArray(parsed.allowedCommands) ? parsed.allowedCommands.filter((item) => item && typeof item.command === "string") : [],
         log: Array.isArray(parsed.log) ? parsed.log : [],
+        // Permission mode and rules (policy.mjs checks their shape). Autopilot is never saved.
+        permissions: parsed.permissions && typeof parsed.permissions === "object" ? parsed.permissions : undefined,
       };
     } catch {
       cache = { workflowTasks: false, folders: [], allowedCommands: [], log: [], allowedApps: [], startup: { enabled: false, steps: [], history: [] } };
@@ -340,6 +347,7 @@ export function createDesktopTools(deps) {
   }
 
   async function record(entry) {
+    policy.note(entry);
     const state = await load();
     state.log = [{ at: now(), ...entry }, ...state.log].slice(0, LIMITS.logEntries);
     await save();
@@ -391,10 +399,25 @@ export function createDesktopTools(deps) {
     }
   }
 
+  // ----- permissions (policy.mjs): every dialog below goes through policy.confirm -----
+  const policy = createPolicy({
+    load,
+    save,
+    record,
+    confirm: deps.confirm,
+    now,
+    stopShortcut: deps.stopShortcut,
+    onAutopilot: deps.onAutopilot,
+    // A control session autopilot started ends with it.
+    onAutopilotEnd: (reason) => control.endAutopilotControl(reason),
+  });
+  const ask = (request, dialog) => policy.confirm(request, dialog);
+
   // ----- computer control (control.mjs): its own session, rules and task history -----
   const control = createControlTools({
     adapter: deps.control ?? createUnsupportedAdapter(platform),
     confirm: deps.confirm,
+    policy,
     record,
     storePath: deps.controlStorePath,
     ownPid: deps.ownPid,
@@ -409,6 +432,7 @@ export function createDesktopTools(deps) {
   const localChannels = createLocalChannels({
     storePath: deps.localChannelsStorePath ?? path.join(path.dirname(deps.storePath), "local-channels.json"),
     confirm: deps.confirm,
+    policy,
     record,
     adapters: deps.localChannelAdapters,
     platform,
@@ -493,7 +517,7 @@ export function createDesktopTools(deps) {
   async function startBrowsing(why) {
     if (!deps.browser) fail("UNAVAILABLE", "This build has no browser.");
     if (browsing && deps.browser.isOpen()) return;
-    const choice = await deps.confirm({
+    const choice = await ask({ kind: "navigate", scope: { browser: true }, detail: { summary: `Open HANNAH's browser to ${why}` } }, {
       title: "Let HANNAH use a browser for you?",
       message: `HANNAH wants to open a browser window to ${why}.`,
       detail: "It's a separate window you can watch, signed out of everything: none of your own browser's accounts or cookies, and nothing kept after it closes.\n\nHANNAH can open pages, search, read, scroll and follow links in it. She asks you before typing anything other than a search, and before pressing buttons that send, order, post or change something. She never types passwords or card details, and never pays or places orders.\n\nClose the window at any time to stop.",
@@ -612,6 +636,7 @@ export function createDesktopTools(deps) {
       const folder = state.folders.find((item) => item.id === id);
       state.folders = state.folders.filter((item) => item.id !== id);
       state.allowedCommands = state.allowedCommands.filter((item) => item.folderId !== id);
+      await policy.forgetFolder(id);
       await record({ kind: "folder-removed", folder: folder?.name ?? id });
       return { removed: Boolean(folder) };
     },
@@ -620,7 +645,7 @@ export function createDesktopTools(deps) {
       const folder = await folderById(id);
       const next = access === "read-write" ? "read-write" : "read";
       if (next === "read-write" && folder.access !== "read-write") {
-        const choice = await deps.confirm({
+        const choice = await ask({ kind: "grant", scope: { folderId: folder.id }, detail: { summary: `Make ${folder.name} read-write` } }, {
           title: "Let HANNAH change files?",
           message: `Allow HANNAH to create and change files in “${folder.name}”?`,
           detail: `${folder.path}\n\nYou'll still confirm every file HANNAH writes.`,
@@ -665,7 +690,8 @@ export function createDesktopTools(deps) {
       return { folder: folder.name, path: clean, content: buffer.toString("utf8"), bytes: stat.size };
     },
 
-    async writeFile({ folderId, path: relative, content } = {}) {
+    /** origin "workflow": a task a workflow sent, which always asks (never a rule or autopilot). */
+    async writeFile({ folderId, path: relative, content, origin } = {}) {
       const folder = await folderById(folderId);
       if (folder.access !== "read-write") fail("READ_ONLY", `“${folder.name}” is shared read-only. Change it to read-write in Settings → Desktop access first.`);
       if (typeof content !== "string") fail("INVALID", "File content must be text.");
@@ -675,7 +701,7 @@ export function createDesktopTools(deps) {
       if (!resolved.relative) fail("INVALID", "Give the file a name.");
       if (resolved.exists && !(await fsp.stat(resolved.target)).isFile()) fail("NOT_FILE", `“${resolved.relative}” is a folder.`);
       const preview = content.split("\n").slice(0, 12).join("\n").slice(0, 800);
-      const choice = await deps.confirm({
+      const choice = await ask({ kind: "write", scope: { folderId: folder.id, ...(origin === "workflow" ? { remote: true } : {}) }, detail: { summary: `${resolved.exists ? "Replace" : "Create"} ${resolved.relative} in ${folder.name}`, path: resolved.relative } }, {
         title: resolved.exists ? "Replace a file?" : "Create a file?",
         message: `HANNAH wants to ${resolved.exists ? "replace" : "create"} “${resolved.relative}” in ${folder.name} (${bytes.toLocaleString()} bytes).`,
         detail: `${path.join(folder.path, resolved.relative)}\n\n${preview}${content.length > preview.length ? "\n…" : ""}`,
@@ -694,29 +720,33 @@ export function createDesktopTools(deps) {
       return { folder: folder.name, path: resolved.relative, bytesWritten: bytes, created: !resolved.exists };
     },
 
-    async runCommand({ folderId, path: relative, command } = {}) {
+    async runCommand({ folderId, path: relative, command, origin } = {}) {
       const folder = await folderById(folderId);
       const { program, args } = parseCommand(command);
       const { target: cwd, relative: clean } = await resolveInside(folder, relative);
       if (!(await fsp.stat(cwd)).isDirectory()) fail("NOT_DIRECTORY", "Commands run in a folder, not a file.");
       const text = String(command).trim();
       const state = await load();
-      const preapproved = state.allowedCommands.some((item) => item.folderId === folder.id && item.command === text);
-      if (!preapproved) {
-        const choice = await deps.confirm({
-          title: "Run a command?",
-          message: `HANNAH wants to run this command in ${folder.name}${clean ? `/${clean}` : ""}:`,
-          detail: `${text}\n\nFolder: ${cwd}\n${folder.sandbox?.enabled ? `It runs in a Docker sandbox (${folder.sandbox.image}${folder.sandbox.network ? ", with network" : ", offline"}) that sees only this folder` : "It runs without a shell"}, for up to ${LIMITS.commandMs / 1000} seconds.`,
-          buttons: ["Run once", "Always allow this exact command here", "Cancel"],
-        });
-        if (choice === 2 || choice < 0) {
-          await record({ kind: "command-denied", folder: folder.name, detail: text });
-          fail("DENIED", "You declined. HANNAH didn't run the command.");
-        }
-        if (choice === 1) {
-          state.allowedCommands = [{ folderId: folder.id, folder: folder.name, command: text, addedAt: now() }, ...state.allowedCommands].slice(0, LIMITS.allowedCommands);
-          await save();
-        }
+      // The policy runs it without a dialog for a rule or autopilot; destructive commands always ask.
+      const remote = origin === "workflow";
+      const request = { kind: "command", scope: { folderId: folder.id, ...(remote ? { remote: true } : {}) }, detail: { summary: `Run ${text} in ${folder.name}`, command: text } };
+      const { why } = policy.assess(request);
+      // A command that always asks gets no "always allow": the rule would never apply.
+      // Nor a workflow's command: what it sends never runs on an earlier yes.
+      const buttons = why || remote ? ["Run once", "Cancel"] : ["Run once", "Always allow this exact command here", "Cancel"];
+      const choice = await ask(request, {
+        title: "Run a command?",
+        message: `HANNAH wants to run this command in ${folder.name}${clean ? `/${clean}` : ""}:`,
+        detail: `${text}\n\nFolder: ${cwd}\n${folder.sandbox?.enabled ? `It runs in a Docker sandbox (${folder.sandbox.image}${folder.sandbox.network ? ", with network" : ", offline"}) that sees only this folder` : "It runs without a shell"}, for up to ${LIMITS.commandMs / 1000} seconds.${why ? `\n\nHANNAH always asks before this one: ${why}.` : ""}`,
+        buttons,
+      });
+      if (choice < 0 || choice === buttons.length - 1) {
+        await record({ kind: "command-denied", folder: folder.name, detail: text });
+        fail("DENIED", choice < 0 ? "HANNAH's permission rules refuse that command." : "You declined. HANNAH didn't run the command.");
+      }
+      if (choice === 1 && !why && !remote) {
+        state.allowedCommands = [{ folderId: folder.id, folder: folder.name, command: text, addedAt: now() }, ...state.allowedCommands].slice(0, LIMITS.allowedCommands);
+        await save();
       }
       return execute(folder, { cwd, clean, text, program, args });
     },
@@ -735,7 +765,7 @@ export function createDesktopTools(deps) {
       if (!(await fsp.stat(cwd)).isDirectory()) fail("NOT_DIRECTORY", "Commands run in a folder, not a file.");
       const text = String(command).trim();
       const who = String(teammate || "A teammate").replace(/\s+/g, " ").slice(0, 80);
-      const choice = await deps.confirm({
+      const choice = await ask({ kind: "command", scope: { folderId: folder.id, remote: true }, detail: { summary: `${who}: ${text}`, command: text } }, {
         title: "A teammate's command",
         message: `${who} (task “${String(task || "a task").replace(/\s+/g, " ").slice(0, 120)}”) wants to run this command in ${folder.name}${clean ? `/${clean}` : ""}:`,
         detail: `${text}\n\nFolder: ${cwd}\n${folder.sandbox?.enabled ? `It runs in a Docker sandbox (${folder.sandbox.image}${folder.sandbox.network ? ", with network" : ", offline"}) that sees only this folder` : "It runs without a shell"}, for up to ${LIMITS.commandMs / 1000} seconds. Its output goes back to the task.`,
@@ -759,11 +789,11 @@ export function createDesktopTools(deps) {
       const wanted = String(image || folder.sandbox?.image || SANDBOX_IMAGE).trim();
       if (!/^[a-z0-9][a-z0-9._/:@-]{0,200}$/.test(wanted)) fail("INVALID", "That isn't a Docker image name (for example node:22-bookworm-slim or python:3.12-slim).");
       if (!enabled && folder.sandbox?.enabled) {
-        const choice = await deps.confirm({ title: "Turn off the sandbox?", message: `Commands HANNAH runs in ${folder.name} will run directly on this computer again.`, detail: "Each command still asks you first.", buttons: ["Turn it off", "Keep the sandbox"] });
+        const choice = await ask({ kind: "grant", scope: { folderId: folder.id }, detail: { summary: `Turn off the sandbox for ${folder.name}` } }, { title: "Turn off the sandbox?", message: `Commands HANNAH runs in ${folder.name} will run directly on this computer again.`, detail: "Each command still asks you first.", buttons: ["Turn it off", "Keep the sandbox"] });
         if (choice !== 0) fail("DENIED", "The sandbox stays on.");
       }
       if (enabled && network === true) {
-        const choice = await deps.confirm({ title: "Let sandboxed commands use the network?", message: `Commands in ${folder.name}'s sandbox could then reach the internet (to install packages, for example).`, detail: "They still can't see the rest of this computer.", buttons: ["Allow network", "Keep it offline"] });
+        const choice = await ask({ kind: "grant", scope: { folderId: folder.id }, detail: { summary: `Let ${folder.name}'s sandbox use the network` } }, { title: "Let sandboxed commands use the network?", message: `Commands in ${folder.name}'s sandbox could then reach the internet (to install packages, for example).`, detail: "They still can't see the rest of this computer.", buttons: ["Allow network", "Keep it offline"] });
         if (choice !== 0) network = false;
       }
       folder.sandbox = { enabled: Boolean(enabled), image: wanted, network: Boolean(enabled && network === true) };
@@ -797,7 +827,7 @@ export function createDesktopTools(deps) {
     async setWorkflowTasks({ enabled } = {}) {
       const state = await load();
       if (enabled === true && !state.workflowTasks) {
-        const choice = await deps.confirm({
+        const choice = await ask({ kind: "grant", detail: { summary: "Turn on workflow tasks" } }, {
           title: "Run workflow tasks",
           message: "Let workflows from your HANNAH account send tasks to this computer?",
           detail: "They can ask to read web pages in a hidden browser window and to run coding tasks in folders you shared. Each task asks you here before it starts, and a coding task still asks before every file change and command. You can turn this off at any time.",
@@ -816,7 +846,7 @@ export function createDesktopTools(deps) {
       const state = await load();
       if (!state.workflowTasks) fail("WORKFLOW_TASKS_OFF", "Workflow tasks are off on this computer. Turn on “Run workflow tasks” in Settings → Desktop access.");
       const folder = await folderById(String(folderId || ""));
-      const choice = await deps.confirm({
+      const choice = await ask({ kind: "grant", scope: { folderId: folder.id, remote: true }, detail: { summary: `Workflow coding task in ${folder.name}` } }, {
         title: "Workflow task",
         message: `“${String(workflowName || "A workflow").slice(0, 120)}” wants HANNAH's Coding agent to work in ${folder.name}.`,
         detail: `${String(summary || "").slice(0, 1200)}\n\nFile changes and commands will each ask you again.`,
@@ -832,7 +862,7 @@ export function createDesktopTools(deps) {
       if (!state.workflowTasks) fail("WORKFLOW_TASKS_OFF", "Workflow tasks are off on this computer. Turn on “Run workflow tasks” in Settings → Desktop access.");
       if (!deps.loadPage) fail("UNAVAILABLE", "This build can't open pages.");
       const target = await checkPageUrl(url, deps.lookup);
-      const choice = await deps.confirm({
+      const choice = await ask({ kind: "navigate", scope: { remote: true, host: target.host }, detail: { summary: `Workflow reads ${target.host}` } }, {
         title: "Workflow task",
         message: `“${String(workflowName || "A workflow").slice(0, 120)}” wants to read a web page on this computer.`,
         detail: `${target.url}\n\n${target.localNetwork ? "This address is on your local network, which HANNAH's server can't reach. Open it only if you expect this workflow to read it.\n\n" : ""}It opens in a hidden window with no cookies or sign-ins, and the page's title, text and links go back to the workflow.`,
@@ -874,7 +904,7 @@ export function createDesktopTools(deps) {
       if (!app && !links.length) fail("BAD_REQUEST", "The step has nothing to open.");
       if (links.length && !deps.openUrl) fail("UNAVAILABLE", "This build can't open links.");
       const lines = [...(app ? [`Open ${app.name}${folder ? ` with ${folder.name}` : ""}`] : []), ...links.map((link) => `Open ${link} in your browser`)];
-      const choice = await deps.confirm({
+      const choice = await ask({ kind: "open-app", scope: { remote: true }, detail: { summary: `Workflow opens ${lines.length} things` } }, {
         title: "Workflow task",
         message: `“${String(workflowName || "A workflow").slice(0, 120)}” wants to open things on this computer.`,
         detail: lines.map((line, index) => `${index + 1}. ${line}`).join("\n"),
@@ -961,7 +991,7 @@ export function createDesktopTools(deps) {
       }
       let once = false;
       if (current.state === "inactive") {
-        const choice = await deps.confirm({
+        const choice = await ask({ kind: "observe", scope: { screen: true }, detail: { summary: `Look at the screen to ${why}` } }, {
           title: "Let HANNAH see your screen?",
           message: `HANNAH wants to take a screenshot to ${why}.`,
           detail: "The screenshot goes to your AI model through HANNAH's server to answer you, and isn't saved. HANNAH can only look: she can't click or type.\n\nIf you allow it for 15 minutes, HANNAH's icon in the menu bar or tray shows it, and you can stop at any time.",
@@ -1033,8 +1063,10 @@ export function createDesktopTools(deps) {
       const app = await resolveApp(String(name || ""));
       const folder = await folderPathFor(folderId);
       const state = await load();
-      if (!state.allowedApps.some((item) => item.id === app.id)) {
-        const choice = await deps.confirm({
+      // Password managers and System Settings-like apps always ask, even when "always allowed" or on autopilot.
+      const sensitiveApp = NEVER_CONTROL.some((rule) => rule.test({ name: app.name, bundleId: app.id })) || ASK_EVERY_ACTION.test(app.name);
+      if (sensitiveApp || !state.allowedApps.some((item) => item.id === app.id)) {
+        const choice = await ask({ kind: "open-app", risk: sensitiveApp ? "high" : "normal", scope: { app: app.name, bundleId: app.id }, detail: { summary: `Open ${app.name}${folder ? ` with ${path.basename(folder)}` : ""}`, why: sensitiveApp ? `${app.name} holds passwords or changes system settings` : undefined } }, {
           title: "Open an app?",
           message: `HANNAH wants to open ${app.name}${folder ? ` with the folder ${path.basename(folder)}` : ""}.`,
           detail: `${app.id}${folder ? `\n\nFolder: ${folder}` : ""}`,
@@ -1085,7 +1117,7 @@ export function createDesktopTools(deps) {
       const target = await checkPageUrl(url, deps.lookup);
       await startBrowsing(String(reason || `open ${target.host}`).slice(0, 160));
       if (target.localNetwork) {
-        const choice = await deps.confirm({ title: "Open a local-network page?", message: `${target.host} is on your local network.`, detail: `${target.url}\n\nOpen it only if you expect HANNAH to read it.`, buttons: ["Open it", "Don't open"] });
+        const choice = await ask({ kind: "navigate", risk: "high", scope: { browser: true, host: target.host }, detail: { summary: `Open ${target.host} (local network)`, why: "it's on your local network" } }, { title: "Open a local-network page?", message: `${target.host} is on your local network.`, detail: `${target.url}\n\nOpen it only if you expect HANNAH to read it.`, buttons: ["Open it", "Don't open"] });
         if (choice !== 0) fail("DENIED", "You declined. HANNAH didn't open the page.");
       }
       const browser = requireBrowser();
@@ -1139,7 +1171,8 @@ export function createDesktopTools(deps) {
       const isPlainLink = element.role === "link" && element.href && /^https?:/.test(element.href) && !ASK_BEFORE_PRESS.test(label);
       const risky = !isPlainLink && (element.submits || ASK_BEFORE_PRESS.test(label));
       if (risky) {
-        const choice = await deps.confirm({
+        const deletes = DELETES.test(label);
+        const choice = await ask({ kind: "send", risk: deletes ? "high" : "normal", scope: { browser: true, host }, detail: { summary: `Press “${label.slice(0, 80)}” on ${host}`, why: deletes ? "it may delete something on that site" : undefined } }, {
           title: "Press a button?",
           message: `HANNAH wants to press “${label}” on ${host}.`,
           detail: "This may send, save or change something on that site.",
@@ -1168,7 +1201,7 @@ export function createDesktopTools(deps) {
       if (!value || value.length > LIMITS.typeChars) fail("INVALID", `Type 1 to ${LIMITS.typeChars} characters.`);
       const host = pageHost(browser.url());
       if (!element.search) {
-        const choice = await deps.confirm({
+        const choice = await ask({ kind: submit ? "send" : "control", scope: { browser: true, host }, detail: { summary: `Type into ${element.name || "a field"} on ${host}${submit ? " and press Enter" : ""}` } }, {
           title: "Type on a website?",
           message: `HANNAH wants to type into “${element.name || "a field"}” on ${host}${submit ? " and then press Enter" : ""}:`,
           detail: value,
@@ -1243,6 +1276,49 @@ export function createDesktopTools(deps) {
       return { open: false };
     },
 
+    // ----- permission modes and autopilot (policy.mjs) -----
+    // Loosening the mode, adding a rule and starting autopilot each ask in a
+    // native dialog; tightening and stopping never do.
+
+    permissionStatus: () => policy.permissionStatus(),
+    setPermissionMode: (options = {}) => policy.setPermissionMode(options),
+    removePermissionRule: (options = {}) => policy.removePermissionRule(options),
+
+    async addPermissionRule({ kind, folderId, pattern } = {}) {
+      const folder = await folderById(String(folderId || ""));
+      return policy.addPermissionRule({ kind, folder, pattern });
+    },
+
+    /**
+     * Autopilot for one task: folders by name or id (shared ones only), apps
+     * by name (password managers refused), HANNAH's browser, and minutes.
+     */
+    async startAutopilot({ task, folders, apps, browser, minutes } = {}) {
+      const state = await load();
+      const granted = [];
+      for (const wanted of (Array.isArray(folders) ? folders : []).slice(0, 10)) {
+        const name = String(wanted || "").trim().toLowerCase();
+        const folder = state.folders.find((item) => item.id === wanted || item.name.toLowerCase() === name);
+        if (!folder) fail("NO_FOLDER", `“${String(wanted).slice(0, 80)}” isn't a shared folder.${state.folders.length ? ` Shared folders: ${state.folders.map((item) => item.name).join(", ")}.` : " Share one in Settings → Desktop access."}`);
+        if (!granted.includes(folder)) granted.push(folder);
+      }
+      const names = [];
+      for (const wanted of (Array.isArray(apps) ? apps : []).slice(0, 10)) {
+        const given = String(wanted || "").trim().slice(0, 80);
+        if (!given) continue;
+        if (NEVER_CONTROL.some((rule) => rule.test({ name: given, bundleId: given })) || /^(HANNAH|Electron)$/i.test(given)) fail("REFUSED_APP", `HANNAH never controls ${given}, so it can't be part of autopilot.`);
+        names.push(given);
+        // The installed app's own name too, so "vscode" also covers "Visual Studio Code".
+        const found = deps.apps ? await resolveApp(given).catch(() => null) : null;
+        if (found && NEVER_CONTROL.some((rule) => rule.test({ name: found.name, bundleId: found.id }))) fail("REFUSED_APP", `HANNAH never controls ${found.name}, so it can't be part of autopilot.`);
+        if (found && found.name.toLowerCase() !== given.toLowerCase()) names.push(found.name);
+      }
+      return policy.startAutopilot({ task, folders: granted.map(publicFolder), apps: names, browser: browser === true, minutes });
+    },
+
+    /** Stop now (the person) or finish (the task is done). */
+    stopAutopilot: (options = {}) => policy.stopAutopilot(options),
+
     // ----- notes as a PDF -----
 
     /**
@@ -1264,7 +1340,7 @@ export function createDesktopTools(deps) {
       // Credit the channel YouTube showed, not whatever name the model wrote.
       const author = (id && transcriptsRead.get(id)?.channel) || (creator ? String(creator).slice(0, 200) : "");
       const resolved = await resolveInside(folder, name, { mustExist: false });
-      const choice = await deps.confirm({
+      const choice = await ask({ kind: "write", scope: { folderId: folder.id }, detail: { summary: `${resolved.exists ? "Replace" : "Save"} ${name} in ${folder.name}`, path: name } }, {
         title: resolved.exists ? "Replace a PDF?" : "Save a PDF?",
         message: `HANNAH wants to ${resolved.exists ? "replace" : "save"} “${name}” in ${folder.name}.`,
         detail: `${path.join(folder.path, name)}\n\n${heading}${author ? ` — ${author}` : ""}${id && !transcriptBased ? "\n\nNo transcript was read for this video, so the PDF will say the notes come from the title and description only." : ""}\n\n${notes.split("\n").slice(0, 10).join("\n").slice(0, 600)}…`,
@@ -1319,7 +1395,7 @@ export function createDesktopTools(deps) {
       }
       if (clean.length) {
         const lines = await Promise.all(clean.map(async (step, index) => `${index + 1}. ${await describeStep(step)}`));
-        const choice = await deps.confirm({
+        const choice = await ask({ kind: "grant", detail: { summary: "Save the startup routine" } }, {
           title: "Save your startup routine?",
           message: "When HANNAH starts at login, she'll do this, in order, without asking again:",
           detail: `${lines.join("\n")}\n\nYou can change or turn it off in Settings → Desktop access.`,
@@ -1338,7 +1414,7 @@ export function createDesktopTools(deps) {
       const state = await load();
       if (enabled === true && !state.startup.enabled) {
         const lines = await Promise.all(state.startup.steps.map(describeStep));
-        const choice = await deps.confirm({
+        const choice = await ask({ kind: "grant", detail: { summary: "Start HANNAH at sign-in" } }, {
           title: "Start HANNAH when you sign in?",
           message: "Open HANNAH when you sign in to this computer and run your startup routine?",
           detail: `${lines.length ? lines.map((line, index) => `${index + 1}. ${line}`).join("\n") : "Your routine is empty, so HANNAH will only open."}\n\nHANNAH appears in your system's login items, where you can also remove it.`,
@@ -1405,4 +1481,5 @@ export const BRIDGED_METHODS = Object.freeze([
   "saveNotesPdf", "revealNotes",
   ...CONTROL_METHODS,
   ...LOCAL_CHANNEL_METHODS,
+  ...POLICY_METHODS,
 ]);

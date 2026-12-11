@@ -289,6 +289,10 @@ async function runAgentLoop(options: AgentTurnOptions, runId: string): Promise<A
   const attached = getAttachments();
   const lastUser = [...conversation].reverse().find((message) => message.role === "user");
   if (attached.length && lastUser) lastUser.content = `${lastUser.content}\n\n[Files attached to this conversation: ${attached.map((file) => file.name).join(", ")}. Read them with read_attached_files before answering about them.]`;
+  // With desktop tools in play, say which permission mode is on (Ask every time, Ask for risky only, autopilot),
+  // so the model plans for the dialogs the person will see. It comes from the plugin, not from the page.
+  const permissions = await import("./DesktopPermissions").then((module) => module.permissionNote(tools.map((tool) => tool.name))).catch(() => "");
+  if (permissions && lastUser) lastUser.content = `${lastUser.content}\n\n${permissions}`;
   // Only the memories that relate to what you just asked, plus a few preferences.
   // Sensitive ones go only to self-hosted models: Ollama, or Auto in Private routing
   // (the server keeps Private on self-hosted providers).

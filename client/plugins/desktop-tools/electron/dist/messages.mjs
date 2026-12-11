@@ -24,6 +24,7 @@ import { execFile as nodeExecFile } from "node:child_process";
 import { promises as fsp } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { alwaysAsk } from "./policy.mjs";
 
 export const MESSAGE_LIMITS = Object.freeze({ replyWindowMs: 15 * 60_000, repliesPerMinute: 20, replyChars: 2000, allowed: 20, asking: 20, perPoll: 20 });
 
@@ -158,9 +159,11 @@ export function createSignalAdapter({ execFile = nodeExecFile, account = "", pro
 }
 
 /**
- * @param {{ storePath: string, confirm: Function, record: Function, adapters?: object, execFile?: Function, platform?: string, home?: string, now?: () => number }} deps
+ * @param {{ storePath: string, confirm: Function, record: Function, policy?: object, adapters?: object, execFile?: Function, platform?: string, home?: string, now?: () => number }} deps
  */
 export function createLocalChannels(deps) {
+  // Turning a channel on and approving a person are grants: the policy always asks, in every mode.
+  const policy = deps.policy ?? alwaysAsk(deps.confirm);
   const now = deps.now ?? Date.now;
   let state = null;
   const pendingReplies = new Map(); // `${kind}:${messageId}` → { to, at }
@@ -209,7 +212,7 @@ export function createLocalChannels(deps) {
       const adapter = adapterFor(kind, settings);
       if (!adapter.available) fail("UNAVAILABLE", adapter.reason);
       await adapter.check();
-      const choice = await deps.confirm({
+      const choice = await policy.confirm({ kind: "grant", detail: { summary: `Turn on ${adapter.label}` } }, {
         title: `Let HANNAH answer ${adapter.label} messages?`,
         message: `HANNAH will read ${adapter.label} messages on this computer from people you approve, and reply to them with your AI.`,
         detail: `She only replies to someone who just wrote to her, never starts a conversation, and ignores everyone you haven't approved (they're listed for you). Messages are read here; each one and its reply go to your AI model through HANNAH's server.${kind === "imessage" ? "\n\nTip: sign this Mac's Messages in to a separate Apple ID for HANNAH, so your own conversations aren't involved." : ""}\n\nTurn it off any time in Marketplace → Chat apps.`,
@@ -242,7 +245,7 @@ export function createLocalChannels(deps) {
       const settings = current[kind];
       if (settings.allowed.includes(who)) return publicState(kind, settings);
       if (settings.allowed.length >= MESSAGE_LIMITS.allowed) fail("LIMIT", `Up to ${MESSAGE_LIMITS.allowed} people can be approved.`);
-      const choice = await deps.confirm({ title: "Approve someone for HANNAH?", message: `HANNAH will reply to ${kind === "imessage" ? "iMessages" : "Signal messages"} from ${who}.`, detail: "Only approve people you trust to use your AI.", buttons: ["Approve", "Cancel"] });
+      const choice = await policy.confirm({ kind: "grant", detail: { summary: `Approve a ${kind === "imessage" ? "iMessage" : "Signal"} sender` } }, { title: "Approve someone for HANNAH?", message: `HANNAH will reply to ${kind === "imessage" ? "iMessages" : "Signal messages"} from ${who}.`, detail: "Only approve people you trust to use your AI.", buttons: ["Approve", "Cancel"] });
       if (choice !== 0) fail("DENIED", "You declined.");
       settings.allowed.push(who);
       settings.asking = settings.asking.filter((person) => person.from !== who);

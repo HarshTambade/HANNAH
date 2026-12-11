@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { FolderLock, FolderOpen, FolderPlus, Terminal, Trash2 } from "lucide-react";
+import { FolderLock, FolderOpen, FolderPlus, Trash2 } from "lucide-react";
 import { AppsSection, BrowserSection, ScreenSection, StartupSection } from "./DesktopControlSections";
-import { hannahDesktop, type AllowedCommand, type DesktopActivity, type FolderAccess, type SharedFolder } from "../services/DesktopFiles";
+import { PermissionsSection } from "./DesktopPermissionsSection";
+import { hannahDesktop, type DesktopActivity, type FolderAccess, type SharedFolder } from "../services/DesktopFiles";
 
 const activityLabel: Record<string, string> = {
   "folder-added": "Shared folder",
@@ -45,6 +46,14 @@ const activityLabel: Record<string, string> = {
   "browser-video": "Read a YouTube video",
   "pdf-saved": "Saved a PDF",
   "pdf-denied": "You declined saving a PDF",
+  "permission-mode": "Changed when HANNAH asks",
+  "permission-rule-added": "Added an always-allow rule",
+  "permission-rule-removed": "Removed an always-allow rule",
+  "allowed-without-asking": "Allowed without asking",
+  "policy-refused": "Refused by your permission rules",
+  "autopilot-started": "Started autopilot",
+  "autopilot-declined": "You declined autopilot",
+  "autopilot-ended": "Autopilot ended",
 };
 
 /**
@@ -78,7 +87,6 @@ function SandboxControls({ folder, busy, onChange }: { folder: SharedFolder; bus
 /** Settings → Desktop access. Only rendered in the desktop app. */
 export default function DesktopAccessPanel() {
   const [folders, setFolders] = useState<SharedFolder[]>([]);
-  const [commands, setCommands] = useState<AllowedCommand[]>([]);
   const [activity, setActivity] = useState<DesktopActivity[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -89,7 +97,6 @@ export default function DesktopAccessPanel() {
       const [state, recent, tasks] = await Promise.all([hannahDesktop().listFolders(), hannahDesktop().recentActivity(), hannahDesktop().workflowTaskSettings().catch(() => ({ enabled: false }))]);
       setWorkflowTasks(tasks.enabled);
       setFolders(state.folders);
-      setCommands(state.allowedCommands);
       setActivity(recent.activity);
       setError("");
     } catch (cause) {
@@ -120,7 +127,7 @@ export default function DesktopAccessPanel() {
             <button type="button" className="btn-outline" disabled={busy} onClick={() => void act(() => hannahDesktop().addFolder({ access: "read" }))}><FolderPlus size={14} /> Share a folder</button>
           </div>
         </div>
-        <p className="mt-1 text-xs leading-5 text-slate-600">HANNAH can list and read text files in these folders and send them to your AI model when a task needs them. In read-write folders she can also create and change files, and she can run commands in any shared folder. Every write and every command asks you first in a system dialog.</p>
+        <p className="mt-1 text-xs leading-5 text-slate-600">HANNAH can list and read text files in these folders and send them to your AI model when a task needs them. In read-write folders she can also create and change files, and she can run commands in any shared folder. Writes and commands ask you first in a system dialog, unless a rule or autopilot you approved covers them (see Permissions).</p>
         {folders.length === 0 ? (
           <p className="mt-3 rounded-xl border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-600">No folders shared. HANNAH can't see any of your files until you share a folder.</p>
         ) : (
@@ -149,20 +156,7 @@ export default function DesktopAccessPanel() {
         )}
       </div>
 
-      {commands.length > 0 && (
-        <div>
-          <h3 className="text-sm font-semibold text-ink">Commands that don't ask again</h3>
-          <ul className="mt-2 space-y-1.5" aria-label="Always-allowed commands">
-            {commands.map((item) => (
-              <li key={`${item.folderId}:${item.command}`} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
-                <span className="min-w-0 truncate font-mono text-xs text-slate-800"><Terminal size={12} className="mr-1.5 inline" />{item.command} <span className="font-sans text-slate-500">in {item.folder}</span></span>
-                <button type="button" className="btn-ghost text-rose-700" onClick={() => void act(() => hannahDesktop().forgetCommand({ folderId: item.folderId, command: item.command }))}>Ask again</button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
+      {/* Commands that don't ask again are listed with the other rules under Permissions. */}
       <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
         <label className="flex items-start gap-3">
           <input type="checkbox" className="mt-1" checked={workflowTasks} disabled={busy} onChange={(event) => void act(() => hannahDesktop().setWorkflowTasks({ enabled: event.target.checked }))} />
@@ -174,6 +168,7 @@ export default function DesktopAccessPanel() {
         </label>
       </div>
 
+      <PermissionsSection folders={folders} />
       <ScreenSection />
       <BrowserSection />
       <AppsSection />

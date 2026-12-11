@@ -1352,7 +1352,7 @@ The rules live in the `HannahDesktop` plugin ([`client/plugins/desktop-tools`](.
 - **Folders you pick.** Folders are added only through the system folder dialog, as read-only or read-write. The whole drive, your home folder, system folders and folders holding keys (`.ssh`, `.aws` and so on) are refused.
 - **Paths stay inside.** Every path is resolved, symlinks included, and must stay inside its shared folder. Reads are limited to 256 KB of text.
 - **Writes ask first.** Writing needs a read-write folder and your yes in a native dialog that shows the path and the start of the content.
-- **Commands ask first.** Each command shows the exact command line and folder in a native dialog: **Run once**, **Always allow this exact command here**, or **Cancel**. Commands run one program without a shell (no pipes, redirects, `&&` or variables), with a minimal environment, a 60-second limit and 100 KB of output. `sudo`, shells, disk tools and system-service tools are never run.
+- **Commands ask first.** Each command shows the exact command line and folder in a native dialog: **Run once**, **Always allow this exact command here**, or **Cancel** (unless a rule or autopilot covers it; see [Permission modes and autopilot](#permission-modes-and-autopilot)). Commands run one program without a shell (no pipes, redirects, `&&` or variables), with a minimal environment, a 60-second limit and 100 KB of output. `sudo`, shells, disk tools and system-service tools are never run.
 - **Your record.** Recent reads, writes and commands are listed in Settings, and removing a folder revokes its access and its always-allowed commands.
 - **Optional sandbox.** Turn on **Run commands in a Docker sandbox** for a folder, and its approved commands run in a throwaway container instead of on your computer.
   - **What it sees:** only that folder, read-only if you shared it read-only.
@@ -1387,6 +1387,26 @@ The desktop app can do three more things, also from **Settings → Desktop acces
   - She never types passwords or card details, and never pays or places orders. Close the window to stop.
 - **Study notes:** written from the transcript YouTube shows under the video. Long lectures are condensed part by part, and HANNAH says so when a video has no transcript.
 - **PDF:** saved to a folder you shared as Read and write, after you confirm, then checked on disk.
+
+### Permission modes and autopilot
+
+**Settings → Desktop access → Permissions** sets when HANNAH asks before using files, commands, your apps, her browser and messages. One policy function in the main process ([`policy.mjs`](./client/plugins/desktop-tools/electron/dist/policy.mjs)) makes every one of these decisions, and the model is told which mode is on.
+
+- **Ask every time** (the default): every write, command, app action and send asks in a native dialog. Rules you saved still apply.
+- **Ask for risky only:** reading shared files, looking at the screen and browsing in HANNAH's browser don't ask. Writes, commands, app actions and sends ask unless one of your rules allows them.
+- **Rules:** always allow an exact command (`git status`), a prefix (`npm test*` matches `npm test -- --watch`, not `npm testify`), or writing files, each scoped to one shared folder. Adding a rule and switching to the looser mode ask in a native dialog.
+- **Session autopilot, per task:** ask HANNAH to do something "without asking". She asks once, in a native dialog that names the task, the folders, the apps, whether her browser is used, and the time limit (30 minutes by default). Inside that scope, writes, commands and app actions then run without asking.
+  - **It ends** when the task finishes, the time is up, you press **Stop**, the screen locks, the computer sleeps or HANNAH quits. It's never saved across restarts.
+  - **Indicator:** the menu bar or tray shows **Autopilot** with **Stop Autopilot Now**. A banner in HANNAH's window shows the task, the time left, **Stop** and a live log of every action. **Control+Option+Shift+Escape** stops it from anywhere, before the next action.
+- **Always asks, in every mode and on autopilot:**
+  - paying and buying;
+  - deleting or overwriting outside a shared folder;
+  - destructive commands: `rm -rf`, `sudo`, `git push --force`, `curl | sh`, disk tools, and commands that reach other apps or settings (`osascript`, `open`, `defaults`) or another repository (`git -C ../other`, `git -c`);
+  - terminals, System Settings and security panels;
+  - anything a workflow or teammate sends.
+- **Never done:** 2FA codes, CAPTCHAs and passkeys are handed back to you, and password managers and HANNAH's own dialogs are never touched.
+- **Record:** every decision goes into Recent activity, with secrets in commands hidden.
+- **Know what a command can do:** a command autopilot or a rule runs is a program running as you. HANNAH recognises destructive commands by what they say, not by what a script does, so a command like `python script.py` runs without asking inside the scope. Turn on the folder's Docker sandbox to contain what commands can reach. Linux has no screen-lock event, so there autopilot ends on sleep, quit, Stop or its time limit.
 
 Design and verification: [`docs/DEVICE_INTELLIGENCE.md`](./docs/DEVICE_INTELLIGENCE.md).
 

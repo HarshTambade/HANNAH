@@ -18,6 +18,10 @@
 //   Settings. Typing in an app is allowed per app, once per session.
 // - Every computer-use task has an id, the request, a plan, and each action
 //   with its target, result and verification, kept in the task history.
+// - What asks goes through the permission policy (policy.mjs). Autopilot can
+//   start a session and act without asking, but only in the apps the person
+//   gave the task; terminals, System Settings, deleting keys and buttons that
+//   delete still ask.
 //
 // - Never CAPTCHAs, passkeys, security keys or sign-in verification codes:
 //   proving you're a person, or that it's you, stays with you (HUMAN_CHECK).
@@ -34,6 +38,7 @@ import { execFile as nodeExecFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, promises as fsp } from "node:fs";
 import path from "node:path";
+import { alwaysAsk } from "./policy.mjs";
 
 export const CONTROL_LIMITS = Object.freeze({
   sessionMs: 10 * 60_000,
@@ -237,15 +242,17 @@ export function compareObservations(before, after) {
  *   onSession?: (state: object) => void,
  *   now?: () => number, sleep?: (ms: number) => Promise<void>,
  *   stopShortcut?: string,
+ *   policy?: ReturnType<typeof import("./policy.mjs").createPolicy>,
  * }} deps
  */
 export function createControlTools(deps) {
+  const policy = deps.policy ?? alwaysAsk(deps.confirm);
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const adapter = deps.adapter;
   const ownPid = deps.ownPid ?? process.pid;
   const stopShortcut = deps.stopShortcut || "Control+Option+Shift+Escape";
-  let session = null; // { id, startedAt, expiresAt, paused, typingApps:Set, reason }
+  let session = null; // { id, startedAt, expiresAt, paused, typingApps:Set, reason, autopilot }
   let sessionTimer = null;
   let generation = 0; // bumped by stop: anything in flight from before it is dropped
   let observation = null; // { id, at, raw, byPath: Map }
@@ -285,7 +292,7 @@ export function createControlTools(deps) {
   const sessionState = () => {
     if (session && session.expiresAt <= now()) void endSession("expired");
     return session
-      ? { state: session.paused ? "paused" : "controlling", startedAt: session.startedAt, expiresAt: session.expiresAt, reason: session.reason, stopShortcut }
+      ? { state: session.paused ? "paused" : "controlling", startedAt: session.startedAt, expiresAt: session.expiresAt, reason: session.reason, stopShortcut, ...(session.autopilot ? { autopilot: true } : {}) }
       : { state: "inactive", startedAt: null, expiresAt: null, stopShortcut };
   };
   async function endSession(reason) {
@@ -301,7 +308,7 @@ export function createControlTools(deps) {
       if (["planned", "executing", "waiting-approval"].includes(task.status)) {
         task.status = "cancelled";
         task.finishedAt = now();
-        task.failure = reason === "emergency-stop" ? "Stopped by you (emergency stop)." : reason === "expired" ? "The control session ended." : "Control was stopped.";
+        task.failure = reason === "emergency-stop" ? "Stopped by you (emergency stop)." : reason === "expired" ? "The control session ended." : reason.startsWith("autopilot") ? "Autopilot ended, and the control session it started with it." : "Control was stopped.";
       }
     }
     await saveTasks().catch(() => undefined);
@@ -341,9 +348,11 @@ export function createControlTools(deps) {
     return observation;
   }
 
-  async function ask(task, request) {
+  /** The policy decides; a dialog, when it asks, marks the task as waiting for you. */
+  async function ask(task, request, dialog) {
+    if (await policy.decide(request) === "allow") return policy.confirm(request, dialog);
     if (task) { task.status = "waiting-approval"; await saveTasks(); }
-    const choice = await deps.confirm(request);
+    const choice = await policy.confirm(request, dialog);
     // Stopped while the dialog was open: the task stays cancelled.
     if (task && task.status === "waiting-approval") { task.status = "executing"; await saveTasks(); }
     return choice;
@@ -389,12 +398,18 @@ export function createControlTools(deps) {
     },
 
     /** Start a control session after the person agrees in a system dialog. */
-    async startControl({ reason, minutes } = {}) {
+    /** remote: a teammate's or workflow's task. It always asks, and so does every risky action in its session. */
+    async startControl({ reason, minutes, remote } = {}) {
       await permission();
       const why = String(reason || "help with what you asked").replace(/\s+/g, " ").trim().slice(0, 200);
       const ms = Math.max(60_000, Math.min(CONTROL_LIMITS.maxSessionMs, Math.round(Number(minutes) || CONTROL_LIMITS.sessionMs / 60_000) * 60_000));
       if (session) return sessionState();
-      const choice = await deps.confirm({
+      // Autopilot that was given apps starts the session itself, for no longer than autopilot lasts.
+      const request = { kind: "control", scope: { session: true, ...(remote === true ? { remote: true } : {}) }, detail: { summary: `Start controlling apps to ${why}` } };
+      const byAutopilot = (await policy.decide(request)) === "allow" && policy.autopilotCovers(request);
+      const autopilotLeft = byAutopilot ? (policy.autopilot()?.expiresAt ?? 0) - now() : 0;
+      const length = byAutopilot ? Math.max(1_000, Math.min(ms, autopilotLeft)) : ms;
+      const choice = await policy.confirm(request, {
         title: "Let HANNAH control your computer?",
         message: `HANNAH wants to use your apps to ${why}.`,
         detail: `For ${Math.round(ms / 60_000)} minutes she can read the window in front (its buttons, fields and text), ${adapter.inputUnavailable ? "press buttons, fill in fields and switch windows (on this desktop she can't send clicks or keystrokes)" : "press buttons, type, use keys, scroll, click and switch windows"}.\n\nShe asks before pressing anything that sends, deletes, buys or posts, before quitting or closing, and before every action in a terminal or System Settings. She never types passwords, never pays, never answers CAPTCHAs, passkeys or verification codes, and can't touch HANNAH's own dialogs, security prompts or password managers.\n\nThe menu bar shows “Controlling” while it lasts. Stop at once from the HANNAH menu or with ${stopShortcut}.`,
@@ -404,12 +419,17 @@ export function createControlTools(deps) {
         await deps.record({ kind: "control-denied", detail: why });
         fail("DENIED", "You declined. HANNAH won't control the computer.");
       }
-      session = { id: randomUUID(), startedAt: now(), expiresAt: now() + ms, paused: false, typingApps: new Set(), reason: why };
-      sessionTimer = setTimeout(() => void endSession("expired"), ms);
+      session = { id: randomUUID(), startedAt: now(), expiresAt: now() + length, paused: false, typingApps: new Set(), reason: why, autopilot: byAutopilot, remote: remote === true };
+      sessionTimer = setTimeout(() => void endSession("expired"), length);
       sessionTimer.unref?.();
       deps.onSession?.(sessionState());
-      await deps.record({ kind: "control-started", detail: why });
+      await deps.record({ kind: "control-started", detail: byAutopilot ? `${why} (autopilot)` : why });
       return sessionState();
+    },
+
+    /** Autopilot ended: a control session it started ends with it. Not bridged to the web page. */
+    async endAutopilotControl(reason = "ended") {
+      if (session?.autopilot) await endSession(`autopilot-${reason}`);
     },
 
     async pauseControl({ paused } = {}) {
@@ -563,18 +583,25 @@ export function createControlTools(deps) {
       const describe = action === "type" || action === "set-value" ? `type “${String(options.text).slice(0, 120)}${String(options.text).length > 120 ? "…" : ""}”` : action === "key" ? `press ${[...(helperOptions.modifiers || []), helperOptions.key].join("+")}` : `${action.replace("-", " ")} ${targetName ? `“${targetName}”` : node?.role ? node.role.replace(/^AX/, "") : `at ${helperOptions.x}, ${helperOptions.y}`}`;
       if (["press", "click", "double-click"].includes(action) && targetName && deps.neverPress?.test(targetName)) fail("REFUSED", `HANNAH never presses “${targetName}”: paying and placing orders stay with you.`);
       let askWhy = null;
-      if (ASK_EVERY_ACTION.test(app?.name || "")) askWhy = `${app.name} can run commands or change system settings`;
-      else if (["press", "click", "double-click"].includes(action) && targetName && deps.askBeforePress?.test(targetName)) askWhy = "this button may send, delete, change or publish something";
-      else if (action === "key") {
-        const risk = riskyKey(helperOptions.key, helperOptions.modifiers);
-        if (risk?.refuse) fail("REFUSED", `HANNAH doesn't press that: it ${risk.why}.`);
-        if (risk?.ask) askWhy = `it ${risk.why}`;
+      // high: asks in every mode, autopilot included.
+      let risk = "normal";
+      if (ASK_EVERY_ACTION.test(app?.name || "")) { askWhy = `${app.name} can run commands or change system settings`; risk = "high"; }
+      else if (["press", "click", "double-click"].includes(action) && targetName && deps.askBeforePress?.test(targetName)) {
+        askWhy = "this button may send, delete, change or publish something";
+        if (/\b(delete|remove|erase|discard|trash|wipe|deactivate)\b/i.test(targetName)) risk = "high";
+      } else if (action === "key") {
+        const keyRisk = riskyKey(helperOptions.key, helperOptions.modifiers);
+        if (keyRisk?.refuse) fail("REFUSED", `HANNAH doesn't press that: it ${keyRisk.why}.`);
+        if (keyRisk?.ask) { askWhy = `it ${keyRisk.why}`; if (keyRisk.why === "deletes") risk = "high"; }
       }
       let rememberTyping = false;
       if (!askWhy && (action === "type" || action === "set-value") && !session.typingApps.has(app?.bundleId || app?.name)) { askWhy = `HANNAH hasn't typed in ${app?.name || "this app"} yet in this session`; rememberTyping = true; }
+      const request = { kind: "control", risk, scope: { app: app?.name, bundleId: app?.bundleId, ...(session.remote ? { remote: true } : {}) }, detail: { summary: `${action === "type" || action === "set-value" ? "type" : describe} in ${app?.name || "the app"}`, why: risk === "high" ? askWhy : undefined } };
+      // A session autopilot started acts without asking only in the apps the person gave the task.
+      if (!askWhy && session.autopilot && !policy.autopilotCovers(request)) askWhy = `${app?.name || "this app"} isn't one of the apps you gave this task`;
       if (askWhy) {
         const buttons = rememberTyping ? ["Allow typing in this app", "Don't allow"] : ["Do it", "Don't"];
-        const choice = await ask(task, { title: "Let HANNAH do this?", message: `HANNAH wants to ${describe} in ${where}.`, detail: `Asked because ${askWhy}.\n\nTask: ${task.request.slice(0, 300)}`, buttons });
+        const choice = await ask(task, request, { title: "Let HANNAH do this?", message: `HANNAH wants to ${describe} in ${where}.`, detail: `Asked because ${askWhy}.\n\nTask: ${task.request.slice(0, 300)}`, buttons });
         if (choice !== 0) {
           addAction(task, { kind: "action", action, target: { app: app?.name, window: before.window?.title, element: targetName || node?.role || null }, status: "denied", result: "You declined." });
           await saveTasks();
@@ -670,7 +697,7 @@ export function createControlTools(deps) {
       const refused = refusedApp(match);
       if (refused) fail("REFUSED_APP", `HANNAH doesn't control ${refused}.`);
       const task = taskId ? await taskById(String(taskId)) : null;
-      const choice = await ask(task, { title: "Quit an app?", message: `HANNAH wants to quit ${match.name}.`, detail: "The app may ask to save unsaved work; HANNAH won't answer that for you.", buttons: [`Quit ${match.name}`, "Don't quit"] });
+      const choice = await ask(task, { kind: "control", scope: { app: match.name, bundleId: match.bundleId, ...(session?.remote ? { remote: true } : {}) }, detail: { summary: `Quit ${match.name}` } }, { title: "Quit an app?", message: `HANNAH wants to quit ${match.name}.`, detail: "The app may ask to save unsaved work; HANNAH won't answer that for you.", buttons: [`Quit ${match.name}`, "Don't quit"] });
       if (choice !== 0) fail("DENIED", `You declined. ${match.name} is still open.`);
       stillAllowed(started);
       await adapter.quit({ pid: match.pid });
@@ -702,7 +729,7 @@ export function createControlTools(deps) {
       if (!target) fail("NO_WINDOW", `${match.name} has no window ${index ?? ""}.`);
       const task = taskId ? await taskById(String(taskId)) : null;
       if (action === "close") {
-        const choice = await ask(task, { title: "Close a window?", message: `HANNAH wants to close “${target.title || "a window"}” in ${match.name}.`, detail: "Unsaved work in it may be lost if the app doesn't ask.", buttons: ["Close it", "Don't close"] });
+        const choice = await ask(task, { kind: "control", scope: { app: match.name, bundleId: match.bundleId, ...(session?.remote ? { remote: true } : {}) }, detail: { summary: `Close “${target.title || "a window"}” in ${match.name}` } }, { title: "Close a window?", message: `HANNAH wants to close “${target.title || "a window"}” in ${match.name}.`, detail: "Unsaved work in it may be lost if the app doesn't ask.", buttons: ["Close it", "Don't close"] });
         if (choice !== 0) fail("DENIED", "You declined. The window is still open.");
       }
       stillAllowed(started);
