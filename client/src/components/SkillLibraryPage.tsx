@@ -236,7 +236,7 @@ export default function SkillLibraryPage() {
       </section>
 
       {createDraft && (
-        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" data-testid="skill-create-modal">
+        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" role="dialog" aria-modal="true" aria-label="New skill" data-testid="skill-create-modal">
           <div className={card} style={{ maxWidth: "46rem" }}>
             <SkillFormView form={createDraft} setForm={setCreateDraft} onSave={() => void createSkill()} onCancel={() => setCreateDraft(null)} saving="" title="New skill" />
           </div>

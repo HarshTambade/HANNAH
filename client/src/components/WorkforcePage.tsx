@@ -210,7 +210,7 @@ function BotPanel({ bot, onClose, onOpenChange, refresh }: {
   };
 
   return (
-    <section className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" data-testid="bot-detail">
+    <section className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" role="dialog" aria-modal="true" aria-label={bot.name} data-testid="bot-detail">
       <div className={card} style={{ maxWidth: "42rem" }}>
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -431,7 +431,7 @@ export default function WorkforcePage() {
       </section>
 
       {createDraft && (
-        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" data-testid="bot-create-modal">
+        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" role="dialog" aria-modal="true" aria-label="New teammate" data-testid="bot-create-modal">
           <div className={card} style={{ maxWidth: "46rem" }}>
             <h2 className="text-lg font-semibold text-ink">New teammate</h2>
             <ConfigForm draft={createDraft} setDraft={setCreateDraft as unknown as Dispatch<SetStateAction<FormDraft>>} onSave={() => void createBot()} onCancel={() => setCreateDraft(null)} submitting={false} />

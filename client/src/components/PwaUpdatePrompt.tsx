@@ -7,7 +7,8 @@ export default function PwaUpdatePrompt() {
   } = useRegisterSW({
     onRegisteredSW(_swUrl: string, registration: any) {
       if (registration) {
-        setInterval(() => registration.update(), 60 * 60 * 1000);
+        // Offline, update() rejects; the next hourly check tries again.
+        setInterval(() => { void registration.update().catch(() => undefined); }, 60 * 60 * 1000);
       }
     },
   });
@@ -15,7 +16,7 @@ export default function PwaUpdatePrompt() {
   if (!needRefresh) return null;
 
   return (
-    <div className="fixed bottom-5 left-5 z-40 max-w-sm rounded-2xl border border-slate-200 bg-white p-4 text-slate-800 shadow-soft-lg backdrop-blur-xl">
+    <div role="status" aria-live="polite" className="fixed bottom-5 left-5 z-40 max-w-sm rounded-2xl border border-slate-200 bg-white p-4 text-slate-800 shadow-soft-lg backdrop-blur-xl">
       <p className="text-sm font-bold text-ink">New version available</p>
       <p className="mt-1 text-xs text-slate-500">Reload to update HANNAH to the latest version.</p>
       <div className="mt-3 flex gap-2">

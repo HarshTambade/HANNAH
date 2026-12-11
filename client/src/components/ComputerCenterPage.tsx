@@ -43,7 +43,7 @@ function NewComputer({ onDone, onCancel }: { onDone: () => void; onCancel: () =>
     } catch (e) { setError(e instanceof Error ? e.message : "That didn't work."); }
   };
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" data-testid="new-computer-modal">
+    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" role="dialog" aria-modal="true" aria-label="Add a computer" data-testid="new-computer-modal">
       <div className={card} style={{ maxWidth: "30rem" }}>
         <h2 className="text-base font-semibold text-ink">Add a computer</h2>
         <div className="mt-3 grid gap-3">
@@ -162,7 +162,7 @@ export default function ComputerCenterPage() {
   }, [loadComputers]);
 
   const openDetail = useCallback(async (computer: Computer) => {
-    setDetail(computer); setError(""); setCurrentPath(""); setContentFile(null); setSessions([]); setScreenshotUrl(null);
+    setDetail(computer); setError(""); setCurrentPath(""); setContentFile(null); setSessions([]); setScreenshotUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return null; });
     // A local computer's files, terminal and browser live in the desktop app; this server can't list them.
     if (computer.kind === "local") return;
     const [filesData, sessionsData] = await Promise.all([workforce.computerFiles(computer.id), workforce.computerSessions(computer.id)]);
@@ -233,7 +233,7 @@ export default function ComputerCenterPage() {
                   <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5">{computer.kind === "local" ? "desktop" : "server"}</span>
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => void openDetail(computer)} className={button} data-testid={`computer-open-${computer.id}`}><FolderOpen size={13} /> Open</button>
+                  <button type="button" onClick={() => void openDetail(computer).catch(fail)} className={button} data-testid={`computer-open-${computer.id}`}><FolderOpen size={13} /> Open</button>
                   {computer.kind === "cloud" && (
                     <>
                       <button type="button" onClick={() => workforce.computerStart(computer.id).then(() => void loadComputers()).catch((e) => fail(e))} className={button} data-testid={`computer-start-${computer.id}`}><PlayCircle size={13} /> Start</button>

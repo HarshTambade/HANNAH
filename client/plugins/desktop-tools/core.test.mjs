@@ -50,6 +50,13 @@ test("parses commands without a shell and refuses shell syntax", () => {
   assert.throws(() => parseCommand("/bin/bash -c ls"), /doesn't start shells/);
   assert.throws(() => parseCommand("mkfs.ext4 /dev/sda"), /never runs/);
   assert.throws(() => parseCommand('echo "unclosed'), /isn't closed/);
+  // A blocked program behind a launcher is still blocked.
+  assert.throws(() => parseCommand("env sudo rm -rf /"), /never runs “sudo”/);
+  assert.throws(() => parseCommand("env FOO=1 -i /bin/bash"), /doesn't start shells/);
+  assert.throws(() => parseCommand("timeout 5 nice -n 10 sh -c ls"), /doesn't start shells/);
+  assert.throws(() => parseCommand("xargs -0 diskutil eraseDisk"), /never runs “diskutil”/);
+  assert.deepEqual(parseCommand("timeout 30 npm test"), { program: "timeout", args: ["30", "npm", "test"] });
+  assert.deepEqual(parseCommand("env"), { program: "env", args: [] });
 });
 
 test("refuses folders that are too broad or hold credentials", () => {
@@ -88,6 +95,19 @@ test("writes need read-write access and a native yes, and never escape through l
   assert.match(asked.at(-1).message, /create “src\/notes.txt”/);
   await assert.rejects(instance.writeFile({ folderId: folder.id, path: "escape/new.txt", content: "x" }), /outside the granted folder/);
   await assert.rejects(readFile(path.join(outside, "new.txt")), /ENOENT/);
+});
+
+test("a link to a file that doesn't exist yet is never written through", async () => {
+  await symlink(path.join(outside, "planted.txt"), path.join(project, "dangling.txt"));
+  try {
+    const { instance } = tools({ answers: [0, 0] });
+    const { folder } = await instance.addFolder({ access: "read" });
+    await instance.setAccess({ id: folder.id, access: "read-write" });
+    await assert.rejects(instance.writeFile({ folderId: folder.id, path: "dangling.txt", content: "x" }), /nothing was written/);
+    await assert.rejects(readFile(path.join(outside, "planted.txt")), /ENOENT/);
+  } finally {
+    await rm(path.join(project, "dangling.txt"), { force: true });
+  }
 });
 
 test("commands run in the folder after approval, and 'always allow' covers only that exact command", async () => {
@@ -131,10 +151,19 @@ test("workflow page addresses: this computer, link-local and metadata are refuse
   assert.equal(classifyAddress("192.168.1.10"), "private");
   assert.equal(classifyAddress("fd00::1"), "private");
   assert.equal(classifyAddress("93.184.216.34"), "public");
+  // IPv6 forms that carry an IPv4 address, as URL parsing writes them (in hex).
+  assert.equal(new URL("http://[::ffff:127.0.0.1]/").hostname, "[::ffff:7f00:1]");
+  assert.equal(classifyAddress("::ffff:7f00:1"), "loopback");
+  assert.equal(classifyAddress("::ffff:a9fe:a9fe"), "link-local");
+  assert.equal(classifyAddress("::ffff:0:a00:1"), "private");
+  assert.equal(classifyAddress("::7f00:1"), "loopback");
+  assert.equal(classifyAddress("64:ff9b::a9fe:a9fe"), "link-local");
+  assert.equal(classifyAddress("0:0:0:0:0:0:0:1"), "loopback");
+  assert.equal(classifyAddress("2606:4700::1111"), "public");
   const lookup = async (host) => ({ "status.example.com": [{ address: "93.184.216.34" }], "router.home": [{ address: "192.168.1.1" }], "sneaky.example.com": [{ address: "93.184.216.34" }, { address: "127.0.0.1" }], "meta.example.com": [{ address: "169.254.169.254" }] })[host] ?? [];
   assert.deepEqual(await checkPageUrl("https://status.example.com/x?y=1", lookup), { url: "https://status.example.com/x?y=1", host: "status.example.com", localNetwork: false });
   assert.equal((await checkPageUrl("http://router.home/", lookup)).localNetwork, true);
-  for (const [bad, reason] of [["http://localhost:3000/", /this computer itself/], ["http://127.0.0.1/", /this computer itself/], ["http://[::1]/", /this computer itself/], ["http://sneaky.example.com/", /this computer itself/], ["http://meta.example.com/", /link-local/], ["file:///etc/passwd", /Only http and https/], ["javascript:alert(1)", /Only http and https/], ["https://user:pw@status.example.com/", /user name or password/], ["https://nowhere.example.com/", /couldn't be found/]]) {
+  for (const [bad, reason] of [["http://localhost:3000/", /this computer itself/], ["http://127.0.0.1/", /this computer itself/], ["http://[::1]/", /this computer itself/], ["http://[::ffff:127.0.0.1]:3000/", /this computer itself/], ["http://[::ffff:169.254.169.254]/", /link-local/], ["http://sneaky.example.com/", /this computer itself/], ["http://meta.example.com/", /link-local/], ["file:///etc/passwd", /Only http and https/], ["javascript:alert(1)", /Only http and https/], ["https://user:pw@status.example.com/", /user name or password/], ["https://nowhere.example.com/", /couldn't be found/]]) {
     await assert.rejects(checkPageUrl(bad, lookup), reason, bad);
   }
 });

@@ -59,6 +59,8 @@ const BLOCKED_PROGRAMS = new Set([
   "reg", "regedit", "bcdedit", "launchctl", "systemctl", "crontab", "schtasks",
   "chown", "passwd", "useradd", "userdel", "visudo",
 ]);
+/** Programs that start another program named in their arguments. */
+const LAUNCHERS = new Set(["env", "nohup", "nice", "ionice", "timeout", "gtimeout", "xargs", "time", "stdbuf", "command", "exec", "busybox", "watch", "caffeinate", "arch", "chroot", "setsid", "unbuffer", "start"]);
 const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "cmd", "powershell", "pwsh"]);
 
 export class DesktopToolError extends Error {
@@ -101,9 +103,17 @@ export function parseCommand(input) {
   if (quote) fail("INVALID", "A quote in the command isn't closed.");
   if (hasToken) args.push(current);
   const [program, ...rest] = args;
-  const base = path.basename(program).toLowerCase().replace(/\.(exe|com|cmd|bat)$/, "");
-  if (BLOCKED_PROGRAMS.has(base) || base.startsWith("mkfs")) fail("BLOCKED", `HANNAH never runs “${base}”. Run it yourself in a terminal if you need it.`);
-  if (SHELLS.has(base)) fail("BLOCKED", "HANNAH doesn't start shells. Ask for the program you want to run directly.");
+  // A blocked program behind a launcher (env sudo …, timeout 5 bash, xargs rm) is still that program.
+  let inner = program;
+  for (let index = 0; inner !== undefined; ) {
+    const base = path.basename(inner).toLowerCase().replace(/\.(exe|com|cmd|bat)$/, "");
+    if (BLOCKED_PROGRAMS.has(base) || base.startsWith("mkfs")) fail("BLOCKED", `HANNAH never runs “${base}”. Run it yourself in a terminal if you need it.`);
+    if (SHELLS.has(base)) fail("BLOCKED", "HANNAH doesn't start shells. Ask for the program you want to run directly.");
+    if (!LAUNCHERS.has(base)) break;
+    while (index < rest.length && /^(-|\w+=|\d+(\.\d+)?[smhd]?$)/.test(rest[index])) index += 1;
+    inner = rest[index];
+    index += 1;
+  }
   return { program, args: rest };
 }
 
@@ -206,7 +216,13 @@ export function classifyAddress(address) {
   const family = net.isIP(address);
   if (!family) return "invalid";
   let ip = address.toLowerCase();
-  if (family === 6 && ip.startsWith("::ffff:") && net.isIPv4(ip.slice(7))) ip = ip.slice(7);
+  if (family === 6) {
+    const words = ipv6Words(ip);
+    if (!words) return "invalid";
+    // :: and ::1 however they're written (0:0:0:0:0:0:0:1 too).
+    if (words.slice(0, 7).every((word) => word === 0) && words[7] <= 1) return "loopback";
+    ip = embeddedIPv4(words) ?? ip;
+  }
   if (net.isIPv4(ip)) {
     const [a, b] = ip.split(".").map(Number);
     if (a === 127 || a === 0) return "loopback";
@@ -220,6 +236,41 @@ export function classifyAddress(address) {
   if (/^f[cd]/.test(ip)) return "private";
   if (/^ff/.test(ip)) return "reserved";
   return "public";
+}
+
+/** An IPv6 address as its eight 16-bit words (a zone such as %eth0 dropped), or null. */
+function ipv6Words(ip) {
+  let text = ip.replace(/%.*$/, "");
+  const dotted = text.match(/:(\d+\.\d+\.\d+\.\d+)$/);
+  if (dotted) {
+    if (!net.isIPv4(dotted[1])) return null;
+    const [a, b, c, d] = dotted[1].split(".").map(Number);
+    text = `${text.slice(0, -dotted[1].length)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const compressed = text.includes("::");
+  const [head, tail = ""] = text.split("::");
+  const front = head ? head.split(":") : [];
+  const back = compressed && tail ? tail.split(":") : [];
+  const groups = compressed ? [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back] : front;
+  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return null;
+  return groups.map((group) => parseInt(group, 16));
+}
+
+/**
+ * The IPv4 address an IPv6 one carries (IPv4-mapped ::ffff:a.b.c.d,
+ * IPv4-translated ::ffff:0:a.b.c.d, IPv4-compatible ::a.b.c.d and NAT64
+ * 64:ff9b::a.b.c.d), or null. URL parsing writes these in hex
+ * (http://[::ffff:127.0.0.1]/ becomes [::ffff:7f00:1]), so a check on the
+ * dotted form alone let loopback and metadata addresses through.
+ */
+function embeddedIPv4(words) {
+  const zeros = (from, to) => words.slice(from, to).every((word) => word === 0);
+  const mapped = zeros(0, 5) && words[5] === 0xffff;
+  const translated = zeros(0, 4) && words[4] === 0xffff && words[5] === 0;
+  const compatible = zeros(0, 6);
+  const nat64 = words[0] === 0x64 && words[1] === 0xff9b && zeros(2, 6);
+  if (!mapped && !translated && !compatible && !nat64) return null;
+  return `${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`;
 }
 
 const REFUSED = { loopback: "this computer itself", "link-local": "a link-local address", reserved: "a reserved address", invalid: "an address that couldn't be read" };
@@ -323,6 +374,21 @@ export function createDesktopTools(deps) {
       }
     }
     return { root, target, relative: clean, exists: false };
+  }
+
+  /**
+   * Write a file resolveInside found. A new file is created exclusively, so a
+   * link left at that name (one pointing at a file that doesn't exist yet,
+   * which resolveInside can't follow) is refused instead of written through.
+   */
+  async function writeInside(resolved, data) {
+    if (resolved.exists) return fsp.writeFile(resolved.target, data);
+    try {
+      await fsp.writeFile(resolved.target, data, { flag: "wx" });
+    } catch (error) {
+      if (error?.code === "EEXIST") fail("OUTSIDE", "Something appeared at that name, possibly a link outside the granted folder, so nothing was written.");
+      throw error;
+    }
   }
 
   // ----- computer control (control.mjs): its own session, rules and task history -----
@@ -623,7 +689,7 @@ export function createDesktopTools(deps) {
       // Re-check after creating parents, in case a link appeared meanwhile.
       const parentReal = await fsp.realpath(path.dirname(resolved.target));
       if (!isSameOrInside(resolved.root, parentReal)) fail("OUTSIDE", "That path leads outside the granted folder.");
-      await fsp.writeFile(resolved.target, content, "utf8");
+      await writeInside(resolved, content);
       await record({ kind: "write", folder: folder.name, detail: resolved.relative });
       return { folder: folder.name, path: resolved.relative, bytesWritten: bytes, created: !resolved.exists };
     },
@@ -1214,7 +1280,7 @@ export function createDesktopTools(deps) {
       if (!made.valid || pdf.length > LIMITS.pdfBytes) fail("PDF_FAILED", "The PDF couldn't be made correctly, so nothing was saved.");
       const parentReal = await fsp.realpath(path.dirname(resolved.target));
       if (!isSameOrInside(resolved.root, parentReal)) fail("OUTSIDE", "That path leads outside the granted folder.");
-      await fsp.writeFile(resolved.target, pdf);
+      await writeInside(resolved, pdf);
       // Verify what's on disk, not what was meant to be written.
       const onDisk = inspectPdf(await fsp.readFile(resolved.target));
       const verified = onDisk.valid && onDisk.bytes === pdf.length && onDisk.pages === made.pages;

@@ -248,7 +248,7 @@ export default function RoutineCenterPage() {
       </section>
 
       {creating && (
-        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" data-testid="routine-create-modal">
+        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" role="dialog" aria-modal="true" aria-label="Add routine" data-testid="routine-create-modal">
           <div className={card} style={{ maxWidth: "40rem" }}>
             <RoutineFormView form={creating} setForm={setCreating} onSave={() => void createRoutine()} onCancel={() => setCreating(null)} saving="" title="Add routine" />
           </div>

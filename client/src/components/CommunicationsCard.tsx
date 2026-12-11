@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Archive, ExternalLink, Loader2, Mail, MessagesSquare, PenLine, RefreshCw } from "lucide-react";
 import { CONNECTIONS_EVENT, Connections, type ChatMessage, type ChatSpace, type ConnectionProvider, type MailSummary } from "../services/Connections";
 import { getAccountHint } from "../services/api";
+import { webHref } from "../services/webHref";
 
 type Waiting = MailSummary & { threadId: string };
 const accountName = (provider: string) => (provider === "microsoft" ? "Outlook" : "Gmail");
@@ -140,7 +141,7 @@ export function CommunicationsCard({ onOpenSettings }: { onOpenSettings?: () => 
                       <div className="flex shrink-0 items-center gap-1">
                         <button type="button" className="btn-ghost !p-1.5" aria-label={`Draft a reply to ${item.subject}`} onClick={() => { setReplying(item); setReply(""); }}><PenLine size={14} /></button>
                         {organizeOk(item.provider) && <button type="button" className="btn-ghost !p-1.5" aria-label={`Archive ${item.subject}`} disabled={busy === `archive:${item.id}`} onClick={() => void archive(item)}><Archive size={14} /></button>}
-                        {item.link && <a className="btn-ghost !p-1.5" href={item.link} target="_blank" rel="noreferrer" aria-label={`Open ${item.subject} in ${accountName(item.provider)}`}><ExternalLink size={14} /></a>}
+                        {webHref(item.link) && <a className="btn-ghost !p-1.5" href={webHref(item.link)} target="_blank" rel="noreferrer" aria-label={`Open ${item.subject} in ${accountName(item.provider)}`}><ExternalLink size={14} /></a>}
                       </div>
                     </div>
                     {replying?.id === item.id && (

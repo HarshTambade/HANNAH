@@ -31,7 +31,7 @@ function NewArtifact({ onDone, onCancel }: { onDone: () => void; onCancel: () =>
     } catch (e) { setError(e instanceof Error ? e.message : "That didn't work."); }
   };
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" data-testid="new-artifact-modal">
+    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" role="dialog" aria-modal="true" aria-label="Add artifact" data-testid="new-artifact-modal">
       <div className={card} style={{ maxWidth: "34rem" }}>
         <h2 className="text-base font-semibold text-ink">Add artifact</h2>
         <div className="mt-3 grid gap-3">

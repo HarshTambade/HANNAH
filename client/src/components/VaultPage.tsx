@@ -135,7 +135,7 @@ export default function VaultPage() {
       </section>
 
       {form && (
-        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" data-testid="secret-modal">
+        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-2 sm:p-6" role="dialog" aria-modal="true" aria-label="Secret" data-testid="secret-modal">
           <div className={card} style={{ maxWidth: "34rem" }}>
             <SecretForm form={form} setForm={setForm as (value: SecretForm | null) => void} onSave={() => void save()} onCancel={() => setForm(null)} saving={saving} />
             {form && form.botIds.length > 0 && <p className="mt-2 text-xs text-slate-500">Assign to teammates: {form.botIds.map((id) => teammates.find((bot) => bot.id === id)?.name || id).join(", ")}</p>}

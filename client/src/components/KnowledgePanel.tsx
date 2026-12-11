@@ -7,6 +7,8 @@ const kb = (chars: number) => `${Math.max(1, Math.round(chars / 1024))} KB`;
 const sourceLabel = (doc: KnowledgeDoc) => (doc.source.kind === "paste" ? "Pasted text" : doc.source.kind === "desktop" ? `${doc.source.folder ?? "Shared folder"}/${doc.source.path ?? ""}` : doc.source.path ?? "File");
 const SKIP_DIRECTORIES = new Set(["node_modules", ".git", "dist", "build", "coverage", ".next", "target", "__pycache__", ".venv", "venv"]);
 const MAX_FOLDER_FILES = 200;
+/** The desktop app reads files up to 256 KB (plugins/desktop-tools LIMITS.readBytes); larger ones would only fail. */
+const DESKTOP_READ_BYTES = 256 * 1024;
 
 /** Add documents to HANNAH's knowledge, see what's there, and try a search. */
 export default function KnowledgePanel() {
@@ -80,7 +82,7 @@ export default function KnowledgePanel() {
         if (files.length >= MAX_FOLDER_FILES) return;
         const child = path ? `${path}/${entry.name}` : entry.name;
         if (entry.type === "directory") { if (!SKIP_DIRECTORIES.has(entry.name) && !entry.name.startsWith(".")) await walk(child, depth + 1); }
-        else if (entry.type === "file" && isTextFile(entry.name) && (entry.size ?? 0) <= MAX_DOC_CHARS * 2) files.push(child);
+        else if (entry.type === "file" && isTextFile(entry.name) && (entry.size ?? 0) <= Math.min(MAX_DOC_CHARS * 2, DESKTOP_READ_BYTES)) files.push(child);
       }
     };
     let added = 0;
@@ -89,7 +91,14 @@ export default function KnowledgePanel() {
     try {
       await walk("", 0);
       for (const path of files) {
-        const { content } = await bridge.readFile({ folderId: folder.id, path });
+        // One unreadable file (binary despite its name, or changed since the listing) skips that file, not the rest.
+        let content: string;
+        try {
+          ({ content } = await bridge.readFile({ folderId: folder.id, path }));
+        } catch (error) {
+          refused.push(error instanceof Error ? error.message : `“${path}” couldn't be read`);
+          continue;
+        }
         const result = Knowledge.add({ title: path.replace(/^.*\//, ""), text: content, source: { kind: "desktop", folder: folder.name, path } });
         if (result.ok) { added += 1; if (result.replaced) replaced += 1; } else if (!/no text to index/.test(result.reason)) refused.push(result.reason);
         if (/budget|up to/.test(refused[refused.length - 1] ?? "")) break;

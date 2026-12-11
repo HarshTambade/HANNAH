@@ -207,7 +207,9 @@ function MainApp() {
     const onPop = () => {
       const next = currentScreen();
       if (appSections.has(next) && !hasApiSession()) {
+        // Like navigate(): connecting lands on the screen that was asked for (a menu item or hannah:// link).
         setConnectRequested(true);
+        setPendingScreen(next as AppScreen);
         setScreen("landing");
       } else {
         setScreen(next);

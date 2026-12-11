@@ -41,14 +41,14 @@ export default function AgeGateGuard({ children }: AgeGateGuardProps) {
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-ink/50 p-6 text-ink">
-      <section className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-6 shadow-soft-lg">
+      <section role="dialog" aria-modal="true" aria-labelledby="age-gate-title" className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-6 shadow-soft-lg">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-rose-100 bg-rose-50 text-rose-600">
             <ShieldAlert size={18} />
           </span>
           <div>
             <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-rose-600">Age confirmation</p>
-            <h1 className="mt-1 font-['Manrope'] text-xl font-semibold text-ink">This app is for adults.</h1>
+            <h1 id="age-gate-title" className="mt-1 font-['Manrope'] text-xl font-semibold text-ink">This app is for adults.</h1>
           </div>
         </div>
         <p className="mt-4 text-[11px] leading-6 text-slate-500">
