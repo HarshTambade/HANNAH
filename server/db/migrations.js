@@ -2236,6 +2236,44 @@ const MIGRATIONS = [
       "ALTER TABLE hannah_workforce_tasks ADD COLUMN run_seen_at BIGINT",
     ],
   },
+  {
+    version: 42,
+    name: "Your devices, handoff and requests between devices",
+    // Each signed-in install registers itself (name, kind, platform, app
+    // version, what it can do) and refreshes last_seen_at while it's open.
+    // session_id is the hash of the session it signed in with, so signing a
+    // device out from another one deletes exactly that session. The id is the
+    // install's own random id, unique per account rather than globally: one
+    // browser can sign in to two accounts.
+    //
+    // Requests between devices (a chat handed off, a link sent, "call Mum" sent
+    // to the phone) are rows of kind 'request' in hannah_device_tasks, aimed at
+    // one device or at any device with a capability. Additive; existing rows
+    // get NULL in the new columns.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS hannah_account_devices (
+        user_id TEXT NOT NULL REFERENCES hannah_users(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        platform TEXT,
+        app_version TEXT,
+        capabilities TEXT NOT NULL,
+        session_id TEXT,
+        created_at BIGINT NOT NULL,
+        last_seen_at BIGINT NOT NULL,
+        revoked_at BIGINT,
+        PRIMARY KEY (user_id, id)
+      )`,
+      "CREATE INDEX IF NOT EXISTS hannah_account_devices_session ON hannah_account_devices (session_id)",
+      "ALTER TABLE hannah_device_tasks ADD COLUMN target_device_id TEXT",
+      "ALTER TABLE hannah_device_tasks ADD COLUMN target_capability TEXT",
+      "ALTER TABLE hannah_device_tasks ADD COLUMN payload TEXT",
+      "ALTER TABLE hannah_device_tasks ADD COLUMN result TEXT",
+      "ALTER TABLE hannah_device_tasks ADD COLUMN claimed_by_device_id TEXT",
+      "CREATE INDEX IF NOT EXISTS hannah_device_tasks_user_kind ON hannah_device_tasks (user_id, kind, status)",
+    ],
+  },
 ];
 
 module.exports = { MIGRATIONS };

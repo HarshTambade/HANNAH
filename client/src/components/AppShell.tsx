@@ -3,6 +3,7 @@ import { BellRing, BookOpen, Bot, Brain, Cpu, LayoutDashboard, Laptop, Lock, Mai
 import { ReminderToasts } from "./Reminders";
 import { AutomationToasts } from "./AutomationToasts";
 import { RemoteApprovalToasts } from "./DeviceTasksPanel";
+import { ContinuityInbox } from "./ContinuityPanel";
 import SecurityAlerts from "./SecurityAlerts";
 import WorkforceAlerts from "./WorkforceAlerts";
 import { ScreenWatchIndicator } from "./DesktopControlSections";
@@ -111,6 +112,7 @@ export default function AppShell({ active, onNavigate, onHome, children, fill = 
       <ReminderToasts />
       <AutomationToasts onOpen={() => onNavigate("automations")} onAutomationsScreen={active === "automations"} />
       <RemoteApprovalToasts />
+      <ContinuityInbox onNavigate={onNavigate} />
       <WorkforceAlerts />
       <SecurityAlerts />
       {desktopFilesAvailable() && <ScreenWatchIndicator />}

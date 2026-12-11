@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Laptop, MonitorSmartphone, Pencil, ShieldCheck, Smartphone, X } from "lucide-react";
 import { DEVICE_TASKS_EVENT, DeviceTasks, type DeviceTask } from "../services/DeviceTasks";
 import { ACCOUNT_EVENT, getAccountHint } from "../services/api";
+import { MyDevices } from "../services/MyDevices";
 
 function useDeviceTasks() {
   const [state, setState] = useState(() => ({ ...DeviceTasks.snapshot(), signedIn: Boolean(getAccountHint()), enabled: DeviceTasks.enabled() }));
@@ -163,7 +164,7 @@ export function DeviceTasksCard({ onSignIn }: { onSignIn: () => void }) {
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-600">
             <span>This device:</span>
             {editing ? (
-              <form className="flex items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); setDevice(DeviceTasks.rename(name)); setEditing(false); }}>
+              <form className="flex items-center gap-1.5" onSubmit={(event) => { event.preventDefault(); setDevice(DeviceTasks.rename(name)); void MyDevices.rename(DeviceTasks.device().id, name).catch(() => undefined); setEditing(false); }}>
                 <input aria-label="Name for this device" value={name} maxLength={60} onChange={(event) => setName(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-ink" autoFocus />
                 <button type="submit" className="btn-ghost !px-2 !py-1 text-xs">Save</button>
               </form>

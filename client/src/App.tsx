@@ -31,6 +31,8 @@ import { REMINDER_FIRED_EVENT, startReminderScheduler, type Reminder } from "./s
 import { startAutomationRunner } from "./services/AutomationService";
 import { Diagnostics } from "./services/Diagnostics";
 import { startDeviceTaskSync } from "./services/DeviceTasks";
+import { startMyDevices } from "./services/MyDevices";
+import { startContinuity } from "./services/Continuity";
 import { startDesktopWorkflowJobs } from "./services/DesktopWorkflowJobs";
 import { startPhoneBridge } from "./services/PhoneBridge";
 import { startSiriVoiceLaunch, startWakeWord, WAKE_EVENT } from "./services/WakeWord";
@@ -169,6 +171,9 @@ function MainApp() {
   useEffect(() => { Diagnostics.markReady(); }, []);
   // Tasks and approvals from your other signed-in devices.
   useEffect(() => startDeviceTaskSync(), []);
+  // This device in your account's device list, and requests from your other devices (handoff, links, "call Mum").
+  useEffect(() => startMyDevices(), []);
+  useEffect(() => startContinuity(), []);
   // Desktop app: run tasks that server workflows send to this computer (when turned on in Settings → Desktop access).
   useEffect(() => startDesktopWorkflowJobs(), []);
   // Phone app: take call, SMS and contact requests from this account's computers (when paired and turned on).
