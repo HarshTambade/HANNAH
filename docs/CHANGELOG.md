@@ -6,6 +6,13 @@ All notable changes to HANNAH. Versions follow [Semantic Versioning](https://sem
 
 ### Added
 
+- **Permission modes and session autopilot for the desktop tools.**
+  - **Modes:** **Settings → Desktop access → Permissions** offers **Ask every time** (as before) or **Ask for risky only**, where reading, looking at the screen and browsing don't ask.
+  - **Rules:** always-allow rules for an exact command, a command prefix such as `npm test*`, or writing files, each scoped to one shared folder.
+  - **Autopilot:** for one task, approved in one native dialog that names the task, folders, apps and time limit (30 minutes by default), with a menu bar item, an in-app banner with **Stop** and a live action log. It ends when the task finishes, the time is up, the screen locks, the computer sleeps or HANNAH quits, and it's never saved.
+  - **Always asks:** payments, deleting outside shared folders, destructive commands, terminals, System Settings and anything a workflow sends still ask, in every mode.
+  - **One policy:** every dialog in the plugin now goes through `decide({ kind, risk, scope, detail })` in `client/plugins/desktop-tools/electron/dist/policy.mjs`, which other callers (MCP tools) can use too. The model is told which mode is on.
+  - **Not yet run** in the packaged Electron app: the tray item and the lock-screen and sleep handling are untested.
 - **Project health files:** `CONTRIBUTING.md` (setup, the rules that don't bend, test commands for every area), `SECURITY.md` (private reporting, scope, response targets), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), issue and pull request templates, `CODEOWNERS` and `.editorconfig`.
 - **Supply-chain checks in CI:** CodeQL (JavaScript/TypeScript, Python, workflows), OpenSSF Scorecard, dependency review on pull requests, weekly grouped Dependabot updates (npm, pip, Docker, GitHub Actions), and a workflow that builds the Docker image and checks that it starts. New workflows pin actions to commit SHAs.
 

@@ -6,6 +6,7 @@ import { RemoteApprovalToasts } from "./DeviceTasksPanel";
 import SecurityAlerts from "./SecurityAlerts";
 import WorkforceAlerts from "./WorkforceAlerts";
 import { ScreenWatchIndicator } from "./DesktopControlSections";
+import { AutopilotBanner } from "./DesktopPermissionsSection";
 import { desktopFilesAvailable } from "../services/DesktopFiles";
 import { pathForScreen } from "../routes";
 
@@ -114,6 +115,7 @@ export default function AppShell({ active, onNavigate, onHome, children, fill = 
       <WorkforceAlerts />
       <SecurityAlerts />
       {desktopFilesAvailable() && <ScreenWatchIndicator />}
+      {desktopFilesAvailable() && <AutopilotBanner />}
     </div>
   );
 }

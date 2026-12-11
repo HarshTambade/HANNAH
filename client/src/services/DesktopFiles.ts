@@ -98,6 +98,16 @@ export interface HannahDesktopPlugin {
   removeLocalSender(options: { kind: LocalChannelKind; handle: string }): Promise<LocalChannel>;
   pollLocalChannels(): Promise<{ messages: LocalMessage[] }>;
   replyLocalChannel(options: { kind: LocalChannelKind; messageId: string; text: string }): Promise<{ sent: boolean; to: string }>;
+  /**
+   * Permission modes and autopilot (plugins/desktop-tools/electron/dist/policy.mjs). Loosening the mode,
+   * adding a rule and starting autopilot ask in a system dialog; tightening and stopping don't.
+   */
+  permissionStatus(): Promise<PermissionStatus>;
+  setPermissionMode(options: { mode: PermissionMode }): Promise<PermissionStatus>;
+  addPermissionRule(options: { kind: "command" | "write"; folderId: string; pattern?: string }): Promise<PermissionStatus>;
+  removePermissionRule(options: { id: string }): Promise<PermissionStatus>;
+  startAutopilot(options: { task: string; folders?: string[]; apps?: string[]; browser?: boolean; minutes?: number }): Promise<AutopilotState>;
+  stopAutopilot(options?: { reason?: "finished" | "stopped" }): Promise<{ stopped: boolean; autopilot: null }>;
   /** The desktop app itself: version, update channel and checks, tray, shortcut, hannah:// links. */
   desktopInfo(): Promise<DesktopInfo>;
   setUpdateChannel(options: { channel: UpdateChannel }): Promise<DesktopInfo>;
@@ -145,6 +155,12 @@ export type ControlActResult = Partial<ControlObservation> & { taskId: string; a
 export type LocalChannelKind = "imessage" | "signal";
 export type LocalChannel = { kind: LocalChannelKind; label: string; available: boolean; reason: string | null; enabled: boolean; account: string | null; allowed: string[]; asking: Array<{ from: string; name: string | null; at: number; preview: string }>; lastError: string | null };
 export type LocalMessage = { kind: LocalChannelKind; id: string; from: string; name: string; text: string };
+
+export type PermissionMode = "ask" | "risky-only";
+export type PermissionRule = { id: string; kind: "command" | "write"; match?: "exact" | "prefix"; command?: string; folderId: string; folder: string; addedAt: number; legacy?: boolean };
+export type AutopilotLogEntry = { at: number; decision: string; by?: string; detail: string };
+export type AutopilotState = { state: "active"; id: string; task: string; folders: string[]; apps: string[]; browser: boolean; servers: string[]; startedAt: number; expiresAt: number; actions: number; asked: number; log: AutopilotLogEntry[]; stopShortcut: string };
+export type PermissionStatus = { mode: PermissionMode; modes: Record<PermissionMode, string>; rules: PermissionRule[]; autopilot: AutopilotState | null; stopShortcut: string };
 
 export type UpdateChannel = "stable" | "beta";
 export type DesktopInfo = {
@@ -224,7 +240,7 @@ const desktopTools: HANNAHTool[] = [
   {
     name: "desktop_write_file",
     asksUser: true,
-    description: "Create or replace a text file (up to 1 MB) in a read-write folder the user shared. The user confirms every write in a system dialog that shows the path and content.",
+    description: "Create or replace a text file (up to 1 MB) in a read-write folder the user shared. The user confirms the write in a system dialog that shows the path and content, unless their own rule or a running autopilot already allows writes in that folder.",
     inputSchema: {
       type: "object",
       properties: { folder: folderProp, path: { type: "string", description: "File path relative to the shared folder." }, content: { type: "string", description: "The complete new file content." } },
@@ -238,7 +254,7 @@ const desktopTools: HANNAHTool[] = [
   {
     name: "desktop_run_command",
     asksUser: true,
-    description: "Run one program (for example `npm test`, `git status`, `python script.py`) inside a shared folder and return its output. No shell: pipes, redirects, `&&` and variables aren't supported. The user approves each command in a system dialog; it times out after 60 seconds.",
+    description: "Run one program (for example `npm test`, `git status`, `python script.py`) inside a shared folder and return its output. No shell: pipes, redirects, `&&` and variables aren't supported. The user approves it in a system dialog unless their own rule or a running autopilot allows it (destructive commands always ask); it times out after 60 seconds.",
     inputSchema: {
       type: "object",
       properties: { folder: folderProp, command: { type: "string", description: "The command line, such as `git status`." }, path: { type: "string", description: "Optional subfolder to run it in." } },

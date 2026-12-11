@@ -1,7 +1,7 @@
 // Electron side of the HannahDesktop Capacitor plugin. One instance lives in
 // the main process; the web page reaches only the methods in BRIDGED_METHODS.
 // Native dialogs come from here, so web content can't fake an approval.
-import { app, BrowserWindow, desktopCapturer, dialog, Notification, screen, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, Notification, powerMonitor, screen, session, shell, systemPreferences } from "electron";
 import { promises as fsp } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -142,6 +142,8 @@ class HannahDesktopImpl {
       ownPid: process.pid,
       stopShortcut: STOP_SHORTCUT,
       onControlSession: (state) => globalThis.__hannahMain?.setControlIndicator?.(state),
+      // Autopilot (policy.mjs): the menu bar shows it with a Stop item while it runs.
+      onAutopilot: (state) => globalThis.__hannahMain?.setAutopilotIndicator?.(state),
       // "Hey HANNAH": keep the app's windows running while hidden, and show it in the menu bar.
       setBackgroundListening: (on) => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.setBackgroundThrottling(!on); },
       onWakeListening: (state) => globalThis.__hannahMain?.setWakeIndicator?.(state),
@@ -164,6 +166,12 @@ class HannahDesktopImpl {
     });
     // The tray menu (main.ts) can stop or pause screen viewing.
     globalThis.__hannahDesktopTools = this.tools;
+    // Autopilot never outlives the person's attention: it ends when the screen
+    // locks, the computer sleeps or HANNAH quits (and it's never saved).
+    const endAutopilot = (reason) => () => { void this.tools.stopAutopilot({ reason }).catch(() => undefined); };
+    powerMonitor.on("lock-screen", endAutopilot("lock-screen"));
+    powerMonitor.on("suspend", endAutopilot("suspend"));
+    app.on("before-quit", endAutopilot("quit"));
     if (launchedAtLogin()) {
       // Let the desktop settle before opening apps.
       setTimeout(() => { void this.tools.runStartupRoutine({ trigger: "login" }).catch((error) => console.error("HANNAH's startup routine failed:", error?.message ?? error)); }, 5000);
