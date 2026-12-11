@@ -18,14 +18,14 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "llama-cpp-capacitor": "^0.1.5",
-    "three": "^0.172.0",
+    "three": "^0.187.0",
     "three-stdlib": "^2.36.1",
     "use-browser-llm": "^0.1.2"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@types/three": "^0.172.0",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "tailwindcss": "^3.4.17",
