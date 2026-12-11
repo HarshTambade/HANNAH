@@ -1,6 +1,6 @@
 fastapi>=0.115,<1
 httpx>=0.27,<1
 openai>=1.60,<3
-anthropic>=0.40,<1
+anthropic>=2.18.0,<3
 python-dotenv>=1,<2
 pytest>=8,<9
