@@ -100,7 +100,7 @@ CI equivalents: `.github/workflows/robot-os-ros2-ci.yml`, `robot-os/ros2/Dockerf
 
 1. Define key hierarchy: offline root -> release signing key -> per-image/per-package signature.
 2. Store public keys/trusted signer IDs in the release configuration and `HANNAH_ROBOT_OS_BRIDGE_*` allow-lists where applicable.
-3. Configure CI secrets (names only, not values): `HANNAH_SIGNING_KEY_ID`, `HANNAH_SIGNING_PUBLIC_KEY`, `HANNAH_RELEASE_SIGNER`.
+3. Configure CI secrets (names only, not values): `HANNAH_SIGNING_KEY_ID` and `HANNAH_RELEASE_SIGNER`, which `.github/workflows/robot-os-external-acceptance.yml` requires. Public keys go in the release configuration (step 2), not in secrets.
 4. Sign image manifests/update manifests; verify with `robot-os/src/hannah_robot_os/updates/manifest.py` and the release verifier.
 5. Record rotation and revocation procedure.
 

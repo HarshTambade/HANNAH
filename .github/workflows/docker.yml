@@ -1,0 +1,72 @@
+name: Docker image
+
+# Builds the self-hosting image (Dockerfile) and checks that it starts, serves
+# the web app and answers /api/health. Nothing is pushed to a registry.
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - client/package.json
+      - client/package-lock.json
+      - server/package.json
+      - server/package-lock.json
+      - shared/**
+      - robotics/runtime/hannah_robot/**
+      - .github/workflows/docker.yml
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - client/package.json
+      - client/package-lock.json
+      - server/package.json
+      - server/package-lock.json
+      - shared/**
+      - robotics/runtime/hannah_robot/**
+      - .github/workflows/docker.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Build and smoke-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The compose file is valid
+        run: |
+          echo "POSTGRES_PASSWORD=ci-only" > .env
+          docker compose config --quiet
+          rm .env
+      - name: Build
+        run: docker build --tag hannah-backend:ci .
+      - name: Start and check
+        run: |
+          set -euo pipefail
+          docker run --detach --name hannah --publish 3001:3001 hannah-backend:ci
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3001/api/health; then break; fi
+            sleep 2
+          done
+          echo
+          curl -fsS http://127.0.0.1:3001/api/health
+          grep -qi "<html" <<<"$(curl -fsS http://127.0.0.1:3001/)"
+          # The built-in robot simulator's runtime is in the image and imports.
+          docker exec --workdir /app/robotics/runtime hannah python3 -c "import hannah_robot.scenarios"
+          docker exec hannah id -u | grep -vx 0
+      - name: Container logs
+        if: always()
+        run: docker logs hannah 2>&1 | tail -n 100 || true

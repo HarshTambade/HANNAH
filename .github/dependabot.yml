@@ -1,0 +1,60 @@
+# Dependency updates. Security updates are raised as soon as an advisory is
+# published (enable "Dependabot security updates" in the repository settings);
+# version updates below come weekly, grouped so one pull request covers an area.
+# Every pull request runs the full CI, including the audit and licence gates.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: ["/", "/client", "/server"]
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "fix(deps)"
+      prefix-development: "chore(deps)"
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Capacitor majors change the native projects and the plugins; they are
+      # upgraded by hand together with the native builds.
+      - dependency-name: "@capacitor/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@capawesome/*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: pip
+    directories: ["/backend", "/email-security"]
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "fix(deps)"
+    groups:
+      pip-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories: ["/", "/email-security"]
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "fix(deps)"
+    ignore:
+      # The image follows the Node.js LTS line CI uses (24); move majors by hand.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]

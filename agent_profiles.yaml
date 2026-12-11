@@ -1,3 +1,6 @@
+# Task profiles for the agent loop. The app uses the copy compiled into
+# client/src/services/AgentRouter.ts (defaultAgentProfiles); this file mirrors
+# it and must be kept in step. Nothing loads it at runtime today.
 default:
   name: default
   modelTier: low-cost cloud
@@ -15,21 +18,21 @@ chat:
 code:
   name: code
   modelTier: high-capability cloud
-  allowedTools: [list_app_files, read_app_file, write_app_file]
+  allowedTools: [list_app_files, read_app_file, write_app_file, research, create_document, read_attached_files]
   maxIterations: 12
   timeoutMs: 60000
 
 system:
   name: system
   modelTier: low-cost cloud
-  allowedTools: [get_device_status, get_battery_status, open_app, toggle_setting]
+  allowedTools: [get_device_status, get_battery_status, open_app, toggle_setting, list_app_files, read_app_file, write_app_file, delete_app_file, create_reminder, list_reminders, cancel_reminder, search_memories, save_memory]
   maxIterations: 6
   timeoutMs: 30000
 
 research:
   name: research
   modelTier: high-capability cloud
-  allowedTools: [knowledge_search, knowledge_documents, list_app_files, read_app_file]
+  allowedTools: [research, create_document, read_attached_files, convert_file, knowledge_search, knowledge_documents, list_app_files, read_app_file, web_search, web_read]
   maxIterations: 10
   timeoutMs: 90000
 

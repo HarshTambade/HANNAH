@@ -1,6 +1,6 @@
 # HANNAH known issues
 
-From the 2026-11-18 audit ([REPOSITORY_AUDIT.md](REPOSITORY_AUDIT.md)). Each entry gives the subsystem, evidence, severity, dependencies and the fix. **Fixed** means fixed in code with tests and, where possible, a real run. It isn't released until the next version ships.
+From the 2026-11-18 repository audit. Each entry gives the subsystem, evidence, severity, dependencies and the fix. **Fixed** means fixed in code with tests and, where possible, a real run. It isn't released until the next version ships.
 
 ## Summary
 

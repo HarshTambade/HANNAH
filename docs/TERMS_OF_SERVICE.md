@@ -34,18 +34,11 @@ When you select a cloud mode, you instruct us to transmit the request to the pro
 
 You are responsible for any API key or access token you enter. Do not share keys, paste them into public issues, or use a key you are not authorized to use. Visitor-supplied keys are held in page memory by the client and forwarded only to the applicable provider endpoint, but you should still treat them as sensitive credentials.
 
-## 4. Free and Premium plans
+## 4. No paid plans
 
-HANNAH offers a Free plan and a Premium plan. The current product description is:
+HANNAH has no paid plans, subscriptions, in-app purchases, paywalls, or ads, and the app collects no payment. You pay your AI provider directly, under that provider's terms, for requests made with your own key; many providers, including Groq, offer free tiers, and local modes cost nothing per message. An operator running HANNAH with its own server-held keys may set daily limits on that use.
 
-- **Free:** up to 25 successful assistant turns per local calendar day, using local inference modes (WebLLM, the downloaded on-device model, and Ollama). Failed turns do not consume a message.
-- **Premium:** **US$9.99 per month**, unlimited messages, cloud providers, cloud-backed MobileClaw and desktop agents, and priority Groq routing, subject to provider availability.
-
-Prices, features, and limits may change. We will give notice where required by law. Taxes may apply and will be shown at checkout. The current build contains a **placeholder checkout**; no payment is collected until the operator connects RevenueCat, Stripe, or the platform billing system and publishes the final price and terms. A local QA bypass (`VITE_SUBSCRIPTION_BYPASS`) is not a purchase and does not create a paid entitlement.
-
-**Billing.** When billing is connected, purchases made through the Apple App Store or Google Play are governed by that store’s payment terms. Subscriptions renew automatically unless cancelled at least 24 hours before the end of the current period (or the period stated by the store). Manage or cancel in your store account. Deleting the app does not cancel a subscription. Refunds are handled by the store under its policy, except where local law requires otherwise.
-
-**Entitlements.** A client-side badge is not proof of purchase. Paid access must be validated by the billing provider and, where applicable, by the HANNAH API. We may revoke access obtained through fraud, chargebacks, tampering, or unauthorized key sharing.
+If paid features are ever offered, these Terms will be updated, with notice where required by law, before any payment is taken.
 
 ## 5. Your content and permissions
 
@@ -139,4 +132,4 @@ We may update these Terms when the service, providers, or law change. We will up
 - Legal: **legal@hannah.app**
 - Support: **support@hannah.app**
 - Privacy: **privacy@hannah.app**
-- Security: **security@hannah.app**
+- Security: GitHub private vulnerability reporting, as described in [SECURITY.md](../SECURITY.md)

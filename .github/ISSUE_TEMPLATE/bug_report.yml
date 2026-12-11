@@ -1,0 +1,73 @@
+name: Bug report
+description: Something in HANNAH doesn't work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security problems go through [SECURITY.md](https://github.com/HarshTambade/HANNAH/blob/main/SECURITY.md), not an issue.**
+        Never paste API keys, access tokens, private conversations or personal data here.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - Web app
+        - Android app
+        - iOS app
+        - Desktop app (macOS, Windows, Linux)
+        - Server / API (self-hosted or Docker)
+        - Robots or robotics runtime
+        - Devices / HANNAH Edge hub
+        - HANNAH OS or Robot OS
+        - Command-line tool or SDK
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release you installed, or the commit you built from.
+      placeholder: "1.9.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Device, OS and browser
+      placeholder: "Pixel 8, Android 16 / macOS 26, Chrome 143"
+  - type: dropdown
+    id: inference
+    attributes:
+      label: Model mode
+      options:
+        - Cloud (my own key)
+        - Cloud (operator token)
+        - Ollama or another local server
+        - WebLLM (in the browser)
+        - On-device model (phone)
+        - Not related to models
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Ask HANNAH to …
+        3. Approve …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove keys, tokens, chat text and personal data first.
+      render: text

@@ -2,6 +2,27 @@
 
 All notable changes to HANNAH. Versions follow [Semantic Versioning](https://semver.org/). Android `versionCode` and the iOS build number are `MAJOR×10000 + MINOR×100 + PATCH`.
 
+## Unreleased
+
+### Added
+
+- **Project health files:** `CONTRIBUTING.md` (setup, the rules that don't bend, test commands for every area), `SECURITY.md` (private reporting, scope, response targets), `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), issue and pull request templates, `CODEOWNERS` and `.editorconfig`.
+- **Supply-chain checks in CI:** CodeQL (JavaScript/TypeScript, Python, workflows), OpenSSF Scorecard, dependency review on pull requests, weekly grouped Dependabot updates (npm, pip, Docker, GitHub Actions), and a workflow that builds the Docker image and checks that it starts. New workflows pin actions to commit SHAs.
+
+### Fixed
+
+- **Docker image build.** The web app stage now copies `shared/`, which the client imports, and the image no longer installs the Python fallback's requirements (`llama-cpp-python` has no Linux wheel and can't compile in the slim image; the container never ran that service). The built-in robot simulator's runtime, profiles, scenarios and worlds are now in the image, so simulator runs work in a Docker install.
+- **Docs:** the Terms of Service, the privacy policy and the Play data safety guide no longer describe a Premium plan, a daily message limit, a placeholder checkout or billing data that the app doesn't have; security reports point to `SECURITY.md` instead of an unverified address; broken links and paths fixed in the changelog, known issues, the Robot OS architecture and the external execution runbook.
+- Test output (`test-results/`, `playwright-report/`, `coverage/`, `.pytest_cache/`), log files and Vercel CLI files are ignored by git.
+
+### Security
+
+- **The website can't be framed.** `vercel.json` sends `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and a `strict-origin-when-cross-origin` referrer policy on every page, so another site can't load HANNAH in a hidden frame and trick a click on an approval.
+
+### Changed
+
+- `agent_profiles.yaml` now matches the task profiles the app uses (`AgentRouter.ts`), and the README no longer says the file overrides them: nothing loads it at runtime.
+
 ## 1.9.0 — 2026-12-01
 
 HANNAH OS, devices and robot operations, plus updates on every platform and a security audit of the whole app. Devices and robots are proven end to end with HANNAH's own simulators; **not tested with any physical device or robot.** CI builds every HANNAH OS edition and boots the Robot OS image in QEMU; no OS image is released yet.
@@ -294,7 +315,7 @@ HANNAH can act, not only answer: one engine that asks permission, waits for appr
   - **Rules for both:** off until you turn them on in a system dialog. Only people you approve are read, and anyone else is listed as asking. HANNAH can only reply, once, to a message someone just sent; she can't start a conversation.
 - **Command sandbox (Settings → Desktop access).** A shared folder can run HANNAH's approved commands in a throwaway Docker container that sees only that folder. It's offline unless you allow network, has no extra privileges, and has memory, CPU and process limits.
 - **`hannah` command-line tool (`cli/`).** Sign in, ask, chat in the terminal with streamed answers, list and run workflows with live step status, and list chat apps. Credentials are stored with owner-only permissions (0600) and never printed.
-- **Docker self-hosting.** One image with the server and the web app (`HANNAH_SERVE_CLIENT`), plus a compose file with Postgres 16, with the workflow worker running in-process. See [DEPLOYMENT.md](./DEPLOYMENT.md).
+- **Docker self-hosting.** One image with the server and the web app (`HANNAH_SERVE_CLIENT`), plus a compose file with Postgres 16, with the workflow worker running in-process. See [Docker self-hosting](../README.md#10-docker-self-hosting).
 - **Build a plugin.** HANNAH plugins are remote MCP servers added as custom connectors. A documented, dependency-free example with tests is in `examples/hannah-plugin` ([API-INTEGRATION.md](./API-INTEGRATION.md)).
 - **“Remember on this browser” for your Groq key (website).** The key is kept for 30 days in a secure cookie that the page's scripts can't read, so you aren't asked again in every new tab. Disconnect forgets it.
 - **Connect Supabase in one click on Vercel.** Press **Connect Supabase on Vercel** (Settings → Account while the server has no database, or Integrations → Database) and approve it for the HANNAH project. After Vercel's redeploy, accounts and encrypted key storage are on, with nothing to copy: HANNAH reads `POSTGRES_URL`, which the integration adds, and derives its vault key from the Supabase secret it adds (`SUPABASE_JWT_SECRET`). That secret is never stored in the database. Setting your own `HANNAH_VAULT_KEY` still works, and it takes over and re-encrypts saved keys as they're read.

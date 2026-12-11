@@ -12,13 +12,13 @@
 
 | Existing system | Location | Reuse in Robot OS |
 |---|---|---|
-| Universal AI Model Gateway | `server/gateway/`, `server/gateway.test.js` | Cloud/local model routing; Robot OS uses it through parent HANNAH API, never for safety-critical control |
+| Universal AI Model Gateway | `server/gateway.js`, `server/gateway.test.js` | Cloud/local model routing; Robot OS uses it through parent HANNAH API, never for safety-critical control |
 | Agent Orchestrator / Specialist Agents | `client/src/services/Orchestrator.ts`, `SpecialistAgents.ts`, `AgentRouter.ts` | Robot mission/navigation/perception/manipulation/maintenance agent coordination |
 | Memory Engine | server/client memory services | Mission/config/maintenance history context; no credentials in AI context |
 | Voice Engine | existing voice pipeline | "Hey HANNAH" and natural language requests routed through Action Engine/safety |
 | Device Registry / Capability Registry | `server/devices/`, `hannah-os/runtime` | Extended for robot hardware components, motor controllers, sensors |
 | No-Code Device Onboarding / Hardware Studio | `client/src/components/DevicesPage.tsx`, `HardwareStudio*`, `server/devices/` | Robot Management Wizard extends same no-code pattern |
-| Workflow Engine / Webhooks | `server/workflows/`, `server/webhooks/` | Approved automations, robot events, maintenance workflows |
+| Workflow Engine / Webhooks | `server/workflows/`, `server/webhooks.js` | Approved automations, robot events, maintenance workflows |
 | Security Architecture | `server/vault.js`, `server/devices/safety.js`, `docs/robotics/SECURITY_ARCHITECTURE.md` | Signed commands, vault secrets, permission checks, audit logs |
 | API Infrastructure | `server/` Node API | Secure versioned Robot OS <-> parent HANNAH API |
 | Robotics Runtime | `robotics/runtime/hannah_robot/` | Base for onboard runtime; extended into Robot OS managed services |

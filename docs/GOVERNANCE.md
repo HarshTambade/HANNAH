@@ -14,6 +14,6 @@ HANNAH is governed by a technical steering committee (TSC) of core maintainers. 
 - Security and privacy fixes are prioritized over feature work.
 
 ## Security disclosures
-- Report vulnerabilities to security@hannah.app.
+- Report vulnerabilities privately as described in [SECURITY.md](../SECURITY.md) (GitHub private vulnerability reporting).
 - Do not include live credentials, private conversations, or personal data.
 - The TSC coordinates disclosure and patch release.

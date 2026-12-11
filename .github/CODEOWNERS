@@ -1,0 +1,12 @@
+# The maintainer reviews every change. Safety- and security-critical paths are
+# listed separately so a future co-maintainer can be added to them on their own.
+*                                   @HarshTambade
+
+/client/src/services/SafetyGuard.ts @HarshTambade
+/client/src/services/RobotSafety.ts @HarshTambade
+/server/robotics/                   @HarshTambade
+/robotics/                          @HarshTambade
+/robot-os/                          @HarshTambade
+/.github/                           @HarshTambade
+/LICENSE                            @HarshTambade
+/SECURITY.md                        @HarshTambade

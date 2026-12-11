@@ -7,7 +7,7 @@
 
 This document maps HANNAH’s actual data flows to the Google Play **Data safety** section. It is written to be conservative: if a flow can send data off the device, it is declared as collected even when the default build keeps it local. If a processor receives data for the developer, it is declared as shared unless the operator has a written service-provider arrangement that clearly falls outside Google’s “sharing” definition.
 
-> **Important:** Google’s form describes the behavior of the app **you submit**, not every possible configuration in the repository. If you ship with Sentry disabled, no feedback backend, no subscriptions, and no remote Ollama endpoint, some rows below become “not collected.” Do not copy this document blindly; confirm each answer.
+> **Important:** Google’s form describes the behavior of the app **you submit**, not every possible configuration in the repository. If you ship with Sentry disabled, no feedback backend, and no remote Ollama endpoint, some rows below become “not collected.” Do not copy this document blindly; confirm each answer.
 
 ## 1. Summary answers for Play Console
 
@@ -41,7 +41,6 @@ Legend:
 | **App activity → Other user-generated content** (feedback text and category) | **Yes**, only when the user submits feedback | **Yes** — Discord and/or MongoDB, depending on configuration | **Yes** | Support; product improvement | Discord webhook and/or MongoDB Atlas | Yes | Email privacy@hannah.app with approximate time/category/platform; operator deletes from Discord/MongoDB |
 | **App info and performance → Crash logs** | **Yes**, only if Sentry is enabled in the shipped build | **Yes** — Sentry | **No** in a Sentry-enabled build (automatic); **No collection** if Sentry is disabled | Stability; diagnostics; app functionality | Sentry | Yes | Sentry retention expires; email privacy@hannah.app with event ID for expedited deletion |
 | **App info and performance → Diagnostics** (error context, app version, release, environment, scrubbed metadata) | **Yes**, only if Sentry is enabled | **Yes** — Sentry | **No** in a Sentry-enabled build; **No collection** if Sentry is disabled | Stability; diagnostics | Sentry | Yes | Same as crash logs |
-| **Financial info → Purchase history** (subscription product, entitlement status, renewal/cancellation state) | **Yes**, only when paid subscriptions are enabled | **Yes** — Apple/Google/RevenueCat/Stripe as configured | **Yes** — the app is usable on Free | App functionality; billing | App Store, Google Play, RevenueCat, Stripe | Yes | Manage in store account; contact store/billing provider; operator deletes entitlement records where permitted |
 | **Personal info → Email address** (only if the user emails support) | **No**, not collected by the app | **No** by the app | **Yes** | Support correspondence | The operator’s email provider | Yes | Email privacy@hannah.app to delete the support thread |
 
 ## 3. Data types not collected
@@ -70,7 +69,7 @@ Google Play’s purpose choices used above:
 
 | Purpose | Where it applies |
 | --- | --- |
-| **App functionality** | Chat inference, voice input, file actions, desktop computer use, memory, subscriptions, content reports |
+| **App functionality** | Chat inference, voice input, file actions, desktop computer use, memory, content reports |
 | **Analytics** | Crash/diagnostic review only; HANNAH does not use chat content for analytics |
 | **Developer communications** | Not used for advertising or marketing |
 | **Advertising or marketing** | Not used |
@@ -85,7 +84,6 @@ Google Play’s purpose choices used above:
 
 - **Chat, voice, files, desktop screenshots, feedback, and content reports:** optional. The user chooses whether to use cloud mode, voice, files, desktop control, feedback, or reporting. Local text chat remains available without cloud data collection (subject to device/model support).
 - **Crash logs and diagnostics:** if Sentry is enabled, collection is automatic and not user-toggleable. Treat it as required for that build, or disable Sentry and declare no crash/diagnostic collection.
-- **Purchase history:** optional; only if the user buys Premium.
 - **Email support:** optional and outside the app’s automatic collection; do not declare it as app-collected data unless the app itself sends an email address.
 
 ### 5.2 Is data processed ephemerally?
@@ -116,7 +114,6 @@ Platform speech recognition and store billing are encrypted by the platform prov
 - File deletion inside HANNAH’s private Documents area.
 - Uninstall to remove app-private storage, downloaded models, and local preferences.
 - **privacy@hannah.app** for feedback, content reports, Sentry events, and operator-held data.
-- Store/billing controls for subscriptions.
 
 There is no HANNAH account to delete. Because content reports and feedback contain no account identifier, a deletion request must include enough metadata to locate the record (report ID or message ID, approximate time, platform, category). The operator should respond within 30 days.
 
@@ -139,7 +136,6 @@ Cloud providers may process data in the United States or other countries. The op
 | Discord | Feedback text | Shared: Other user-generated content | Operator webhook |
 | MongoDB Atlas | Feedback text | Shared: Other user-generated content | Operator database |
 | Vercel/hosting | Request metadata, IP at infrastructure layer | Not declared as app-collected content; hosting provider processes it | Confirm the host’s role and privacy policy |
-| Apple App Store / Google Play / RevenueCat / Stripe | Purchase history, entitlement | Shared: Purchase history | Only when billing is enabled |
 
 If a provider is configured but not used in the shipped build, remove it from the declaration. If a provider is used only for some users (for example, a visitor-supplied Groq key), still declare the data type because the capability exists.
 

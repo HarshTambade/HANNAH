@@ -7,9 +7,18 @@ server/.env
 client/.env
 client/.env.local
 client/.env.*.local
+# Vercel CLI link and pulled environment files
+.vercel/
+vercel-env.txt
 
 # Generated dependencies, builds, and Python artifacts
 logs/
+*.log
+# Test output (Playwright, coverage, pytest) anywhere in the tree
+test-results/
+playwright-report/
+coverage/
+.pytest_cache/
 node_modules/
 **/node_modules/
 client/dist/

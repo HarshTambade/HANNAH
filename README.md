@@ -644,7 +644,7 @@ docker compose up -d --build
 curl http://localhost:3001/api/health      # then open http://localhost:3001
 ```
 
-The image runs as an unprivileged user, and its health check calls `/api/health`. The image and the compose stack haven't been built in CI yet.
+The image runs as an unprivileged user, and its health check calls `/api/health`. It includes the built-in robot simulator (`robotics/runtime`, run with the image's Python) but not the optional Python fallback service (`backend/`); run that separately if you want it. CI ([`docker.yml`](./.github/workflows/docker.yml)) builds the image and checks that it starts, serves the web app and answers `/api/health`; the compose stack with Postgres is only checked for a valid configuration.
 
 ### 11. Vercel deployment
 
@@ -808,14 +808,14 @@ The Guardian reviews **every** tool, including the ones that need no approval. M
 
 ### Task profiles
 
-[`AgentRouter.ts`](./client/src/services/AgentRouter.ts) (overridable with [`agent_profiles.yaml`](./agent_profiles.yaml)):
+Defined in [`AgentRouter.ts`](./client/src/services/AgentRouter.ts); [`agent_profiles.yaml`](./agent_profiles.yaml) is a readable copy of the same values (the app doesn't load it at runtime):
 
 | Profile | Tools | Max rounds |
 | --- | --- | :---: |
 | `chat` | none | 4 |
-| `code` | list, read, write files | 12 |
+| `code` | list, read, write files; research, create documents, read attachments | 12 |
 | `system` | device status, battery, open app, toggle setting, all file tools, reminders, memory search and save | 6 |
-| `research` | list and read files | 10 |
+| `research` | research, create documents, read and convert attachments, knowledge search, list and read files, web search and read | 10 |
 | `maintenance` | none | 4 |
 | `default` | all | 8 |
 
@@ -1524,15 +1524,18 @@ Phones and desktops get a new version only when a `v*` release is published; pus
 
 | Job | What it checks or builds |
 | --- | --- |
-| Security and test gates | `npm audit` (high and critical), Vitest, server tests, backend Pytest. |
+| Security and test gates | Secret scan, dependency audits (with recorded exceptions), licence check, CycloneDX SBOM, lint, typecheck, Vitest, server tests, backend Pytest, and the robot runtime, HANNAH OS and device hub tests. |
 | Browser end-to-end | Production build plus Playwright against a mocked API. |
 | Web and PWA | Draco avatar, build, bundle-size budget; uploads `hannah-web-pwa`. |
 | Electron (macOS, Windows, Ubuntu) | Generates the Electron project, audits it, packages it, and checks installer size. Unsigned unless signing secrets exist. |
 | Android | SDK 36 and NDK 29; debug APK, or a signed APK and AAB for releases. |
+| iOS | Unsigned Xcode archive, or a signed IPA for releases when the signing secrets exist. |
 | Red-team suite | Runs [`scripts/run_redteam.py`](./scripts/run_redteam.py) against a live server when `HANNAH_API_TOKEN` and `GROQ_API_KEY` secrets exist. |
 | Publish release installers | On a `v*` tag or a manual release dispatch. |
 
 [`.github/workflows/nightly.yml`](./.github/workflows/nightly.yml) repeats the audits and tests nightly and fails if code adds an approval bypass, such as a `skipConfirmation` flag or a `*_BYPASS` switch.
+
+Supply-chain and code scanning run alongside: [CodeQL](./.github/workflows/codeql.yml) (JavaScript/TypeScript, Python and the workflows themselves), [OpenSSF Scorecard](./.github/workflows/scorecard.yml), [dependency review](./.github/workflows/dependency-review.yml) on pull requests (blocks new dependencies with high or critical advisories), the [Docker image](./.github/workflows/docker.yml) build and smoke test, and weekly grouped [Dependabot](./.github/dependabot.yml) updates for npm, pip, Docker and GitHub Actions. Separate workflows cover email security, HANNAH OS images, Robot OS (unit, image, ROS 2 and external acceptance) and Gazebo.
 
 To release: `git tag vX.Y.Z && git push origin vX.Y.Z`, or run the workflow manually with **publish release** enabled. Signed iOS builds need the repository variable `IOS_SIGNING_ENABLED=true` and the secrets `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPSTORE_ISSUER_ID`, `APPSTORE_API_KEY_ID` and `APPSTORE_API_PRIVATE_KEY`.
 
@@ -1665,7 +1668,8 @@ curl -s http://localhost:3001/api/chat \
 │   ├── scripts/                # Avatar compression, native patches, size checks, macOS control build and check
 │   └── playwright.config.ts
 ├── cli/                        # `hannah` command-line tool
-├── examples/hannah-plugin/     # Example plugin (an MCP server) with tests
+├── examples/                   # Example plugin (an MCP server) with tests, community skills
+├── email-security/             # Email security service (Python)
 ├── server/                     # Express API, providers, MCP, sync, feedback
 │   ├── channels.js · channel-drivers.js  # Chat apps: Telegram, Slack, Discord, Google Chat, Teams, WhatsApp
 │   ├── connectors.js · web.js  # Connector directory and sign-in, web search and page reading
@@ -1683,8 +1687,8 @@ curl -s http://localhost:3001/api/chat \
 │   └── *.test.js               # node:test suites
 ├── sdk/js/                     # Dependency-free JavaScript SDK
 ├── robotics/                   # Robot runtime (Python), simulators, worlds, profiles, robot SDK, ROS 2 package (not yet run)
-├── robot-os/                   # HANNAH Robot OS (in progress): onboard services, image profiles, systemd units, tests; no image built or booted
-├── hannah-os/                  # HANNAH Edge hub (Python), device profiles, simulated devices, SDK, image descriptions (not built), tracker and docs
+├── robot-os/                   # HANNAH Robot OS (in progress): onboard services, image profiles, systemd units, tests; CI builds the image and boots it in QEMU, none released
+├── hannah-os/                  # HANNAH OS: system services, HANNAH Edge hub (Python), device profiles, simulated devices, SDK, image definitions (built in CI, none released), tracker and docs
 ├── shared/                     # Marketplace catalog, model profiles, trusted skill publishers
 ├── backend/                    # Optional FastAPI fallback, tools, audit log, tests
 ├── apps/                       # Alternate frontend and Python-enabled Electron shell
@@ -1693,9 +1697,9 @@ curl -s http://localhost:3001/api/chat \
 ├── redteam/                    # Red-team prompts
 ├── ebpf/                       # Opt-in Linux metadata sensor (sudo npm run dev:ebpf)
 ├── docs/                       # Product docs: integration, privacy, operations, store docs, and the Robot OS / HANNAH OS / robotics guides
-├── agent_profiles.yaml         # Task profile overrides
+├── agent_profiles.yaml         # Task profiles (a copy of AgentRouter.ts's)
 ├── vercel.json                 # Vercel services and rewrites
-└── .github/workflows/          # build.yml and nightly.yml
+└── .github/                    # CI workflows (see CI and releases), Dependabot, issue and PR templates
 ```
 
 ---
@@ -1881,9 +1885,9 @@ The current plan, with each brief area marked done, partial or missing, is in [`
 5. Run `npm run build`, `npm test --prefix client`, `npm test --prefix server`, `npm run test:e2e --prefix client` and `git diff --check`.
 6. Open a pull request describing what changed, why, how you tested it, and any platform limits or new variables.
 
-Don't commit secrets, `.env` files, downloaded models, build output or generated native web assets. Good starting points are in [`docs/GOOD_FIRST_ISSUE.md`](./docs/GOOD_FIRST_ISSUE.md), and project governance is in [`GOVERNANCE.md`](./docs/GOVERNANCE.md).
+Don't commit secrets, `.env` files, downloaded models, build output or generated native web assets. The full guide, with the test commands for every area, is [`CONTRIBUTING.md`](./CONTRIBUTING.md). Good starting points are in [`docs/GOOD_FIRST_ISSUE.md`](./docs/GOOD_FIRST_ISSUE.md), and project governance is in [`GOVERNANCE.md`](./docs/GOVERNANCE.md). Everyone taking part follows the [Code of Conduct](./CODE_OF_CONDUCT.md).
 
-To report a security issue, use GitHub's private vulnerability reporting or contact the maintainer through the repository profile. Don't open a public issue with exploit details.
+To report a security issue, follow [`SECURITY.md`](./SECURITY.md): use GitHub's private vulnerability reporting, or contact the maintainer through the repository profile. Don't open a public issue with exploit details.
 
 ---
 

@@ -43,7 +43,6 @@ HANNAH is operated by the HANNAH project operator. For privacy requests, contact
 | Feedback you submit | When you use the feedback form | A private Discord webhook and/or a MongoDB collection configured by the operator | Yes, until the operator deletes it. The feedback form does not send your chat transcript. |
 | AI content reports | When you tap “Report” on an assistant reply | A metadata-only JSONL audit file on the HANNAH server | Yes: message ID, reason, app version, platform, inference mode, timestamp, and report ID. No reply text. |
 | Crash logs and diagnostics | Automatically, only when the operator enables Sentry | Sentry | Sentry retains events under the operator’s Sentry plan. HANNAH’s scrubbers remove chat text, credentials, headers, and local paths before upload. |
-| Purchase and subscription data | When paid subscriptions are enabled and you buy or restore Premium | Apple App Store, Google Play, RevenueCat, or Stripe, as configured | The billing provider stores payment data. HANNAH stores only the entitlement state needed to unlock Premium. |
 | API access token | When a deployment requires a HANNAH API bearer token | The HANNAH API server for validation | On the website it's kept in this tab's sessionStorage and cleared when the tab closes; in the desktop and phone apps, in the app's private storage until you disconnect. |
 | Server metadata | For every API request | The hosting provider and application logs | Method, path, status, latency, and timestamp. HANNAH does not log request bodies, chat text, IP addresses, or Authorization values. |
 
@@ -67,7 +66,6 @@ HANNAH is a hybrid app. The provider that receives your data depends on the infe
 | **Discord** | Feedback text, category, app version, platform, and inference mode | When you submit feedback and a Discord webhook is configured | Support and product improvement | https://discord.com/privacy |
 | **MongoDB Atlas** | The same feedback fields | When you submit feedback and MongoDB is configured | Support and product improvement | https://www.mongodb.com/legal/privacy-policy |
 | **Vercel or another hosting provider** | Request metadata such as IP address, headers, path, and timestamp at the infrastructure layer | For every API request | Hosting, security, and abuse prevention | https://vercel.com/legal/privacy-policy |
-| **Apple App Store / Google Play / RevenueCat / Stripe** | Purchase history, subscription status, and payment information | When paid subscriptions are enabled | Billing and entitlement management | The applicable store or billing provider’s policy |
 
 **What you are consenting to when you use cloud AI.** Selecting a cloud mode and sending a message is your instruction to transmit that message and the context needed to answer it to the provider shown in the app. If you do not want your conversation sent to a third-party AI provider, choose WebLLM, the downloaded on-device model, or a local Ollama endpoint. The app identifies the active provider in the chat footer and in the inference settings.
 
@@ -81,7 +79,7 @@ We process data only to:
 
 - provide the conversation, avatar, voice, memory, file, and agent features you request;
 - route a request to the inference provider you select;
-- enforce free-tier limits and, when billing is connected, Premium entitlements;
+- apply any usage limits the operator sets on its own server-held provider keys;
 - keep the service secure, diagnose crashes, and prevent abuse;
 - respond to feedback, content reports, and privacy requests;
 - comply with legal obligations and enforce our Terms of Service.
@@ -121,7 +119,6 @@ Without an account, deletion happens on your device. With an account, **Settings
 4. **On-device model and browser model:** uninstall the app or clear the browser’s site data.
 5. **Feedback or content reports:** email **privacy@hannah.app** with the report ID, message ID, approximate submission time, platform, and the email address you want us to reply to. Do not send the original chat text unless you choose to.
 6. **Sentry events:** email **privacy@hannah.app** with the event ID and approximate time. Sentry events are scrubbed and usually contain no account identifier.
-7. **Subscriptions:** manage or cancel in the App Store or Google Play. Deleting the app does not cancel a subscription.
 
 We aim to respond to verified deletion requests within **30 days**, or within the period required by applicable law. We may need to retain a minimal record of the request and any data required for tax, fraud prevention, security, or legal compliance. We will explain any retention that applies.
 
@@ -133,7 +130,7 @@ HANNAH uses HTTPS/TLS for cloud and remote provider requests. Plain HTTP is acce
 
 The app does not store chat text in application logs. Sentry scrubbers remove authorization headers, cookies, request bodies, prompt fields, key-shaped values, local file paths, and stack-frame source context before events leave the process. Content reports contain metadata only.
 
-No method of transmission or storage is completely secure. You are responsible for protecting your device, your API token, and any provider key you enter. If you believe you have found a security issue, contact **security@hannah.app** and do not include live credentials, private conversations, or personal data in the report.
+No method of transmission or storage is completely secure. You are responsible for protecting your device, your API token, and any provider key you enter. If you believe you have found a security issue, report it privately as described in the project's [security policy](../SECURITY.md) and do not include live credentials, private conversations, or personal data in the report.
 
 ## 8. Children
 
@@ -152,7 +149,7 @@ We may update this policy when features, providers, or legal requirements change
 ## 11. Contact
 
 - Privacy: **privacy@hannah.app**
-- Security: **security@hannah.app**
+- Security: GitHub private vulnerability reporting, as described in [SECURITY.md](../SECURITY.md)
 - Support: **support@hannah.app**
 
 If the operator is required to appoint a data protection officer or an EU/UK representative, the operator’s name and contact details will be published here and in the store listing before launch.

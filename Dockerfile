@@ -1,12 +1,14 @@
 # syntax=docker/dockerfile:1
 # HANNAH, self-hosted: the API server and the web app in one container.
-#   docker compose up -d        (see docker-compose.yml and docs/DEPLOYMENT.md)
+#   docker compose up -d        (see docker-compose.yml and "Docker self-hosting" in README.md)
 
 # ---- the web app (client/dist) ----
 FROM node:24-bookworm-slim AS client
 WORKDIR /build/client
 COPY client/package*.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
+# The client imports the model and marketplace catalogs from ../shared.
+COPY shared ../shared
 COPY client ./
 # The site's public address (canonical links, sitemap); empty keeps links relative.
 ARG VITE_SITE_URL=""
@@ -22,8 +24,9 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     HANNAH_SERVE_CLIENT=/app/client/dist
 
+# Python runs the built-in robot simulator (robotics/runtime, standard library only).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python3-pip ca-certificates \
+    && apt-get install -y --no-install-recommends python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -32,14 +35,17 @@ WORKDIR /app
 COPY server/package*.json ./server/
 RUN cd server && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
-# Optional Python fallback dependencies. Debian 12's pip refuses system-wide
-# installs without --break-system-packages; this container has no other Python users.
-COPY backend/requirements*.txt ./backend/
-RUN if [ -f backend/requirements.txt ]; then pip3 install --no-cache-dir --break-system-packages -r backend/requirements.txt; fi
-
+# The optional Python fallback (backend/) is not part of this image: the
+# container runs only the Node server, and backend/requirements.txt includes
+# llama-cpp-python, which has no Linux wheel and can't compile here.
 COPY server ./server
-COPY backend ./backend
 COPY shared ./shared
+# The built-in simulator's runtime, profiles, scenarios and worlds
+# (server/robotics/simulator.js looks for them next to the server).
+COPY robotics/runtime/hannah_robot ./robotics/runtime/hannah_robot
+COPY robotics/profiles ./robotics/profiles
+COPY robotics/scenarios ./robotics/scenarios
+COPY robotics/worlds ./robotics/worlds
 # The web app, served by the server (server/static-client.js).
 COPY --from=client /build/client/dist ./client/dist
 

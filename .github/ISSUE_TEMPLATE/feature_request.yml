@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest something HANNAH should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        HANNAH has no paid tiers, and every action is checked by the Guardian and, when it changes something, approved by you. Ideas that keep both are the easiest to accept.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you'd like
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety and privacy
+      description: Does it act on a device, send anything, spend money, move a robot, or send data to a new service? How should approval work?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
