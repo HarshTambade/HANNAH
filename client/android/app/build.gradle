@@ -22,6 +22,18 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
+    // Where the app is installed from. "play" is the Google Play build. "sideload" adds phone
+    // control (HannahControlService, an AccessibilityService, in src/sideload), which Play allows
+    // only for accessibility tools, so it's installed from the APK by hand. Same app id: one replaces the other.
+    flavorDimensions = ["distribution"]
+    productFlavors {
+        play {
+            dimension "distribution"
+        }
+        sideload {
+            dimension "distribution"
+        }
+    }
 }
 
 repositories {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="control_service_label">HANNAH phone control</string>
+    <string name="control_service_summary">Lets HANNAH use your apps for you, only while you allow it.</string>
+    <string name="control_service_description">Lets HANNAH read the screen and tap, type, scroll and open apps for a task you ask her to do. Nothing happens until you agree to a session in HANNAH, which lasts at most 30 minutes and shows a notification with Stop the whole time. She asks before opening apps, typing and buttons that send or change things (unless you turn on autopilot), always asks before paying, buying or deleting, and never acts in banking, payment, password or authenticator apps, on security settings, or on code, PIN and CAPTCHA screens. Every step is listed in HANNAH under Settings, Phone control.</string>
+</resources>

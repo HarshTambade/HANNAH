@@ -65,8 +65,10 @@ jobs:
           fi
       - name: Secret scan (tracked files)
         run: node scripts/scan-secrets.mjs
-      - name: Native permission audit (Android manifest, iOS Info.plist)
-        run: node scripts/check-native-permissions.mjs
+      - name: Native permission audit (Android manifests and flavors, iOS Info.plist)
+        run: |
+          node scripts/check-native-permissions.mjs
+          node --test scripts/check-native-permissions.test.mjs
       - name: Brand check (HANNAH's icon on every platform, no framework defaults)
         run: node scripts/check-brand-assets.mjs
       - run: npm ci --ignore-scripts
@@ -449,6 +451,10 @@ jobs:
         working-directory: client
       - run: npm run cap:patch:android
         working-directory: client
+      - name: Phone control rules (sideload flavor unit tests)
+        working-directory: client/android
+        run: ./gradlew testSideloadDebugUnitTest
+      # Both flavors are built: "play" (the Play Store and HANNAH-Android.apk) and "sideload" (adds phone control).
       - name: Build Android package
         working-directory: client/android
         env:

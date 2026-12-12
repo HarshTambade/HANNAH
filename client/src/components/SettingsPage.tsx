@@ -8,6 +8,7 @@ import AccountPanel from "./AccountPanel";
 import VoiceSettingsPanel from "./VoiceSettingsPanel";
 import DesktopAccessPanel from "./DesktopAccessPanel";
 import PhonePanel from "./PhonePanel";
+import PhoneControlPanel from "./PhoneControlPanel";
 import DesktopAppPanel from "./DesktopAppPanel";
 import ConnectionsPanel from "./ConnectionsPanel";
 import WakeWordSetting from "./WakeWordSetting";
@@ -326,6 +327,7 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
 
       <Section title="Phone" description="Pair your Android phone or iPhone and ask from your computer to call or text someone: your phone's own dialer or Messages opens with it filled in, and you tap Call or Send there. Nothing is placed or sent silently.">
         <PhonePanel />
+        <PhoneControlPanel />
       </Section>
 
       {desktopFilesAvailable() && (

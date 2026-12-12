@@ -60,13 +60,14 @@ stage "$linux" '*.AppImage' 'HANNAH-Linux.AppImage' required
 stage "$linux" '*.deb' 'HANNAH-Linux.deb' required
 
 # The release-signed APK when the Play keystore exists, otherwise the debug-signed build.
-if stage "$android" '*-release.apk' 'HANNAH-Android.apk' optional; then
+# Always the "play" flavor: the "sideload" flavor (phone control) isn't published here.
+if stage "$android" '*-play-release.apk' 'HANNAH-Android.apk' optional; then
   echo "android=release-signed" >> "$status_file"
 else
-  stage "$android" '*-debug.apk' 'HANNAH-Android.apk' required
+  stage "$android" '*-play-debug.apk' 'HANNAH-Android.apk' required
   echo "android=debug-signed" >> "$status_file"
 fi
-if stage "$android" '*.aab' 'HANNAH-Android.aab' optional; then echo "aab=yes" >> "$status_file"; else echo "aab=no" >> "$status_file"; fi
+if stage "$android" '*-play-release.aab' 'HANNAH-Android.aab' optional; then echo "aab=yes" >> "$status_file"; else echo "aab=no" >> "$status_file"; fi
 if [ -d "$ios" ] && stage "$ios" '*.ipa' 'HANNAH-iOS.ipa' optional; then echo "ios=signed" >> "$status_file"; else echo "ios=none" >> "$status_file"; fi
 
 # electron-updater: macOS updates from the zip files, Windows and Linux from the

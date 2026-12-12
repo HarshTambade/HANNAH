@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sideload build only (productFlavor "sideload"): HANNAH using the phone's apps
+  through an AccessibilityService. Google Play allows that API only for
+  accessibility tools, so the Play build ("play") has none of this. Merged into
+  src/main/AndroidManifest.xml; no new <uses-permission>.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!--
+          Phone control (HannahControlService). Exported so Android's accessibility
+          manager can bind it, and only it can: BIND_ACCESSIBILITY_SERVICE is held by
+          the system alone. It runs only after the person turns it on in Accessibility settings.
+        -->
+        <service
+            android:name=".HannahControlService"
+            android:exported="true"
+            android:label="@string/control_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/hannah_control_service" />
+        </service>
+
+        <!-- Stop on the "HANNAH is using your phone" notification. Only HANNAH's own notification can send it. -->
+        <receiver
+            android:name=".HannahControlStopReceiver"
+            android:exported="false" />
+    </application>
+
+    <!-- Android 11+ package visibility: find an app's launcher to open it by name. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+</manifest>

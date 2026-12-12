@@ -1069,6 +1069,15 @@ Use your own phone from your computer.
 - **In workflows:** the steps Check my phones, Find a contact on my phone, Call on my phone and Text on my phone use this same bridge, with approval on every call or text (see [`docs/WORKFLOWS.md`](./docs/WORKFLOWS.md#phone-steps)).
 - **More:** design, security and verification are in [`docs/DEVICE_INTELLIGENCE.md`](./docs/DEVICE_INTELLIGENCE.md), along with the audit and backlog for computer use, startup routines and communication services.
 
+### Phone control (Android, sideload build)
+
+In the Android app built from the `sideload` flavor, HANNAH can use your other apps for a task: read the screen, tap, type into fields, scroll, go back or home, and open apps ("open WhatsApp and tell Aman I'm late"). Google Play allows the accessibility API this needs only for accessibility tools, so the Play build doesn't include it; build and install the sideload APK yourself (`cd client/android && ./gradlew assembleSideloadDebug`, then `adb install`).
+- **Turning it on:** Settings → Phone → Phone control opens Android's Accessibility settings; turn on **HANNAH phone control**.
+- **Each task:** you agree in a native dialog; a notification with **Stop** stays up while she works (10 minutes by default, 30 at most), and every step is listed in Settings → Phone control.
+- **Ask or autopilot:** by default she asks before opening apps, the first typing in each app and buttons that send or change things. Autopilot skips those, after you confirm it in a native dialog.
+- **Always:** paying, buying, deleting and anything in Settings or the Play Store ask every time. She never acts in banking, payment, password or authenticator apps, on security settings, or on code, PIN and CAPTCHA screens, and nothing from those screens is sent to the model.
+- **Status:** compiled and unit-tested; not yet run on a phone. Details in [`docs/DEVICE_INTELLIGENCE.md`](./docs/DEVICE_INTELLIGENCE.md#2d-built-android-sideload-build-only-phone-control).
+
 ## Calendar and email
 
 Connect Google (Calendar and Gmail) or Microsoft (Outlook calendar and mail) in **Settings → Calendar and email**. You sign in on the provider's own page; HANNAH stores the sign-in encrypted in your account, so it works on all your devices.
