@@ -30,7 +30,7 @@ From the 2026-11-18 repository audit. Each entry gives the subsystem, evidence, 
 | KI-22 | New integrations | Connectors' OAuth with real vendors, Groq browser search, the Vercel + Supabase setup and the Telegram bot are tested against protocol fakes and read-only real endpoints, not yet end to end with real accounts | P1 | Needs a live run with the owner's accounts |
 | KI-23 | iOS build, toolchain | With Xcode 27 the LanceDB plugin's Swift bindings can't find their Rust module, so the iOS app doesn't build; CI's current Xcode builds it | P2 | Open (breaks CI when GitHub's macOS runners move to Xcode 27) |
 | KI-24 | Computer control (macOS) | Built and tested against its rules, but not yet run with Accessibility permission on: reading other apps, real clicks and typing, Test A (VS Code with a project) | P1 | Needs the owner to turn on Accessibility, then `node client/scripts/macos-control-check.mjs --vscode` |
-| KI-25 | Computer control (Windows, Linux) | No adapter yet (UI Automation, AT-SPI); the tools say so | P2 | Open |
+| KI-25 | Computer control (Windows, Linux) | Windows: built (UI Automation + SendInput); run against Notepad only on CI's Windows runner, not yet on a person's PC. Linux: element actions only, unverified on a real session | P2 | Open |
 | KI-26 | Reminders on Android and iOS | Fixed on main (inexact alarms when Android denies exact ones; a time limit per hand-over; the card shows the phone's state), unit-tested against the plugin's real API; not yet run on a phone or the emulator (the CI APK download stalled) | P1 | Needs a run on a device: set a reminder 2 minutes ahead, close the app, wait |
 | KI-27 | New chat apps and desktop channels | Slack, Discord, Google Chat, Teams and WhatsApp are tested with real signatures against stand-in APIs, and every real endpoint answered as expected with dummy credentials. iMessage was refused for lack of Full Disk Access, and Signal for lack of signal-cli, on this Mac. None has been run with a real bot yet | P1 | Needs the owner's bots and accounts |
 | KI-28 | "Hey HANNAH" on Android (native) | The foreground service and plugin are written and wired, but this Mac has no JDK 17, so they haven't been compiled here; CI builds the APK. Not yet run on a phone | P1 | Needs a CI build, then a run on a phone: turn it on, lock the screen, say "Hey HANNAH" |
@@ -294,10 +294,11 @@ From the 2026-11-18 repository audit. Each entry gives the subsystem, evidence, 
   1. Turn on Accessibility for the app running the check (Terminal or VS Code), then run `node client/scripts/macos-control-check.mjs --vscode`. It takes the focus for about 20 seconds.
   2. In the packaged app, turn on Accessibility for HANNAH and try "open TextEdit and write hello".
 
-### KI-25: no computer control on Windows and Linux (P2)
+### KI-25: computer control on Windows and Linux not yet tried on real PCs (P2)
 
-- **State:** `createUnsupportedAdapter` answers every call with what's missing: Windows UI Automation and SendInput; Linux AT-SPI with X11 input, or on Wayland the desktop's remote-desktop portal. HANNAH says so instead of trying.
-- **Next:** one adapter per system behind the same interface (`control.mjs`), each tested on a real machine (KI-12).
+- **Windows:** `createWindowsAdapter` and `client/native/windows-control/hannah_uia_control.ps1` (UI Automation and SendInput through Windows PowerShell). The rules are tested with a fake helper; the helper runs against Notepad in CI's windows-latest Electron job (`client/scripts/windows-control-check.mjs`). Not yet tried on a person's PC, with high-DPI or multiple monitors, with Store apps, or in Chromium and Electron apps.
+- **Linux:** the AT-SPI adapter acts on elements only; clicks and keys still need X11 input or, on Wayland, the desktop's remote-desktop portal. Unverified on a real GNOME session.
+- **Next:** run `node client/scripts/windows-control-check.mjs` on a Windows 11 PC, then ask HANNAH to "open Notepad and write hello" in the installed app (KI-12).
 
 ### KI-28: "Hey HANNAH" on Android not yet built or run on a phone (P1)
 

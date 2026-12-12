@@ -230,7 +230,8 @@ Electron main process ─ plugins/desktop-tools/electron/dist/
                   ▼
    macOS   hannah-control (client/native/macos-control/HannahControl.swift)
            Accessibility API (AXUIElement) + CoreGraphics events, JSON on stdin/stdout
-   Windows not built: planned on UI Automation + SendInput
+   Windows hannah_uia_control.ps1 (client/native/windows-control), run by Windows PowerShell 5.1
+           UI Automation (System.Windows.Automation) + SendInput, C# compiled by Add-Type; same JSON protocol
    Linux   not built: planned on AT-SPI + X11 input (Wayland: the desktop's remote-desktop portal)
 ```
 
@@ -324,7 +325,15 @@ Electron main process ─ plugins/desktop-tools/electron/dist/
 | With Accessibility on, on TextEdit: read the tree, set text (read back), click, type with real key events (read back), Cmd+S, and the file on disk has the text; scroll; minimize and restore; stale observation refused; quit confirmed; emergency stop | `scripts/macos-control-check.mjs` | **Not run yet:** needs Accessibility switched on for the app running it (KI-24) |
 | Test A: VS Code opens a project, confirmed by its window title | `scripts/macos-control-check.mjs --vscode` | Not run yet (same reason) |
 
-**Not built:** the Windows and Linux adapters (they report that clearly); computer control requested from HANNAH Web; continuous observation (observation is on request, during a session); drag and drop between apps beyond a straight drag.
+**Windows** (`createWindowsAdapter`, `client/native/windows-control/hannah_uia_control.ps1`)
+- **Same contract** as the macOS helper, every command including clicks, keys, typing, scrolling and drags (SendInput, Unicode typing). Paths are the window's index among the app's windows (ordered by window handle, so they don't move when another window comes to the front), then child indexes in UI Automation's control view. Roles are control types (`Button`, `Edit`, `Document`); actions are the patterns an element supports (`Invoke`, `Toggle`, `Value` …). Frames and points are physical screen pixels: the helper makes itself per-monitor DPI aware.
+- **Store apps** (Settings, Calculator) draw inside ApplicationFrameHost's window; the helper reports the app inside it.
+- **Extra stops:** right before sending a click, key, typing, scroll or drag, the helper checks again that the observed app and window are in front (starting PowerShell takes long enough for that to change after `control.mjs` checked), and element paths check the window's title; typing stops if the window in front changes mid-way; File Explorer is never quit (closing it opens Shut Down Windows); `press` gives up waiting after 3 s when the app opens a modal dialog; `quit` asks the app to close (it can still ask to save), never kills it; a Command key is refused (Windows has none).
+- **Windows rules in `control.mjs`:** never UAC and sign-in prompts, the lock screen, Windows Hello enrollment, Windows Security, Credential Manager (by window title: it's a page in File Explorer); every action asks in Registry Editor, Task Manager, consoles and shells, management consoles, Settings and Control Panel pages, the Start menu's search, quick settings, the Run box and Shut Down Windows (by process name, which isn't translated, and by window title); Win+L and Ctrl+Alt+Delete are refused, Win+R, Win+X, Win+I and Ctrl+Shift+Esc ask.
+- **Limits:** PowerShell starts and compiles the helper's C# for every request (a second or two each; the adapter reuses a status for 5 s). Apps running as administrator and the secure desktop can't be reached. Constrained Language Mode, or a script policy set by Group Policy, stops the helper; HANNAH says so.
+- **Packaging and checks:** `win.extraResources` in `electron-builder.yml` puts it at `resources/windows-control/`. CI's windows-latest Electron job checks the packaged file and runs `scripts/windows-control-check.mjs` with it against Notepad: read the tree, set-value, click, type with Unicode and read back, Ctrl+S and the file on disk, scroll, Win+L refused, minimize and restore, stale observation refused, quit confirmed, emergency stop.
+
+**Not built:** clicks and keys on Linux; computer control requested from HANNAH Web; continuous observation (observation is on request, during a session); drag and drop between apps beyond a straight drag.
 
 ## 3. Backlog, in dependency order
 

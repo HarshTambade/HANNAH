@@ -354,6 +354,19 @@ jobs:
             grep -q '"ok":true' <<< "$status"
           done < <(find client/electron/dist -path '*HANNAH.app/Contents/Resources/app.asar.unpacked/assets/hannah-control' -type f)
           if [ "$found" = 0 ]; then echo "::error::The packaged app has no control helper (app.asar.unpacked/assets/hannah-control)."; exit 1; fi
+      # Computer control on Windows: the packaged UI Automation helper, run against a real window.
+      # The check opens Notepad on a temporary file, reads its UI Automation tree, clicks, types with
+      # real key events and reads the text back, saves with Ctrl+S and checks the file on disk,
+      # minimizes and restores the window, quits Notepad, and checks the Windows-only refusals.
+      - name: Windows control on a real window (packaged helper, Notepad)
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          helper="$(find client/electron/dist -path '*win-unpacked/resources/windows-control/hannah_uia_control.ps1' -type f | head -n 1)"
+          if [ -z "$helper" ]; then echo "::error::The packaged app has no Windows control helper (win-unpacked/resources/windows-control/hannah_uia_control.ps1)."; exit 1; fi
+          node client/scripts/windows-control-check.mjs --helper "$helper"
       - name: Enforce renderer and installer size targets
         working-directory: client/electron
         run: node ../scripts/check-bundle-size.mjs --strict --package-dir dist

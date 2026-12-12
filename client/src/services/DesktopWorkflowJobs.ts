@@ -144,7 +144,10 @@ const CONTROL_TOOLS = new Set(["desktop_observe", "desktop_act", "desktop_switch
 export async function runControlTask(job: ControlJob, { desktop = hannahDesktop(), runAgent }: { desktop?: Pick<ReturnType<typeof hannahDesktop>, "controlStatus" | "startControl" | "startControlTask" | "controlTasks" | "finishControlTask" | "stopControl">; runAgent?: (prompt: string, taskId: string, timeoutMs: number) => Promise<void> } = {}): Promise<Outcome> {
   const status = await desktop.controlStatus();
   if (!status.available) return { ok: false, error: status.reason || "Desktop control isn't available on this computer." };
-  if (status.accessibility === false) return { ok: false, error: "macOS hasn't given HANNAH Accessibility permission (System Settings → Privacy & Security → Accessibility), so the task didn't run." };
+  if (status.accessibility === false) {
+    // Only macOS has a permission to turn on; elsewhere the reason says what's missing.
+    return { ok: false, error: status.platform === "darwin" ? "macOS hasn't given HANNAH Accessibility permission (System Settings → Privacy & Security → Accessibility), so the task didn't run." : `The task didn't run: ${status.reason || "this computer's accessibility interface isn't available."}` };
+  }
   if (!job.request || !job.plan.length) return { ok: false, error: "The desktop task had no request or plan." };
   try {
     await desktop.startControl({ reason: `do what ${job.teammate} asked for “${job.task}”: ${job.request}`.slice(0, 200), minutes: Math.max(1, Math.min(30, job.minutes)), remote: true });

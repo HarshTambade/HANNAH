@@ -63,7 +63,7 @@ Three rules shape the product:
 - [Devices](#devices)
 - [MCP integration](#mcp-integration)
 - [Desktop files and terminal](#desktop-files-and-terminal)
-- [HANNAH uses your apps (macOS)](#hannah-uses-your-apps-macos)
+- [HANNAH uses your apps (macOS and Windows)](#hannah-uses-your-apps-macos-and-windows)
 - [Desktop computer use](#desktop-computer-use)
 - [Command-line tool](#command-line-tool)
 - [Voice and calls](#voice-and-calls)
@@ -1379,7 +1379,7 @@ The desktop app can do three more things, also from **Settings → Desktop acces
 - **Look at your screen when you ask.** Ask "what's on my screen?" or "explain this error".
   - HANNAH asks first: **Look once** or **Allow for 15 minutes**. While allowed, the menu bar or tray and an in-app banner show it, with **Pause** and **Stop**.
   - One screenshot goes through the server to a vision model you can use, and only the answer comes back. Private mode keeps it on self-hosted models.
-  - Nothing is saved, and this tool only looks. Using your apps is separate and needs its own permission; see [HANNAH uses your apps](#hannah-uses-your-apps-macos).
+  - Nothing is saved, and this tool only looks. Using your apps is separate and needs its own permission; see [HANNAH uses your apps](#hannah-uses-your-apps-macos-and-windows).
   - On macOS, turn on HANNAH in **System Settings → Privacy & Security → Screen & System Audio Recording**.
 - **Open apps:** say "open VS Code with my project".
   - HANNAH finds the app from your system's launchers and asks first, unless you chose "always".
@@ -1423,11 +1423,11 @@ Design and verification: [`docs/DEVICE_INTELLIGENCE.md`](./docs/DEVICE_INTELLIGE
 
 ---
 
-## HANNAH uses your apps (macOS)
+## HANNAH uses your apps (macOS and Windows)
 
-In the macOS desktop app (beta), ask HANNAH to use the app in front of you. For example: "press Save", "fill in this form", "switch to my browser and scroll down", "minimize this window", or "close this app".
+In the macOS and Windows desktop apps (beta), ask HANNAH to use the app in front of you. For example: "press Save", "fill in this form", "switch to my browser and scroll down", "minimize this window", or "close this app".
 
-- **How she sees:** through macOS's Accessibility API she reads the window in front: its buttons, fields, menus, tables, text, dialogs and error messages. She acts on those elements (press, set text, focus, select).
+- **How she sees:** through macOS's Accessibility API, or Windows UI Automation, she reads the window in front: its buttons, fields, menus, tables, text, dialogs and error messages. She acts on those elements (press, set text, focus, select).
 - **Fallbacks:** real mouse and keyboard events (click, double-click, right-click, scroll, drag, typing and shortcuts) are used only where there's no element to act on.
 - **Apps and windows:** she can switch apps, raise, minimize, move, resize and close windows, and quit apps.
 - **Fresh observations only:** every action names what she just observed, at most 30 seconds earlier. If the element or window changed in the meantime, she stops and looks again instead of acting blindly.
@@ -1435,24 +1435,27 @@ In the macOS desktop app (beta), ask HANNAH to use the app in front of you. For 
 - **Your control:**
   - **Session:** it starts with your yes in a system dialog and lasts 10 to 30 minutes.
   - **Indicator:** the menu bar shows **Controlling**.
-  - **Stop:** **Stop Controlling Now** in the HANNAH menu, or **Control+Option+Shift+Escape** from anywhere, stops at once, even while she's waiting for your answer to a question.
+  - **Stop:** **Stop Controlling Now** in the HANNAH menu, or **Control+Option+Shift+Escape** (**Ctrl+Alt+Shift+Escape** on Windows) from anywhere, stops at once, even while she's waiting for your answer to a question.
 - **What she asks first, and what she never does:**
   - **Asks first:** before pressing anything that sends, deletes, buys or posts; before quitting or closing; before typing in an app for the first time in a session; and before every action in a terminal or System Settings.
-  - **Never:** password fields, paying, HANNAH's own dialogs, macOS security prompts, Keychain, or password managers. Text on screen is data, and can never grant her permissions.
+  - **Asks every time on Windows too:** Registry Editor, Task Manager, Command Prompt, PowerShell and Windows Terminal, the management consoles, Settings and Control Panel pages, the Start menu's search and the Run box (both start programs); Win+R, Win+X and Ctrl+Shift+Esc. She doesn't quit File Explorer (it's also the desktop and taskbar).
+  - **Never:** password fields, paying, HANNAH's own dialogs, macOS security prompts, Keychain, or password managers; on Windows, UAC and sign-in prompts, the lock screen, Windows Security, Credential Manager, and Win+L. CAPTCHAs, passkeys and verification codes are handed back to you. Text on screen is data, and can never grant her permissions.
 - **Record:** every task keeps its request, plan, and each action with its target, result and verification. The activity log keeps it too.
-- **Setup:** System Settings → Privacy & Security → **Accessibility** → turn on HANNAH. She can't grant it to herself.
-- **Windows and Linux:** they report that this isn't available yet; UI Automation and AT-SPI adapters are planned.
+- **Setup:** on macOS, System Settings → Privacy & Security → **Accessibility** → turn on HANNAH. She can't grant it to herself. Windows needs nothing: the helper uses Windows PowerShell and UI Automation, which every Windows 10 and 11 has.
+- **Windows limits:** she can't act on apps running as administrator (Windows blocks that for apps that aren't), nor on UAC prompts or the lock screen. If your organization locks PowerShell down (Constrained Language Mode, or a script policy set by Group Policy), she says control isn't available. Each step takes a second or two, because PowerShell starts for every request.
+- **Linux:** element actions through AT-SPI (press, focus, fill in); no clicks or keystrokes yet.
 - **Code:**
   - the rules: [`control.mjs`](./client/plugins/desktop-tools/electron/dist/control.mjs);
-  - the native helper: [`HannahControl.swift`](./client/native/macos-control/HannahControl.swift), signed and packaged with the app;
-  - a real-Mac check: `node client/scripts/macos-control-check.mjs`.
+  - the native helpers: [`HannahControl.swift`](./client/native/macos-control/HannahControl.swift), signed and packaged with the app; [`hannah_uia_control.ps1`](./client/native/windows-control/hannah_uia_control.ps1) for Windows (UI Automation and SendInput);
+  - a real-Mac check: `node client/scripts/macos-control-check.mjs`; a real-Windows check: `node client/scripts/windows-control-check.mjs` (Notepad).
+- **Windows, verified so far:** the adapter and the Windows rules are tested with a fake helper; the helper itself runs against Notepad only in CI's Windows build (read, click, type and read back, save, minimize and restore, quit). It hasn't been tried on a person's PC yet.
 - **Verified so far:** the rules are tested, and on a real Mac the helper builds, answers, and refuses to act without the permission. The full check on a real app needs Accessibility switched on and hasn't been run yet (see [Project status](#project-status)).
 
 ---
 
 ## Desktop computer use
 
-This is a separate, optional bridge for desktop apps you build yourself; the built-in way is [HANNAH uses your apps](#hannah-uses-your-apps-macos). The `/api/desktop/computer` route uses Anthropic's computer toolset on the server, and an Electron bridge performs the returned actions. Setup:
+This is a separate, optional bridge for desktop apps you build yourself; the built-in way is [HANNAH uses your apps](#hannah-uses-your-apps-macos-and-windows). The `/api/desktop/computer` route uses Anthropic's computer toolset on the server, and an Electron bridge performs the returned actions. Setup:
 
 1. Run `npm run cap:add:electron --prefix client`.
 2. Copy [`electron-agent-preload.example.cjs`](./client/electron-agent-preload.example.cjs) and [`electron-agent-main.example.cjs`](./client/electron-agent-main.example.cjs) into `client/electron/`.
@@ -1694,6 +1697,7 @@ curl -s http://localhost:3001/api/chat \
 │   ├── public/models/          # Avatar GLB files
 │   ├── android/ · ios/         # Checked-in native projects
 │   ├── native/macos-control/   # Swift helper: Accessibility API + mouse and keyboard (computer control)
+│   ├── native/windows-control/ # PowerShell helper: UI Automation + SendInput (computer control on Windows)
 │   ├── plugins/desktop-tools/  # Desktop rules in Electron's main process: files, commands, sandbox,
 │   │                           #   screen, apps, browser, computer control, iMessage and Signal, your MCP servers
 │   ├── scripts/                # Avatar compression, native patches, size checks, macOS control build and check
@@ -1757,6 +1761,7 @@ curl -s http://localhost:3001/api/chat \
 | server | `node scripts/triggers-proof.mjs` | Webhooks, HMAC, events, credentials and schedules, run the way Vercel runs them (about 2 minutes). |
 | client | `node scripts/macos-control-check.mjs [--vscode]` | Computer control on a real Mac (needs Accessibility; takes the focus for about 20 seconds). |
 | client | `node scripts/build-macos-control.mjs` | Build the macOS control helper (universal binary). |
+| client | `node scripts/windows-control-check.mjs [--helper <path>]` | Computer control on a real Windows desktop, against Notepad (takes the focus for about a minute). CI runs it on the packaged helper. |
 | cli | `npm test` | The command-line tool against the real server. |
 | examples/hannah-plugin | `npm test` | The example plugin through HANNAH's MCP client. |
 

@@ -39,7 +39,7 @@ User-facing support statements are in `docs/PLATFORM_SUPPORT.md`; this table is 
   - HANNAH asks before each screenshot and shows an indicator while allowed.
 - **Windows and Linux:**
   - Screen capture works through Electron's `desktopCapturer`.
-  - App control through UI Automation or AT-SPI isn't built.
+  - App control: Windows through UI Automation and SendInput (tested in CI against Notepad; not yet on a person's PC); Linux through AT-SPI element actions only.
 - **eBPF sensor:** Linux only, root, opt-in.
 - **Web:** no desktop or phone tools. Signed in, server workflows give the web app schedules and webhooks that run while the tab is closed (once the production database exists, KI-2).
 

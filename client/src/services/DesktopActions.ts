@@ -152,6 +152,8 @@ const tools: HANNAHTool[] = [
       const status = await desktop.controlStatus();
       if (!status.available) return { started: false, reason: status.reason };
       if (status.accessibility === false) {
+        // Linux and Windows have no permission to grant: the reason says what's missing there.
+        if (status.platform !== "darwin") return { started: false, reason: status.reason || "This computer's accessibility interface isn't available, so HANNAH can't read app windows." };
         await desktop.requestControlAccess().catch(() => undefined);
         return { started: false, needsPermission: "accessibility", reason: "macOS hasn't given HANNAH Accessibility permission. macOS's prompt is open: System Settings → Privacy & Security → Accessibility → turn on HANNAH. Then ask again." };
       }
@@ -170,7 +172,7 @@ const tools: HANNAHTool[] = [
   {
     name: "desktop_act",
     asksUser: true,
-    description: "Do one thing in the app you just observed, then get a fresh observation and whether the result was confirmed. Prefer element actions with a `path` from the latest observation: press (buttons, links, menu items), focus, set-value (put text in a field), select-text, show-menu, increment, decrement. Use click / double-click / right-click with x,y (screen points, inside the observed window) only when there's no element; type and key act on the focused element (key: a key name plus modifiers such as [\"cmd\"]); scroll uses dx/dy lines; drag uses fromX/fromY/toX/toY. If it fails with CHANGED or STALE, observe again — never repeat blindly. status \"action-confirmed\" means the app's state shows it; \"action-attempted\" means nothing confirms it yet.",
+    description: "Do one thing in the app you just observed, then get a fresh observation and whether the result was confirmed. Prefer element actions with a `path` from the latest observation: press (buttons, links, menu items), focus, set-value (put text in a field), select-text, show-menu, increment, decrement. Use click / double-click / right-click with x,y (screen points, inside the observed window; on Windows, screen pixels) only when there's no element; type and key act on the focused element (key: a key name plus modifiers such as [\"cmd\"] on macOS, [\"ctrl\"] on Windows); scroll uses dx/dy lines; drag uses fromX/fromY/toX/toY. If it fails with CHANGED or STALE, observe again — never repeat blindly. status \"action-confirmed\" means the app's state shows it; \"action-attempted\" means nothing confirms it yet.",
     inputSchema: {
       type: "object",
       properties: {
@@ -180,7 +182,7 @@ const tools: HANNAHTool[] = [
         path: { type: "string", description: "An element's path from the observation (element actions)." },
         text: { type: "string", description: "Text for set-value or type." },
         key: { type: "string", description: "For key: return, tab, escape, delete, up, down, left, right, home, end, pageup, pagedown, space, f1–f12, or a letter/digit." },
-        modifiers: { type: "array", items: { type: "string" }, description: "For key: cmd, shift, option, control." },
+        modifiers: { type: "array", items: { type: "string" }, description: "For key: cmd, shift, option, control on macOS; ctrl, shift, alt, win on Windows (there's no cmd there)." },
         x: { type: "number" }, y: { type: "number" }, dx: { type: "number" }, dy: { type: "number" },
         fromX: { type: "number" }, fromY: { type: "number" }, toX: { type: "number" }, toY: { type: "number" },
         location: { type: "number" }, length: { type: "number" },
