@@ -128,8 +128,8 @@ class StandInAESGCM:
 
 CIPHER = AESGCM or StandInAESGCM
 
-# The client's encryptForSync (client/src/services/SyncService.ts), run once in Node's WebCrypto with a fixed salt
-# (bytes 1..16) and IV (bytes 0xa0..0xab): the envelope every HANNAH client reads and writes.
+# The app's former encryptForSync (SyncService.ts, since removed), run once in Node's WebCrypto with a fixed salt
+# (bytes 1..16) and IV (bytes 0xa0..0xab): it pins the envelope format the OS reads and writes.
 VECTOR_PASSPHRASE = "correct horse battery staple"
 VECTOR_KEY_HEX = "5c837843e743497215de10d525da4ebd495bde7152dc65d2fa0ef034c36c762b"
 VECTOR_VALUE = {"version": 1, "memories": [{"uid": "0123456789abcdef0123456789abcdef", "workspace": "default", "kind": "preference",
@@ -140,7 +140,7 @@ VECTOR = {"v": 1, "alg": "AES-256-GCM", "kdf": "PBKDF2-SHA-256", "iterations": 3
           "ciphertext": "xEXSw2vl3opesMhJ+ORT4zhFX45bmfoEVAgfHb0H6RcfcW+gck0+D65EnIhMh0k2u8qw4bqJnXMgIel1+yPrKwH2YM6s4evnqt2UVo0HWu"
                         "ukD1vKwuBrimk1E1Ls9IdKTORwZYw0K8rIxXDn5OxjAHhd3QXLNK+vx0h/nw86tjYZrbeHy7ppla4g3Vbkz8VLqb+yOJWhQIi3fTiW"
                         "qlDIJDRopzkUGSl5r9vJ5fC4fFuiorjUD2IMENBKRxcEBiIQcOAPCXFZfqo33aqoM7YHPAbpYDtAENHMhQ=="}
-CLIENT_FIELDS = {"v", "alg", "kdf", "iterations", "salt", "iv", "ciphertext"}   # SyncService.ts EncryptedEnvelope
+CLIENT_FIELDS = {"v", "alg", "kdf", "iterations", "salt", "iv", "ciphertext"}   # the envelope's fields
 
 
 class Device:

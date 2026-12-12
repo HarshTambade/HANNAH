@@ -1,4 +1,5 @@
 import catalog from "../../../shared/marketplace-catalog.json";
+import { onSyncApplied } from "./syncEvents";
 
 export type MarketplacePackageType = "agent" | "skill";
 export type MarketplacePackage = {
@@ -32,6 +33,10 @@ export const MAX_ENABLED_SKILLS = 5;
 const packages = catalog as unknown as MarketplacePackage[];
 const packageById = new Map(packages.map((item) => [item.id, item]));
 let memoryState: MarketplaceState | null = null;
+// Choices synced from another device (AccountSync.ts) replace this page's copy.
+onSyncApplied([STORAGE_KEY], () => {
+  memoryState = null;
+});
 
 const copy = (item: MarketplacePackage): MarketplacePackage => ({ ...item, tags: [...item.tags], starters: [...(item.starters ?? [])], ...(item.tools ? { tools: [...item.tools] } : {}) });
 

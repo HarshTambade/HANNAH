@@ -42,8 +42,8 @@ The server only ever sees the blob, which is encrypted here:
     syncId     "hos-" + hex(PBKDF2-SHA-256(passphrase, "hannah-memory-sync/id",
                310,000 iterations, 20 bytes)): reveals nothing, and is as slow
                to guess from as the encryption key itself
-    blob       the JSON envelope every HANNAH client uses
-               (client/src/services/SyncService.ts encryptForSync):
+    blob       the JSON envelope (first defined by the app's encryptForSync,
+               since removed; tests/test_memory_sync.py pins it with a vector):
                {"v": 1, "alg": "AES-256-GCM", "kdf": "PBKDF2-SHA-256",
                 "iterations": 310000, "salt", "iv", "ciphertext"} with base64
                salt (16 bytes), iv (12 bytes) and ciphertext (with the GCM tag
@@ -120,7 +120,7 @@ def _b64(raw: bytes) -> str:
 
 def encrypt(passphrase: str, value: Any, iterations: int = ITERATIONS, cipher=None,
             salt: Optional[bytes] = None, iv: Optional[bytes] = None) -> dict:
-    """The client's encryptForSync: an envelope dict (fresh salt and IV unless given, for test vectors)."""
+    """Seal `value` in the sync envelope: a dict (fresh salt and IV unless given, for test vectors)."""
     if not isinstance(passphrase, str) or len(passphrase) < MIN_PASSPHRASE:
         raise SyncError(f"The sync passphrase must be at least {MIN_PASSPHRASE} characters.")
     cipher = cipher or aesgcm()

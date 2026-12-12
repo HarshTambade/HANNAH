@@ -2236,6 +2236,31 @@ const MIGRATIONS = [
       "ALTER TABLE hannah_workforce_tasks ADD COLUMN run_seen_at BIGINT",
     ],
   },
+  {
+    version: 42,
+    name: "Account change sequence for live sync",
+    // hannah_account_seq: one counter per account, bumped in the same
+    // transaction as every account-data write and with every device-task
+    // write. hannah_account_changes: the sequence number at which each
+    // namespace last changed, so GET /api/account/changes?since=N can name
+    // exactly what changed after N. One row per account and namespace, so the
+    // table stays small without pruning. Additive; no existing row is changed.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS hannah_account_seq (
+        user_id TEXT PRIMARY KEY REFERENCES hannah_users(id) ON DELETE CASCADE,
+        seq BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS hannah_account_changes (
+        user_id TEXT NOT NULL REFERENCES hannah_users(id) ON DELETE CASCADE,
+        namespace TEXT NOT NULL,
+        seq BIGINT NOT NULL,
+        changed_at BIGINT NOT NULL,
+        PRIMARY KEY (user_id, namespace)
+      )`,
+      "CREATE INDEX IF NOT EXISTS hannah_account_changes_seq ON hannah_account_changes (user_id, seq)",
+    ],
+  },
 ];
 
 module.exports = { MIGRATIONS };

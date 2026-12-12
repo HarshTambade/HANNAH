@@ -1,25 +1,22 @@
 # Sync Privacy
 
-## Threat Model
-The relay stores and forwards only opaque encrypted payloads. It cannot read memory, tasks, or side-effect ledger contents.
+HANNAH has two sync paths. Neither ever carries a provider key, a token or a session.
 
-## What the relay can see
+## Account sync (the app)
+
+Signed in, the web, desktop and phone apps sync through your account on the HANNAH server you use: your memories, chats, knowledge, preferences and the rest listed in [SYNC.md](./SYNC.md). The data is stored in the operator's database, readable by that server (it is not end-to-end encrypted), and only your own signed-in sessions can read or change it. Developer API keys can't. What stays on each device, and why, is in [SYNC.md](./SYNC.md#what-syncs-and-what-stays-on-this-device).
+
+## Encrypted memory sync (HANNAH OS)
+
+HANNAH OS can sync its memory end-to-end encrypted through `GET`/`POST /api/sync/memory` ([`server/cloud-sync.js`](../server/cloud-sync.js), used by `hannah-os/platform/hannah_os/memory_sync.py`). The server stores and returns opaque envelopes and never decrypts them.
+
+### What the server can see
 - Opaque ciphertext blobs (AES-256-GCM, with a key derived from your sync passphrase by PBKDF2-SHA-256, 310,000 rounds).
-- Which device id sent each envelope, when, and how large it is.
+- The sync id (itself derived from the passphrase, so it reveals nothing), the version, when it was stored and how large it is.
 
-## What the relay cannot see
+### What the server cannot see
 - Decrypted memory contents.
-- Task prompts or results.
-- Side-effect targets.
 
-## Self-hosting
-Run `node server/sync-relay.js` to host your own relay (`SYNC_RELAY_PORT`, default 8787), and give each device its address, either `https://relay.example` or `https://relay.example/sync`. The relay checks only that each upload is an encrypted envelope from a named device. It doesn't log or inspect content.
+Envelopes are kept in the database when `DATABASE_URL` is set, otherwise in memory until the server restarts. Use a long passphrase: anyone allowed to call the server who knows the sync id can download the envelope, but not read it.
 
-The protocol:
-
-| Request | Body / answer |
-|---|---|
-| `POST /sync` | `{ "deviceId": "…", "envelope": { …encrypted… } }` → `{ "stored": true }` |
-| `GET /sync/<deviceId>` | → `{ "envelopes": [ … ] }`: every other device's envelopes, never this device's own |
-
-Limits: 1 MB per envelope, the newest 100 envelopes per device, 1,000 devices. Envelopes live in memory, so a restart empties the relay; devices keep their own queue until an upload succeeds. Anyone who can reach the relay can download the envelopes, but can't read them without the passphrase, so use a long passphrase. Cross-device sync for signed-in accounts goes through the HANNAH server instead and doesn't need a relay.
+The standalone passphrase relay (`server/sync-relay.js`) and the app modules that used it were removed: no screen used them, and signed-in devices sync through the account instead.

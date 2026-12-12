@@ -15,11 +15,15 @@
  *   win, and an expired request can't be approved.
  * - Rows are visible only to the account that created them, and old rows are
  *   pruned after a week.
+ * - Every write bumps the account's change sequence for "deviceTasks"
+ *   (account-changes.js), so the user's other devices hear of a new approval
+ *   or a finished task within seconds instead of at their next poll.
  */
 
 const express = require("express");
 const { getDatabase } = require("./db");
 const { emitUserEvent } = require("./webhooks");
+const { noteChange } = require("./account-changes");
 
 const TASK_STATUSES = new Set(["running", "done", "failed", "stopped", "needs-attention"]);
 const APPROVAL_FINAL = new Set(["approved", "denied", "expired", "cancelled"]);
@@ -55,7 +59,7 @@ function readDevice(body) {
   return { id, name: clean(body?.deviceName, 60) || "Another device" };
 }
 
-function createDeviceTaskRouter({ now = () => Date.now(), emit = emitUserEvent } = {}) {
+function createDeviceTaskRouter({ now = () => Date.now(), emit = emitUserEvent, changed = (db, userId) => noteChange(db, userId, "deviceTasks") } = {}) {
   const router = express.Router();
   const withUser = (handler) => async (req, res) => {
     const account = res.locals.hannahAccount;
@@ -105,7 +109,8 @@ function createDeviceTaskRouter({ now = () => Date.now(), emit = emitUserEvent }
         // The asking device may withdraw its own request (for example after the
         // user answered on that device); nothing else changes an approval here.
         if (req.body?.status !== "cancelled") return res.status(409).json({ error: "This approval already exists.", task: publicTask(existing, at) });
-        await db.query("UPDATE hannah_device_tasks SET status = 'cancelled', updated_at = $1 WHERE id = $2 AND user_id = $3 AND status = 'waiting'", [at, id, account.id]);
+        const withdrawn = await db.query("UPDATE hannah_device_tasks SET status = 'cancelled', updated_at = $1 WHERE id = $2 AND user_id = $3 AND status = 'waiting'", [at, id, account.id]);
+        if (withdrawn.rowCount) await changed(db, account.id);
         return res.json({ task: publicTask(await load(db, account.id, id), at) });
       }
       if (!title) return res.status(400).json({ error: "Say what needs approval." });
@@ -115,6 +120,7 @@ function createDeviceTaskRouter({ now = () => Date.now(), emit = emitUserEvent }
         "INSERT INTO hannah_device_tasks (id, user_id, device_id, device_name, kind, title, detail, status, created_at, updated_at, expires_at) VALUES ($1, $2, $3, $4, 'approval', $5, $6, 'waiting', $7, $7, $8)",
         [id, account.id, device.id, device.name, title, detail, at, at + ttl],
       );
+      await changed(db, account.id);
       // Lets the user forward approval requests to a phone (ntfy, Slack…) with a webhook.
       void emit(account.id, "approval.requested", { id, title, device: device.name, expiresAt: new Date(at + ttl).toISOString() });
       return res.status(201).json({ task: publicTask(await load(db, account.id, id), at) });
@@ -125,6 +131,7 @@ function createDeviceTaskRouter({ now = () => Date.now(), emit = emitUserEvent }
     if (existing) {
       if (existing.kind !== "task" || existing.device_id !== device.id) return res.status(409).json({ error: "Only the device running this task can update it." });
       await db.query("UPDATE hannah_device_tasks SET title = $1, detail = $2, status = $3, updated_at = $4 WHERE id = $5 AND user_id = $6", [title || existing.title, detail, status, at, id, account.id]);
+      await changed(db, account.id);
       return res.json({ task: publicTask(await load(db, account.id, id), at) });
     }
     if (!title) return res.status(400).json({ error: "Give the task a title." });
@@ -133,6 +140,7 @@ function createDeviceTaskRouter({ now = () => Date.now(), emit = emitUserEvent }
       "INSERT INTO hannah_device_tasks (id, user_id, device_id, device_name, kind, title, detail, status, created_at, updated_at) VALUES ($1, $2, $3, $4, 'task', $5, $6, $7, $8, $8)",
       [id, account.id, device.id, device.name, title, detail, status, at],
     );
+    await changed(db, account.id);
     res.status(201).json({ task: publicTask(await load(db, account.id, id), at) });
   }));
 
@@ -147,6 +155,7 @@ function createDeviceTaskRouter({ now = () => Date.now(), emit = emitUserEvent }
       "UPDATE hannah_device_tasks SET status = $1, decided_at = $2, decided_by = $3, updated_at = $2 WHERE id = $4 AND user_id = $5 AND kind = 'approval' AND status = 'waiting' AND expires_at > $2",
       [status, at, device.name, id, account.id],
     );
+    if (result.rowCount) await changed(db, account.id);
     const row = await load(db, account.id, id);
     if (!row) return res.status(404).json({ error: "Unknown task." });
     if (!result.rowCount) {
@@ -159,6 +168,7 @@ function createDeviceTaskRouter({ now = () => Date.now(), emit = emitUserEvent }
 
   router.delete("/account/tasks/:id", withUser(async (req, res, db, account) => {
     const result = await db.query("DELETE FROM hannah_device_tasks WHERE id = $1 AND user_id = $2 AND NOT (kind = 'approval' AND status = 'waiting')", [taskId(req), account.id]);
+    if (result.rowCount) await changed(db, account.id);
     res.json({ ok: true, removed: result.rowCount > 0 });
   }));
 

@@ -9,7 +9,8 @@
  * - Provider API keys in an envelope-encrypted vault (vault.js), used for that
  *   user's requests and only sent to the provider's own HTTPS API.
  * - Developer API keys (hk_…) for /v1 and the API, shown once, stored hashed.
- * - Per-namespace sync documents with optimistic versioning.
+ * - Per-namespace sync documents with optimistic versioning; each write bumps
+ *   the account's change sequence, which devices long-poll (account-changes.js).
  * - An audit log of security-relevant events, export and deletion.
  */
 
@@ -19,12 +20,17 @@ const { promisify } = require("node:util");
 const { databaseConfigured, databaseSource, databaseUrl, describeDatabaseError, getDatabase, parseDatabaseUrl, testDatabaseUrl } = require("./db");
 const { decryptSecret, encryptSecret, secretHint, vaultConfigured, vaultSource } = require("./vault");
 const { getProvider } = require("./providers/catalog");
+const { recordChange } = require("./account-changes");
 
 const scryptAsync = promisify(scrypt);
 const SESSION_COOKIE = "hannah_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, keylen: 64 };
-const SYNC_NAMESPACES = new Set(["memories", "reminders", "communitySkills", "chatHistory", "settings", "automations", "automationSchedules", "projects", "projectChats"]);
+// Keep in step with SYNC_NAMESPACES in client/src/services/AccountSync.ts (a client test compares them).
+const SYNC_NAMESPACES = new Set([
+  "memories", "reminders", "communitySkills", "chatHistory", "settings", "automations", "automationSchedules", "projects", "projectChats",
+  "knowledge", "graphEntities", "graphRelationships", "personalization", "userModel", "preferences", "plugins", "marketplace", "connectors", "researchHistory",
+]);
 const MAX_SYNC_BYTES = 1024 * 1024;
 const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/;
 
@@ -484,10 +490,12 @@ function createAccountRouter({ isOperator, verifyProviderKey }) {
         const { rows: [latest] } = await query("SELECT version FROM hannah_user_data WHERE user_id = $1 AND namespace = $2", [account.id, namespace]);
         return { conflict: latest ? Number(latest.version) : 0 };
       }
-      return { version: current + 1 };
+      // In the same transaction, so a device told "this changed" always finds the new value (account-changes.js).
+      const seq = await recordChange(query, account.id, namespace, now);
+      return { version: current + 1, seq };
     });
     if (result.conflict !== undefined) return res.status(409).json({ error: "This changed on another device. Pull and merge first.", version: result.conflict });
-    res.json({ namespace, version: result.version, updatedAt: now });
+    res.json({ namespace, version: result.version, updatedAt: now, seq: result.seq });
   }));
 
   // Audit, export, delete ---------------------------------------------------------

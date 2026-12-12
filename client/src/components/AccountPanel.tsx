@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Check, Copy, Database, Download, ExternalLink, KeyRound, LogOut, RefreshCw, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { Account, databaseLabel, type AccountStatus, type AuditEvent, type DeveloperKey, type StoredCredential, type Webhook } from "../services/Account";
-import { lastSyncStatus, resetSyncState, SYNC_EVENT, SYNC_NAMESPACES, syncNow, type SyncStatus } from "../services/AccountSync";
+import { lastSyncStatus, LIVE_SYNC_EVENT, liveSyncState, resetSyncState, SYNC_EVENT, SYNC_NAMESPACES, syncNow, type LiveSync, type SyncStatus } from "../services/AccountSync";
 import { ACCOUNT_EVENT, isGroqKey } from "../services/api";
 import { VERCEL_SUPABASE_URL } from "../config/project";
 import DatabaseIntegration from "./DatabaseIntegration";
@@ -305,22 +305,70 @@ function Webhooks() {
   );
 }
 
+/** "just now", "3 min ago", or the date for anything older than a day. */
+function since(at: number, now: number) {
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  if (seconds < 10) return "just now";
+  if (seconds < 60) return `${seconds} s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  if (seconds < 86_400) return `${Math.round(seconds / 3600)} h ago`;
+  return new Date(at).toLocaleString();
+}
+
+const LIVE_TEXT: Record<LiveSync["state"], { dot: string; text: string }> = {
+  live: { dot: "bg-emerald-500", text: "Live: changes on your other devices show here within seconds." },
+  connecting: { dot: "bg-sky-400", text: "Connecting…" },
+  paused: { dot: "bg-slate-300", text: "Paused while HANNAH is in the background. It catches up when you come back." },
+  offline: { dot: "bg-slate-300", text: "Offline. Changes made here are kept and sent when you're back online." },
+  retrying: { dot: "bg-amber-400", text: "Couldn't reach the server." },
+  unavailable: { dot: "bg-slate-300", text: "This server has no live updates. Syncing every 5 minutes and when you leave the app." },
+  off: { dot: "bg-slate-300", text: "Not syncing live." },
+};
+
 function SyncControls() {
   const [status, setStatus] = useState<SyncStatus | null>(() => lastSyncStatus());
+  const [live, setLive] = useState<LiveSync>(() => liveSyncState());
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const refresh = () => setStatus(lastSyncStatus());
+    const refreshLive = () => setLive(liveSyncState());
+    const clock = window.setInterval(() => setNow(Date.now()), 15_000);
     window.addEventListener(SYNC_EVENT, refresh);
-    return () => window.removeEventListener(SYNC_EVENT, refresh);
+    window.addEventListener(LIVE_SYNC_EVENT, refreshLive);
+    return () => {
+      window.clearInterval(clock);
+      window.removeEventListener(SYNC_EVENT, refresh);
+      window.removeEventListener(LIVE_SYNC_EVENT, refreshLive);
+    };
   }, []);
+  const liveText = LIVE_TEXT[live.state];
+  const retryIn = live.state === "retrying" && live.retryAt ? Math.max(1, Math.round((live.retryAt - now) / 1000)) : 0;
   return (
     <div>
       <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink"><RefreshCw size={14} /> Sync</h3>
-      <p className="mt-1 text-xs leading-5 text-slate-500">Keeps {SYNC_NAMESPACES.map((ns) => ns.label.toLowerCase()).join(", ")} the same on every device you sign in on. Runs on start, every 5 minutes and when you leave the app.</p>
+      <p className="mt-1 text-xs leading-5 text-slate-500">Keeps the same HANNAH on every device you sign in on. Keys, sign-ins and this device's own settings stay here.</p>
+      <p className="mt-2 flex items-center gap-2 text-xs text-slate-600" role="status">
+        <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${liveText.dot}`} aria-hidden="true" />
+        <span>{liveText.text}{retryIn ? ` Trying again in ${retryIn} s.` : ""}</span>
+      </p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <button type="button" disabled={busy} className="btn-outline" onClick={() => { setBusy(true); void syncNow().then(setStatus).finally(() => setBusy(false)); }}><RefreshCw size={13} className={busy ? "animate-spin" : ""} /> {busy ? "Syncing…" : "Sync now"}</button>
-        <span className="text-xs text-slate-500" role="status">{status ? `${status.ok ? "Last synced" : "Last attempt failed"} ${new Date(status.at).toLocaleString()}${status.ok ? "" : `: ${status.message}`}` : "Not synced yet"}</span>
+        <span className="text-xs text-slate-500">{status ? `${status.ok ? "Last synced" : "Last attempt failed"} ${since(status.at, now)}${status.ok ? "" : `: ${status.message}`}` : "Not synced yet"}</span>
       </div>
+      <ul className="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-200 text-xs" aria-label="What syncs">
+        {SYNC_NAMESPACES.map((ns) => {
+          const item = status?.namespaces?.[ns.name];
+          return (
+            <li key={ns.name} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1.5">
+              <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${!item ? "bg-slate-300" : item.ok ? "bg-emerald-500" : "bg-rose-500"}`} aria-hidden="true" />
+              <span className="min-w-0 flex-1 text-slate-700">{ns.label}{item?.count !== undefined && !ns.keys ? <span className="text-slate-400"> · {item.count}</span> : null}</span>
+              <span className={item && !item.ok ? "text-rose-600" : "text-slate-400"}>{!item ? "Not synced yet" : item.ok ? since(item.at, now) : item.message || "Failed"}</span>
+              {item?.held ? <span className="w-full pl-3.5 text-amber-700">{item.held} kept on this device only: over the 1 MB sync limit.</span> : null}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

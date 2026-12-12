@@ -14,6 +14,7 @@
  */
 import type { HANNAHTool } from "./DeviceTools";
 import { tokens } from "./MemoryModel";
+import { onSyncApplied } from "./syncEvents";
 
 export type KnowledgeSource = { kind: "upload" | "paste" | "desktop"; path?: string; folder?: string };
 export type KnowledgeChunk = { n: number; text: string };
@@ -54,6 +55,11 @@ function read(): KnowledgeDoc[] {
 
 let cache: KnowledgeDoc[] | null = null;
 let indexCache: Map<string, string[]> | null = null;
+// Documents synced from another device (AccountSync.ts): read them again.
+onSyncApplied([STORAGE_KEY], () => {
+  cache = null;
+  indexCache = null;
+});
 
 function docs(): KnowledgeDoc[] {
   cache ??= read();

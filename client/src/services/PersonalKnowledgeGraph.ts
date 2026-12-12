@@ -1,3 +1,5 @@
+import { announceChange } from "./syncEvents";
+
 export type EntityType = "person" | "place" | "project" | "event" | "organization" | "topic";
 
 export type Entity = {
@@ -28,6 +30,7 @@ export type GraphQueryResult = {
 
 const ENTITIES_KEY = "hannah.pkg.entities.v1";
 const RELATIONSHIPS_KEY = "hannah.pkg.relationships.v1";
+export const GRAPH_EVENT = "hannah:knowledge-graph";
 
 function readEntities(): Entity[] {
   try {
@@ -44,6 +47,8 @@ function writeEntities(entities: Entity[]) {
   } catch {
     // Best effort.
   }
+  // Account sync pushes the graph to your other devices (AccountSync.ts).
+  announceChange(GRAPH_EVENT);
 }
 
 function readRelationships(): Relationship[] {
@@ -61,6 +66,7 @@ function writeRelationships(relationships: Relationship[]) {
   } catch {
     // Best effort.
   }
+  announceChange(GRAPH_EVENT);
 }
 
 export const PersonalKnowledgeGraph = {

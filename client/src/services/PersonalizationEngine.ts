@@ -1,3 +1,5 @@
+import { announceChange } from "./syncEvents";
+
 export type PersonalizationFeedback = "liked" | "accepted" | "edited" | "rejected";
 
 export type PersonalizationInteraction = {
@@ -10,6 +12,8 @@ export type PersonalizationInteraction = {
 };
 
 const STORAGE_KEY = "hannah.personalization.v1";
+/** Style feedback changed here; account sync pushes it (AccountSync.ts). */
+export const PERSONALIZATION_EVENT = "hannah:personalization";
 const MAX_INTERACTIONS = 200;
 const MAX_FIELD_CHARS = 2_000;
 
@@ -34,6 +38,7 @@ function read(): PersonalizationInteraction[] {
 
 function write(items: PersonalizationInteraction[]) {
   try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(-MAX_INTERACTIONS))); } catch { /* Device storage can be unavailable. */ }
+  announceChange(PERSONALIZATION_EVENT);
 }
 
 export const PersonalizationEngine = {
@@ -51,7 +56,7 @@ export const PersonalizationEngine = {
   },
   list() { return read(); },
   rated() { return read().filter((item) => item.feedback === "liked" || item.feedback === "accepted" || item.feedback === "edited"); },
-  clear() { try { window.localStorage.removeItem(STORAGE_KEY); } catch { /* Best effort. */ } },
+  clear() { try { window.localStorage.removeItem(STORAGE_KEY); } catch { /* Best effort. */ } announceChange(PERSONALIZATION_EVENT); },
   exportJsonl() {
     return this.rated().map((item) => JSON.stringify({
       messages: [

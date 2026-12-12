@@ -5,6 +5,9 @@
  *
  * Everything about a connection stays in this browser (localStorage): the
  * client id HANNAH registered with the service, your tokens and the tool list.
+ * Signed in, which connectors you added (name, address, tools) follows you to
+ * your other devices through account sync; client ids, secrets and tokens
+ * never do, so each device signs in itself (AccountSync.ts).
  * The server (server/connectors.js) stores nothing; it registers, exchanges
  * codes for tokens and forwards tool calls with the token this browser sends.
  *
@@ -16,6 +19,7 @@ import { IS_WEBSITE } from "../config/site";
 import { apiFetch, apiUrl, isLocalDevelopmentHost } from "./api";
 import { setExternalTools, type HANNAHTool, type ToolSchema } from "./DeviceTools";
 import { mcpToolName } from "./McpTools";
+import { onSyncApplied } from "./syncEvents";
 
 export type ConnectorAuth = "oauth" | "none" | "token";
 export type CatalogEntry = { id: string; name: string; category: string; url: string; auth: ConnectorAuth; description: string; docs: string; tokenHelp?: string; /** The vendor's own icon, bundled with the site. */ icon?: string };
@@ -268,3 +272,6 @@ export function connectorTools(connections = read()): HANNAHTool[] {
 export function installConnectorTools(connections = read()) {
   setExternalTools(connectorTools(connections), "connectors");
 }
+
+// Connectors added or removed on another device (AccountSync.ts): offer their tools here.
+onSyncApplied([KEY], () => installConnectorTools());

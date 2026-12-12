@@ -1,6 +1,7 @@
 import { PluginManifestSchema, type PluginManifest, type InstalledPlugin } from "./PluginManifest";
 import { GuardianAgent } from "./GuardianAgent";
 import { getAppVersion } from "./appInfo";
+import { announceChange } from "./syncEvents";
 
 const STORAGE_KEY = "hannah.plugins.v1";
 
@@ -35,6 +36,8 @@ function writePlugins(plugins: InstalledPlugin[]) {
   } catch {
     // Best effort.
   }
+  // Account sync pushes installed plugins to your other devices (AccountSync.ts).
+  announceChange("hannah:plugins");
 }
 
 export const PluginLoader = {

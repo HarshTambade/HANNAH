@@ -13,6 +13,7 @@
 import { Capacitor } from "@capacitor/core";
 import { accountRequest } from "./Account";
 import { getAccountHint } from "./api";
+import { ACCOUNT_CHANGES_EVENT } from "./syncEvents";
 
 export type DeviceTaskStatus = "running" | "done" | "failed" | "stopped" | "needs-attention" | "waiting" | "approved" | "denied" | "expired" | "cancelled";
 export type DeviceTask = {
@@ -230,7 +231,11 @@ export const DeviceTasks = {
 
 let syncTimer: number | undefined;
 
-/** Keep the list fresh while HANNAH is open: every 8 seconds when visible, at once when it comes back. */
+/**
+ * Keep the list fresh while HANNAH is open: at once when live sync reports a
+ * change to tasks on another device (AccountSync.ts), every 8 seconds when
+ * visible as the fallback, and when HANNAH comes back.
+ */
 export function startDeviceTaskSync() {
   if (syncTimer !== undefined || typeof window === "undefined") return () => undefined;
   const tick = () => {
@@ -239,12 +244,17 @@ export function startDeviceTaskSync() {
   tick();
   syncTimer = window.setInterval(tick, 8_000);
   const onVisible = () => tick();
+  const onChanges = (event: Event) => {
+    if ((event as CustomEvent<{ namespaces?: string[] }>).detail?.namespaces?.includes("deviceTasks")) tick();
+  };
   document.addEventListener("visibilitychange", onVisible);
   window.addEventListener("hannah:account", onVisible);
+  window.addEventListener(ACCOUNT_CHANGES_EVENT, onChanges);
   return () => {
     window.clearInterval(syncTimer);
     syncTimer = undefined;
     document.removeEventListener("visibilitychange", onVisible);
     window.removeEventListener("hannah:account", onVisible);
+    window.removeEventListener(ACCOUNT_CHANGES_EVENT, onChanges);
   };
 }

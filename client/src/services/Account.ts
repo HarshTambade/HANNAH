@@ -115,8 +115,15 @@ export const Account = {
     void accountRequest("/api/account/events", { method: "POST", body: json({ event, data }) }).catch(() => undefined);
   },
   readData: <T,>(namespace: string) => accountRequest<{ namespace: string; value: T | null; version: number; updatedAt: number | null }>(`/api/account/data/${encodeURIComponent(namespace)}`),
-  writeData: (namespace: string, value: unknown, baseVersion: number) => accountRequest<{ version: number; updatedAt: number }>(`/api/account/data/${encodeURIComponent(namespace)}`, { method: "PUT", body: json({ value, baseVersion }) }),
+  writeData: (namespace: string, value: unknown, baseVersion: number) => accountRequest<{ version: number; updatedAt: number; seq?: number }>(`/api/account/data/${encodeURIComponent(namespace)}`, { method: "PUT", body: json({ value, baseVersion }) }),
+  /**
+   * What changed in the account after `since` (server/account-changes.js). Without `since`, answers at
+   * once with the current seq; with it, the server waits up to `waitSeconds` for a change.
+   */
+  changes: (since: number | null, signal: AbortSignal, waitSeconds = 25) => accountRequest<AccountChanges>(`/api/account/changes${since === null ? "" : `?since=${since}&wait=${waitSeconds}`}`, { signal }),
 };
+
+export type AccountChanges = { seq: number; namespaces: string[]; versions?: Record<string, number>; reset?: boolean };
 
 /** Plain-language name for a database provider id from the server. */
 export function databaseLabel(provider: string | null | undefined) {

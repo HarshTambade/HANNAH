@@ -1,6 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { MemoryService } from "../services/MemoryService";
-import { SyncService } from "../services/SyncService";
 import { OversightMetricsService } from "../services/OversightMetricsService";
 import { GuardianAgent } from "../services/GuardianAgent";
 import { PolicyEnforcementLayer } from "../services/PolicyEnforcementLayer";
@@ -23,11 +22,6 @@ describe("phase services integration", () => {
   it("stores and lists memory records", () => {
     MemoryService.add("session", "hello");
     expect(MemoryService.list("session").length).toBe(1);
-  });
-
-  it("enqueues sync operations", () => {
-    SyncService.enqueue({ type: "test" });
-    expect(SyncService.getStatus().pendingOps).toBe(1);
   });
 
   it("calculates oversight index", () => {

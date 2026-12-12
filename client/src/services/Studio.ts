@@ -24,6 +24,7 @@ import { Directory, Filesystem } from "@capacitor/filesystem";
 import { apiFetch, apiUrl } from "./api";
 import type { HANNAHTool } from "./DeviceTools";
 import { readRoutingPreferences } from "./ModelRouting";
+import { announceChange, onSyncApplied } from "./syncEvents";
 
 export type ResearchMode = "quick" | "latest" | "deep" | "academic" | "compare";
 export const RESEARCH_MODES: Array<{ id: ResearchMode; label: string; hint: string }> = [
@@ -262,6 +263,10 @@ export async function downloadFile(id: string): Promise<string> {
 
 const HISTORY_KEY = "hannah.research.history.v1";
 const MAX_HISTORY = 30;
+/** Research history changed here; account sync pushes it to your other devices (AccountSync.ts). */
+const HISTORY_EVENT = "hannah:research-history";
+// Research synced from another device: screens showing the history re-read it.
+onSyncApplied([HISTORY_KEY], () => announce({ kind: "research" }));
 /** A result small enough to keep: the passages are shortened, everything a reader checks stays. */
 function compact(result: ResearchResult): ResearchResult {
   return { ...result, sources: result.sources.map((source) => ({ ...source, evidence: source.evidence.slice(0, 3).map((item) => ({ text: item.text.slice(0, 600) })) })), searches: result.searches.slice(0, 20), failed: result.failed.slice(0, 12) };
@@ -281,11 +286,13 @@ function rememberResearch(result: ResearchResult) {
     try { window.localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, keep))); break; } catch { /* storage full: keep fewer */ }
   }
   announce({ kind: "research" });
+  announceChange(HISTORY_EVENT);
 }
 export function deleteResearch(id: string) {
   try { window.localStorage.setItem(HISTORY_KEY, JSON.stringify(researchHistory().filter((item) => item.id !== id))); } catch { /* best effort */ }
   void apiFetch(apiUrl(`/api/account/research/${encodeURIComponent(id)}`), { method: "DELETE" }).catch(() => undefined);
   announce({ kind: "research" });
+  announceChange(HISTORY_EVENT);
 }
 
 // ——— What the current conversation has to work with ———
