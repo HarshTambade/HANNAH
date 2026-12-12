@@ -699,6 +699,8 @@ export function createControlTools(deps) {
       const request = { kind: "control", risk, scope: { app: app?.name, bundleId: app?.bundleId, ...(session.remote ? { remote: true } : {}) }, detail: { summary: `${action === "type" || action === "set-value" ? "type" : describe} in ${app?.name || "the app"}`, why: risk === "high" ? askWhy : undefined } };
       // A session autopilot started acts without asking only in the apps the person gave the task.
       if (!askWhy && session.autopilot && !policy.autopilotCovers(request)) askWhy = `${app?.name || "this app"} isn't one of the apps you gave this task`;
+      // A request from another of the person's devices runs here (policy.mjs): every action asks, even in a session started earlier.
+      if (policy.remoteActive?.() && (!askWhy || rememberTyping)) { askWhy = "another of your devices asked for this, so each step is checked with you here"; rememberTyping = false; }
       if (askWhy) {
         const buttons = rememberTyping ? ["Allow typing in this app", "Don't allow"] : ["Do it", "Don't"];
         const choice = await ask(task, request, { title: "Let HANNAH do this?", message: `HANNAH wants to ${describe} in ${where}.`, detail: `Asked because ${askWhy}.\n\nTask: ${task.request.slice(0, 300)}`, buttons });

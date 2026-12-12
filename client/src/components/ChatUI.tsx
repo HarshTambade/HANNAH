@@ -4,7 +4,7 @@ import { useWebLLM } from "../services/WebLLM";
 import {
   ArrowUp, Bookmark, BookmarkCheck, Bot, Cpu, Globe2, HardDrive, KeyRound, Laptop, LockKeyhole, MessageSquarePlus, Mic, MicOff, Phone, PhoneOff,
   RotateCcw, Settings2, ShieldAlert, Smartphone, Speaker, Square, Users, VolumeX, X, ThumbsUp, Check, Pencil, ThumbsDown, Save,
-  EyeOff as TemporaryIcon, FolderOpen, Link2,
+  EyeOff as TemporaryIcon, FolderOpen, Link2, MonitorSmartphone,
 } from "lucide-react";
 import { runTeamTask } from "../services/Orchestrator";
 import { readVoiceSettings, startBargeInMonitor, VoiceIn, VoiceOut } from "../services/VoiceEngines";
@@ -47,11 +47,13 @@ import FeedbackModal from "./FeedbackModal";
 import { reportCompanionSignals } from "../services/avatar/companionState";
 import ShareDialog from "./ShareDialog";
 import ProjectsPanel from "./ProjectsPanel";
-import { Projects, PROJECTS_EVENT, type ProjectChat } from "../services/Projects";
+import { chatTitle, Projects, PROJECTS_EVENT, type ProjectChat } from "../services/Projects";
+import { CONTINUITY_CHAT_EVENT, Continuity, syncUntil, type HandoffPayload } from "../services/Continuity";
+import { ContinueOnDeviceDialog } from "./ContinuityPanel";
 import FirstSessionCoach from "./FirstSessionCoach";
 import ActiveAgentBar, { useMarketplace } from "./ActiveAgentBar";
 import { MarketplaceService } from "../services/MarketplaceService";
-import { FORMAT_LABELS, STUDIO_EVENT, clearConversationState, composeDocument, getLastFiles, getResearch, restoreConversationState, resumeResearch, runStudioTurn, setToolConversation, studioIntent, type DocumentFormat, type ResearchMode, type ResearchResult, type StudioEvent } from "../services/Studio";
+import { FORMAT_LABELS, STUDIO_EVENT, clearConversationState, composeDocument, getLastFiles, getResearch, importResearch, restoreConversationState, resumeResearch, runStudioTurn, setToolConversation, studioIntent, type DocumentFormat, type ResearchMode, type ResearchResult, type StudioEvent } from "../services/Studio";
 import { FileCard, ResearchCard, StudioProgress, citationsOf } from "./StudioCards";
 import { StudioComposer, StudioLibrary } from "./StudioComposer";
 import { mediaIntent, runMediaTurn, type MediaKind } from "../services/Media";
@@ -322,6 +324,14 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
   }, []);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isProjectsOpen, setIsProjectsOpen] = useState(false);
+  // Your other devices (services/Continuity.ts): continue this chat on one, or do here what one of them asked.
+  const [isContinueOpen, setIsContinueOpen] = useState(false);
+  const [continuityNotice, setContinuityNotice] = useState("");
+  /** A request from another device that this chat is doing; its outcome is reported back when the turn ends. */
+  const remoteTurnRef = useRef<{ id: string; text: string; from: string } | null>(null);
+  const [remoteTurn, setRemoteTurn] = useState<{ id: string; text: string; from: string } | null>(null);
+  // Outcomes of requests this device sent elsewhere arrive as replies in this chat.
+  useEffect(() => Continuity.attachChat((message) => setMessages((current) => [...current, message])), []);
   const [nativeStatus, setNativeStatus] = useState<OfflineModelStatus>("checking");
   const [isPreparingNative, setIsPreparingNative] = useState(false);
   const [nativeAgentStatus, setNativeAgentStatus] = useState({ available: false, initialized: false, hasApiKey: false });
@@ -602,6 +612,8 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
     }
     costApprovedRef.current = false;
     setPendingCost(null);
+    // This turn is a request from another device when it's exactly what that device asked.
+    const remote = remoteTurnRef.current && remoteTurnRef.current.text === content ? remoteTurnRef.current : null;
 
 
     isSubmittingTurnRef.current = true;
@@ -740,6 +752,7 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
       turnCodeRunsRef.current = [];
       setMessages((current) => [...current, { id: createMessageId(), role: "assistant", content: result.reply, ...(studio ? { studio } : {}), ...(codeRuns.length ? { codeRuns } : {}) }]);
       onEmotionChange(result.emotion);
+      if (remote) finishRemoteTurn(remote, "done", result.reply);
       if (!speakReply) {
         if (presentTimerRef.current !== null) window.clearTimeout(presentTimerRef.current);
         setIsPresentingReply(true);
@@ -773,6 +786,7 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
       } else {
         setError(requestError instanceof Error ? requestError.message : "Something went wrong. Please try again.");
       }
+      if (remote) finishRemoteTurn(remote, "failed", requestError instanceof Error ? requestError.message : "It failed.");
     } finally {
       stopRef.current = null;
       setIsLoading(false);
@@ -1109,6 +1123,90 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
     onEmotionChange("neutral");
     void clearMobileAgentConversation().catch(() => undefined);
   };
+  /** The request another device sent is finished here: its outcome goes back to that device's chat. */
+  const finishRemoteTurn = (remote: { id: string; from: string }, status: "done" | "failed", detail: string) => {
+    remoteTurnRef.current = null;
+    setRemoteTurn(null);
+    void Continuity.report(remote.id, status, detail);
+  };
+  const declineRemoteTurn = () => {
+    const remote = remoteTurnRef.current;
+    if (!remote) return;
+    remoteTurnRef.current = null;
+    setRemoteTurn(null);
+    setInput((current) => (current === remote.text ? "" : current));
+    void Continuity.decline(remote.id, "Declined on this device.");
+  };
+
+  /**
+   * A chat continued from another device: sync until it has the message that
+   * device was at, then open it there (a project's chat, or the synced chat
+   * history), with its research if it had one.
+   */
+  const openHandoff = async (payload: HandoffPayload, from: string) => {
+    setContinuityNotice(`Opening the chat from ${from}…`);
+    const inProject = Boolean(payload.projectId);
+    const has = () => (inProject
+      ? Projects.chats().some((chat) => chat.id === payload.chatId && (!payload.lastMessageId || chat.messages.some((message) => message.id === payload.lastMessageId)))
+      : ChatHistory.load().some((message) => message.id === payload.lastMessageId));
+    const complete = await syncUntil(payload.lastMessageId, has);
+    const current = Projects.current();
+    const unsaved = inProject && !current.projectId && !temporary && messages.some((message) => message.role === "user");
+    if (unsaved && !window.confirm("The open chat isn't in a project, so opening the chat from another device replaces it. Continue?")) {
+      setContinuityNotice("");
+      return;
+    }
+    let opened: ChatMessage[] | null = null;
+    if (payload.view === "project" && payload.projectId && !payload.chatId) {
+      const latest = Projects.chats(payload.projectId)[0];
+      opened = latest ? Projects.openChat(latest.id) : (Projects.startNewChat(payload.projectId), []);
+    } else if (inProject && payload.chatId) {
+      opened = Projects.openChat(payload.chatId);
+    }
+    if (!opened) {
+      // Outside any project the open chat is the synced chat history, so it already has the other device's messages.
+      if (payload.chatId) Projects.setCurrent(payload.chatId, null);
+      opened = ChatHistory.load();
+    }
+    clearConversationState();
+    setMessages(opened.length ? opened : [welcomeMessage]);
+    setRememberedIds({});
+    setInterruptedId(interruptedMessageId(opened));
+    setError("");
+    void clearMobileAgentConversation().catch(() => undefined);
+    if (payload.researchId) {
+      const research = await importResearch(payload.researchId);
+      if (research) { resumeResearch(research); followUpModeRef.current = research.mode; }
+    }
+    setContinuityNotice(complete ? `Continued from ${from}.` : `Continued from ${from}. Its newest messages haven't arrived yet; they'll appear at the next sync.`);
+    if (payload.lastMessageId) window.setTimeout(() => document.querySelector(`[data-message-id="${payload.lastMessageId}"]`)?.scrollIntoView?.({ block: "center" }), 150);
+  };
+
+  // Work handed to this chat from the inbox: picked up now, or when the current answer finishes.
+  const continuityWorkRef = useRef<() => void>(() => undefined);
+  continuityWorkRef.current = () => {
+    if (isLoading || isSubmittingTurnRef.current || !Continuity.peekChatWork()) return;
+    const work = Continuity.takeChatWork()!;
+    if (work.kind === "open") {
+      void openHandoff(work.payload, work.request.from.name);
+      return;
+    }
+    const remote = { id: work.request.id, text: work.instruction.trim(), from: work.request.from.name };
+    remoteTurnRef.current = remote;
+    setRemoteTurn(remote);
+    // In the box as well: if the turn has to wait (a spending check, a model still loading), Send runs it.
+    setInput(remote.text);
+    // On the desktop app the permission policy treats this turn as remote first: every action asks here.
+    void Continuity.beginRemoteTurn(work.request).then(() => submitMessage(undefined, undefined, false, { role: "user", content: remote.text, id: "remote-request" }));
+  };
+  useEffect(() => {
+    const pickUp = () => continuityWorkRef.current();
+    window.addEventListener(CONTINUITY_CHAT_EVENT, pickUp);
+    pickUp();
+    return () => window.removeEventListener(CONTINUITY_CHAT_EVENT, pickUp);
+  }, []);
+  useEffect(() => { if (!isLoading) continuityWorkRef.current(); }, [isLoading]);
+
   const moveCurrentChat = (target: string | null) => Projects.moveCurrentChat(target, messages.filter((message) => message.role !== "system" && message.id !== welcomeMessage.id));
 
   const nativeStatusLabel = nativeStatus === "available"
@@ -1208,6 +1306,19 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
             <FolderOpen size={15} className="shrink-0" />
             {projectName && <span className="hidden truncate text-xs font-medium sm:inline">{projectName}</span>}
           </button>
+          {isAccountSession() && (
+            <button
+              type="button"
+              onClick={() => setIsContinueOpen(true)}
+              disabled={temporary}
+              aria-label={temporary ? "Temporary chats stay on this device" : "Continue on another device, or send it a link or note"}
+              title={temporary ? "Temporary chats stay on this device" : "Continue on another device"}
+              data-testid="chat-continue"
+              className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-600 transition hover:bg-slate-50 disabled:opacity-40"
+            >
+              <MonitorSmartphone size={15} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setIsShareOpen(true)}
@@ -1380,6 +1491,15 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
       <ActiveAgentBar onOpenMarketplace={onOpenMarketplace} />
       {libraryOpen && <StudioLibrary onClose={() => setLibraryOpen(false)} onContinue={(research) => { resumeResearch(research); followUpModeRef.current = research.mode; inputRef.current?.focus(); }} />}
 
+      {remoteTurn && (
+        <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-brand-100 bg-brand-50 px-4 py-2 text-xs text-brand-900">
+          <MonitorSmartphone size={13} className="shrink-0" />
+          <span className="min-w-0 flex-1">Doing this for <strong>{remoteTurn.from}</strong>: “{remoteTurn.text.length > 120 ? `${remoteTurn.text.slice(0, 117)}…` : remoteTurn.text}”. The outcome goes back to it.</span>
+          {!isLoading && <button type="button" onClick={declineRemoteTurn} className="underline">Decline</button>}
+        </div>
+      )}
+      {continuityNotice && !remoteTurn && <div role="status" className="flex shrink-0 items-center gap-2 border-b border-brand-100 bg-brand-50 px-4 py-2 text-xs text-brand-900"><MonitorSmartphone size={13} className="shrink-0" /><span className="min-w-0 flex-1">{continuityNotice}</span><button type="button" onClick={() => setContinuityNotice("")} className="underline">Dismiss</button></div>}
+
       {degradedState.degraded && <div role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900"><strong>Degraded mode</strong> · {degradedState.reason || "Using a fallback model."}<button type="button" onClick={() => ChaosEngine.clearDegraded()} className="ml-2 underline">Dismiss</button></div>}
 
       {!isOnline && (
@@ -1432,7 +1552,7 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
             };
             const remembered = Boolean(message.id && rememberedIds[message.id]);
             return (
-              <div key={key} className="group flex flex-col gap-1">
+              <div key={key} data-message-id={message.id} className="group flex flex-col gap-1">
                 <div className={`flex items-end gap-2 ${isUser ? "justify-end" : "justify-start"}`}>
                   {!isUser && <div className="mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white"><span className="logo-ring !h-4 !w-4" aria-hidden="true" /></div>}
                   <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed text-ink ${isUser ? "whitespace-pre-wrap break-words rounded-br-md border border-brand-100 bg-brand-50" : "rounded-bl-md border border-slate-100 bg-slate-50"}`}>
@@ -1756,6 +1876,19 @@ export default function ChatUI({ onEmotionChange, onActivityChange, panel = fals
       </div>
 
       <FeedbackModal open={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} inferenceMode={effectiveMode} />
+      {isContinueOpen && (
+        <ContinueOnDeviceDialog
+          open
+          onClose={() => setIsContinueOpen(false)}
+          chat={{
+            chatId: Projects.current().chatId,
+            projectId,
+            messages: messages.filter((message) => message.id !== welcomeMessage.id),
+            title: chatTitle(messages.filter((message) => message.id !== welcomeMessage.id)),
+            researchId: [...messages].reverse().find((message) => message.studio?.researchId)?.studio?.researchId ?? null,
+          }}
+        />
+      )}
       <ShareDialog open={isShareOpen} onClose={() => setIsShareOpen(false)} messages={messages} skipIds={[welcomeMessage.id!]} />
       <ProjectsPanel
         open={isProjectsOpen}

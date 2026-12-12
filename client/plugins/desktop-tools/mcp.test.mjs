@@ -307,6 +307,7 @@ test("turning a server off stops it; removing forgets it; import asks for each s
 test("every MCP method reaches the page through the plugin bridge, and nothing else; there's no MCP autopilot", () => {
   for (const method of MCP_METHODS) assert.ok(BRIDGED_METHODS.includes(method), method);
   for (const method of ["closeMcpServers", "findMcpServers", "setMcpAutopilot", "allowMcpTool"]) assert.ok(!BRIDGED_METHODS.includes(method), method);
+  for (const method of ["beginRemoteRequest", "endRemoteRequest"]) assert.ok(BRIDGED_METHODS.includes(method), method);
 });
 
 test("tool results become text for the model", () => {
@@ -450,6 +451,45 @@ for (const [how, stop] of [
     assert.equal(dialogs.at(-1).title, "HANNAH wants to use an MCP tool", "asks again");
   });
 }
+
+test("a request from another of the person's devices is remote: while it runs, files, commands, MCP tools and app actions ask here, autopilot or not", async () => {
+  const { tools, dialogs } = desktopWithMcp();
+  await tools.addMcpServer({ type: "stdio", name: "Notes", command: "notes-mcp" });
+  const { folder } = await tools.addFolder({ access: "read" });
+  await tools.setAccess({ id: folder.id, access: "read-write" });
+  await tools.startControl({ reason: "write notes" });
+  await tools.startAutopilot({ task: "Tidy my notes", folders: [folder.id], apps: ["TextEdit"], servers: ["Notes"] });
+  // On autopilot, inside its scope: no dialogs.
+  let before = dialogs.length;
+  await tools.writeFile({ folderId: folder.id, path: "a.txt", content: "a" });
+  await tools.callMcpTool({ serverId: "notes", tool: "add_note", arguments: {} });
+  assert.equal(dialogs.length, before);
+
+  // The phone asked this computer to do something: the same actions ask now.
+  const { id } = await tools.beginRemoteRequest({ id: "req-from-phone-1", from: "Harsh's Pixel" });
+  before = dialogs.length;
+  await tools.writeFile({ folderId: folder.id, path: "b.txt", content: "b" });
+  assert.equal(dialogs.length, before + 1, "the write asks");
+  await tools.runCommand({ folderId: folder.id, command: "node --version" });
+  assert.deepEqual(dialogs.at(-1).buttons, ["Run once", "Cancel"], "no “always allow” for another device's request");
+  assert.equal((await tools.callMcpTool({ serverId: "notes", tool: "add_note", arguments: {} })).decision, "approved");
+  assert.deepEqual(dialogs.at(-1).buttons, ["Allow Once", "Don't Allow"]);
+  const task = await tools.startControlTask({ request: "Type a note", plan: ["type"] });
+  const seen = await tools.observeScreen({ taskId: task.id });
+  await tools.controlAct({ taskId: task.id, observationId: seen.observationId, action: "key", key: "s", modifiers: ["cmd"] });
+  assert.match(dialogs.at(-1).detail, /another of your devices asked for this/);
+  assert.equal(dialogs.length, before + 4);
+  // A read-only MCP tool asks too while the request runs.
+  await tools.callMcpTool({ serverId: "notes", tool: "echo", arguments: { text: "x" } });
+  assert.equal(dialogs.length, before + 5);
+
+  // Done there: autopilot covers its scope again.
+  await tools.endRemoteRequest({ id });
+  before = dialogs.length;
+  await tools.writeFile({ folderId: folder.id, path: "c.txt", content: "c" });
+  assert.equal(dialogs.length, before);
+  await tools.stopAutopilot({ reason: "finished" });
+});
 
 test("Stop while autopilot's dialog is open wins: autopilot stays off and MCP tools stay stopped", async () => {
   let tools;

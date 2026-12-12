@@ -6,7 +6,8 @@
  * Every account-data write (PUT /api/account/data/:namespace) bumps the
  * account's change sequence in the same transaction, and records the new
  * number against that namespace; device-task writes do the same for the
- * "deviceTasks" namespace. A device keeps the last number it saw and asks
+ * "deviceTasks" namespace, the device registry for "devices" and requests
+ * between devices for "deviceRequests". A device keeps the last number it saw and asks
  * GET /api/account/changes?since=N, which answers at once when something
  * changed after N, and otherwise checks the database every ~1.5 seconds for up
  * to ~25 seconds before answering with nothing new.
@@ -24,8 +25,12 @@ const { getDatabase } = require("./db");
 const POLL_MS = 1_500;
 /** 25 seconds; an operator whose host ends requests sooner can lower it with HANNAH_LIVE_SYNC_WAIT_SECONDS (1–25). */
 const MAX_WAIT_MS = Math.max(1, Math.min(25, Number(process.env.HANNAH_LIVE_SYNC_WAIT_SECONDS) || 25)) * 1000;
-/** Namespaces outside account data that also report changes. */
-const EXTRA_NAMESPACES = ["deviceTasks"];
+/**
+ * Namespaces outside account data that also report changes: device tasks and
+ * approvals, the device registry (account-devices.js) and requests between
+ * devices (device-tasks.js).
+ */
+const EXTRA_NAMESPACES = ["deviceTasks", "devices", "deviceRequests"];
 
 /**
  * Bump the account's sequence and record it for each namespace. `query` is the

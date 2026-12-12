@@ -505,7 +505,7 @@ function createAccountRouter({ isOperator, verifyProviderKey }) {
   }));
 
   router.get("/account/export", requireSession(async (_req, res, db, account) => {
-    const [user, data, credentials, keys, events, tasks, connections, runs, shares] = await Promise.all([
+    const [user, data, credentials, keys, events, tasks, connections, runs, shares, devices] = await Promise.all([
       db.query("SELECT id, email, display_name, created_at FROM hannah_users WHERE id = $1", [account.id]),
       db.query("SELECT namespace, value, version, updated_at FROM hannah_user_data WHERE user_id = $1", [account.id]),
       db.query("SELECT provider_id, hint, updated_at FROM hannah_credentials WHERE user_id = $1", [account.id]),
@@ -515,6 +515,7 @@ function createAccountRouter({ isOperator, verifyProviderKey }) {
       db.query("SELECT provider, account_email, scopes, created_at FROM hannah_connections WHERE user_id = $1", [account.id]),
       db.query("SELECT id, kind, title, status, record, last_device_name, created_at, updated_at, finished_at FROM hannah_task_runs WHERE user_id = $1 ORDER BY created_at", [account.id]),
       require("./shares").exportShares(db, account.id),
+      db.query("SELECT name, kind, platform, app_version, capabilities, created_at, last_seen_at, revoked_at FROM hannah_account_devices WHERE user_id = $1 ORDER BY created_at", [account.id]),
     ]);
     await audit(db, account.id, "account.exported");
     res.setHeader("Content-Disposition", "attachment; filename=\"hannah-account-export.json\"");
@@ -525,6 +526,7 @@ function createAccountRouter({ isOperator, verifyProviderKey }) {
       providerKeys: credentials.rows.map((row) => ({ providerId: row.provider_id, hint: row.hint, updatedAt: Number(row.updated_at), note: "Key values are never exported." })),
       apiKeys: keys.rows.map((row) => ({ name: row.name, prefix: row.prefix, createdAt: Number(row.created_at), lastUsedAt: row.last_used_at === null ? null : Number(row.last_used_at), revokedAt: row.revoked_at === null ? null : Number(row.revoked_at) })),
       audit: events.rows.map((row) => ({ event: row.event, detail: row.detail ? JSON.parse(row.detail) : null, at: Number(row.created_at) })),
+      devices: devices.rows.map((row) => ({ name: row.name, kind: row.kind, platform: row.platform || "", appVersion: row.app_version || "", capabilities: JSON.parse(row.capabilities || "[]"), registeredAt: Number(row.created_at), lastSeenAt: Number(row.last_seen_at), signedOutAt: row.revoked_at === null ? null : Number(row.revoked_at) })),
       deviceTasks: tasks.rows.map((row) => ({ id: row.id, kind: row.kind, title: row.title, detail: row.detail || "", status: row.status, device: row.device_name, createdAt: Number(row.created_at), updatedAt: Number(row.updated_at), decidedBy: row.decided_by || null })),
       connections: connections.rows.map((row) => ({ provider: row.provider, email: row.account_email, scopes: row.scopes, connectedAt: Number(row.created_at), note: "Sign-in tokens are never exported." })),
       // Shared conversation links and the snapshot each one publishes.

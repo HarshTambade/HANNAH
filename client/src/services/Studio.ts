@@ -288,6 +288,21 @@ function rememberResearch(result: ResearchResult) {
   announce({ kind: "research" });
   announceChange(HISTORY_EVENT);
 }
+/** A research result kept in the account (one done on another device, say), brought onto this device. Null when it isn't there. */
+export async function importResearch(id: string): Promise<ResearchResult | null> {
+  const local = getResearch(id);
+  if (local) return local;
+  try {
+    const response = await apiFetch(apiUrl(`/api/account/research/${encodeURIComponent(id)}`), { headers: { Accept: "application/json" } });
+    if (!response.ok) return null;
+    const body = await response.json() as { result?: ResearchResult };
+    if (!body.result || typeof body.result.id !== "string" || !Array.isArray(body.result.sources)) return null;
+    rememberResearch(body.result);
+    return getResearch(id);
+  } catch {
+    return null;
+  }
+}
 export function deleteResearch(id: string) {
   try { window.localStorage.setItem(HISTORY_KEY, JSON.stringify(researchHistory().filter((item) => item.id !== id))); } catch { /* best effort */ }
   void apiFetch(apiUrl(`/api/account/research/${encodeURIComponent(id)}`), { method: "DELETE" }).catch(() => undefined);

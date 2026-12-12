@@ -1060,6 +1060,18 @@ Sign in with the same account on your laptop, phone and desktop app, and each de
 
 Server: [`server/device-tasks.js`](./server/device-tasks.js), [`server/task-runs.js`](./server/task-runs.js). App: [`DeviceTasks.ts`](./client/src/services/DeviceTasks.ts), [`TaskRecords.ts`](./client/src/services/TaskRecords.ts), [`ApprovalCenter.ts`](./client/src/services/ApprovalCenter.ts).
 
+## Your devices and handoff
+
+Signed in, each install of HANNAH (web, desktop app, Android, iOS, HANNAH OS) registers itself with your account: a name such as "Harsh's Mac", its kind, platform, app version and what it can do for your other devices (control this computer, its files, phone calls, texts, camera, on-device AI, and on the desktop app your MCP servers; on the Android sideload build, using the phone's apps). It sends a heartbeat once a minute while it's open.
+
+- **Settings → Your devices** lists them, online or when last seen. Rename one from any device, or **Sign out** a device you no longer have: its session ends at once (its next request is refused), and anything waiting for it or taken by it is withdrawn. A device's entry belongs to the session that registered it, so another sign-in can't pose as it.
+- **Continue on another device.** The device button in the chat header syncs the chat first, then shows a card on the device you pick. **Open here** there opens the same conversation at the same message (a project's chat in its project; research it had comes along). **Send a link or note** in the same dialog sends a link (opened there) or text (shown there, with Copy).
+- **Ask another device.** HANNAH has a `device_request` tool with your devices and their capabilities: on the laptop, "call Mum" goes to the phone; on the phone, "organise my Downloads folder" goes to the laptop. The other device shows the request as a card; **Do it here** runs it as a chat turn on that device, with that device's own tools, permission levels and approvals (nothing runs on the server, and nothing skips an approval). On the desktop app such a request counts as remote: every action it takes asks you there, even with autopilot on. The outcome comes back to the chat on the device that asked. A request nobody takes expires (15 minutes for HANNAH's requests, 10 for handoffs and links); one device takes it, once.
+- **Privacy.** Only what another device needs goes to the account: the device list above, and each request's text and outcome (kept a week, like tasks). Provider keys, tokens, hardware details, diagnostics, the wake word and window layout stay on the device. Another account can never see or reach your devices or requests.
+- **Not running in the background yet.** A device sees requests while HANNAH is open on it, through the same live change feed as sync (within a few seconds; once a minute against an older server without the feed).
+
+Server: [`server/account-devices.js`](./server/account-devices.js), requests in [`server/device-tasks.js`](./server/device-tasks.js). App: [`MyDevices.ts`](./client/src/services/MyDevices.ts), [`Continuity.ts`](./client/src/services/Continuity.ts), [`ContinuityPanel.tsx`](./client/src/components/ContinuityPanel.tsx).
+
 ## Phone Bridge
 
 Use your own phone from your computer.

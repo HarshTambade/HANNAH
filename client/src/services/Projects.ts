@@ -176,6 +176,11 @@ export const Projects = {
     announce();
     return next;
   },
+  /** Make a chat the open one by its id: a chat continued from another device (services/Continuity.ts). */
+  setCurrent(chatId: string, projectId: string | null) {
+    write(CURRENT_CHAT_KEY, { chatId, projectId: projectId && Projects.get(projectId) ? projectId : null });
+    announce();
+  },
   /** Open a saved chat: it becomes the open chat. Returns its messages. */
   openChat(id: string): ChatMessage[] | null {
     const chat = Projects.chats().find((item) => item.id === id);

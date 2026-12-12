@@ -756,7 +756,7 @@ export function createDesktopTools(deps) {
       const text = String(command).trim();
       const state = await load();
       // The policy runs it without a dialog for a rule or autopilot; destructive commands always ask.
-      const remote = origin === "workflow";
+      const remote = origin === "workflow" || policy.remoteActive();
       const request = { kind: "command", scope: { folderId: folder.id, ...(remote ? { remote: true } : {}) }, detail: { summary: `Run ${text} in ${folder.name}`, command: text } };
       const { why } = policy.assess(request);
       // A command that always asks gets no "always allow": the rule would never apply.
@@ -1311,6 +1311,9 @@ export function createDesktopTools(deps) {
     permissionStatus: () => policy.permissionStatus(),
     setPermissionMode: (options = {}) => policy.setPermissionMode(options),
     removePermissionRule: (options = {}) => policy.removePermissionRule(options),
+    /** A request from another of the person's devices runs here: everything asks until it ends (policy.mjs). */
+    beginRemoteRequest: (options = {}) => policy.beginRemoteRequest(options),
+    endRemoteRequest: (options = {}) => policy.endRemoteRequest(options),
 
     async addPermissionRule({ kind, folderId, pattern } = {}) {
       const folder = await folderById(String(folderId || ""));

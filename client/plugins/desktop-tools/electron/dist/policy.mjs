@@ -45,6 +45,12 @@
 //     Settings, password managers       risk "high": "ask", autopilot included
 //     CAPTCHAs, passkeys, codes         risk "never": refused, never called
 //
+//   A request from another of the person's devices (Continuity.ts: "do this on
+//   my laptop") is remote too. While the chat turn that runs it is open
+//   (beginRemoteRequest … endRemoteRequest), every decision is made as if
+//   scope.remote were set: it asks on this device, rules and autopilot don't
+//   cover it, and the person here answers each dialog.
+//
 //   decide shows nothing and changes nothing, so it can be called to preview.
 //   "allow" means run without a dialog, "ask" means show the person a native
 //   dialog first, "deny" means don't do it.
@@ -84,7 +90,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 export const PERMISSION_MODES = Object.freeze({ ask: "Ask every time", "risky-only": "Ask for risky only" });
-export const POLICY_LIMITS = Object.freeze({ autopilotMinutes: 30, maxAutopilotMinutes: 120, rules: 100, logEntries: 200, scopeItems: 10 });
+export const POLICY_LIMITS = Object.freeze({ autopilotMinutes: 30, maxAutopilotMinutes: 120, rules: 100, logEntries: 200, scopeItems: 10, remoteRequestMinutes: 30, remoteRequests: 10 });
 
 const KINDS = new Set(["read", "observe", "navigate", "write", "command", "control", "send", "open-app", "mcp", "grant"]);
 const LOOKING = new Set(["read", "observe", "navigate"]);
@@ -244,6 +250,7 @@ export function alwaysAsk(confirm) {
     confirm: async (request, dialog) => (request?.risk === "never" ? -1 : confirm(dialog)),
     confirmDetailed: async (request, dialog) => (request?.risk === "never" ? { choice: -1, by: "refused" } : { choice: await confirm(dialog), by: "asked" }),
     autopilotCovers: () => false,
+    remoteActive: () => false,
     note: () => undefined,
   };
 }
@@ -267,6 +274,14 @@ export function createPolicy(deps) {
   let timer = null;
   // Bumped by every Stop (and lock, sleep, quit), autopilot on or not: an autopilot dialog open at that moment doesn't start it.
   let stops = 0;
+  // Requests from the person's other devices being run here now: id → { from, expiresAt }. Never saved.
+  const remoteRequests = new Map();
+  const remoteActive = () => {
+    for (const [id, item] of remoteRequests) if (item.expiresAt <= now()) remoteRequests.delete(id);
+    return remoteRequests.size > 0;
+  };
+  /** The request as decided: remote while another device's request runs here. */
+  const effective = (request = {}) => (remoteActive() && !request.scope?.remote ? { ...request, scope: { ...(request.scope ?? {}), remote: true } } : request);
 
   async function settings() {
     const state = await deps.load();
@@ -342,7 +357,8 @@ export function createPolicy(deps) {
   }
 
   /** The decision and why: "refused", "read-only", "autopilot", "mode", "rule", or null when it asks. */
-  async function evaluate(request = {}) {
+  async function evaluate(input = {}) {
+    const request = effective(input);
     const kind = KINDS.has(request.kind) ? request.kind : "grant";
     const scope = request.scope ?? {};
     const { risk } = assess({ ...request, kind });
@@ -368,7 +384,8 @@ export function createPolicy(deps) {
 
   const ALLOWED_BY = { autopilot: "autopilot", mode: "Ask for risky only", rule: "your rule", "read-only": "its server says it only reads" };
 
-  async function confirmDetailed(request = {}, dialog) {
+  async function confirmDetailed(input = {}, dialog) {
+    const request = effective(input);
     const evaluated = await evaluate(request);
     let decision = evaluated.decision;
     // Autopilot's yes holds only while the same autopilot runs: Stop pressed
@@ -410,7 +427,28 @@ export function createPolicy(deps) {
     confirmDetailed,
     /** The risk decide will use, and why it's high: callers use it to word a dialog. */
     assess,
-    autopilotCovers: (request) => Boolean(autopilotState()) && covers(request),
+    autopilotCovers: (request) => Boolean(autopilotState()) && !remoteActive() && covers(request),
+    /** Whether a request from another device is being run here: callers drop "always allow" buttons then. */
+    remoteActive,
+
+    /**
+     * Another of the person's devices asked this one to do something, and the
+     * chat turn that does it starts. Until endRemoteRequest (or 30 minutes),
+     * every decision is remote: it asks here, whatever the mode, rules or
+     * autopilot. Only tightens, so the page may call it; never saved.
+     */
+    async beginRemoteRequest({ id, from, minutes } = {}) {
+      const key = String(id || "").slice(0, 100) || randomUUID();
+      if (!remoteRequests.has(key) && remoteRequests.size >= POLICY_LIMITS.remoteRequests) remoteRequests.delete(remoteRequests.keys().next().value);
+      const length = Math.max(1, Math.min(POLICY_LIMITS.remoteRequestMinutes, Math.round(Number(minutes) || POLICY_LIMITS.remoteRequestMinutes)));
+      remoteRequests.set(key, { from: String(from || "another device").replace(/\s+/g, " ").slice(0, 80), expiresAt: now() + length * 60_000 });
+      await deps.record({ kind: "remote-request-started", detail: `from ${remoteRequests.get(key).from}` }).catch(() => undefined);
+      return { id: key, remote: true };
+    },
+    async endRemoteRequest({ id } = {}) {
+      const ended = remoteRequests.delete(String(id || ""));
+      return { ended, remote: remoteActive() };
+    },
     /** Anything the tools record also goes to autopilot's live log while it runs. */
     note(entry) {
       if (autopilot && entry && !/^(autopilot-|allowed-without-asking$|policy-refused$)/.test(entry.kind || "")) logLine({ decision: "done", detail: `${entry.kind}${entry.folder ? ` · ${entry.folder}` : ""}${entry.detail ? ` · ${entry.detail}` : ""}` });
@@ -588,4 +626,4 @@ export function createPolicy(deps) {
 }
 
 /** Methods the web page may call (core.mjs bridges them). Each one that loosens anything asks in a native dialog. */
-export const POLICY_METHODS = Object.freeze(["permissionStatus", "setPermissionMode", "addPermissionRule", "removePermissionRule", "startAutopilot", "stopAutopilot"]);
+export const POLICY_METHODS = Object.freeze(["permissionStatus", "setPermissionMode", "addPermissionRule", "removePermissionRule", "startAutopilot", "stopAutopilot", "beginRemoteRequest", "endRemoteRequest"]);

@@ -614,7 +614,8 @@ export function createMcpServers(deps) {
 
       const rules = mcpCallPolicy({ server, tool, args });
       const label = displayText(tool.title || tool.annotations?.title || tool.name, 80);
-      const remote = origin === "workflow" || origin === "teammate";
+      // Another device's request running here (policy.mjs) counts too.
+      const remote = origin === "workflow" || origin === "teammate" || policy.remoteActive();
       // How the call maps onto the policy: read-only reads, the safety rules are "high", HUMAN_CHECK is "never".
       const request = {
         kind: rules.mode === "free" ? "read" : "mcp",

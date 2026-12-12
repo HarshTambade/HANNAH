@@ -112,6 +112,12 @@ export interface HannahDesktopPlugin {
   startAutopilot(options: { task: string; folders?: string[]; apps?: string[]; browser?: boolean; servers?: string[]; minutes?: number }): Promise<AutopilotState>;
   /** "finished" ends autopilot; "stopped" is the one Stop: autopilot, MCP calls in flight and computer control together. */
   stopAutopilot(options?: { reason?: "finished" | "stopped" }): Promise<{ stopped: boolean; autopilot: null }>;
+  /**
+   * A request from another of the person's devices (Continuity.ts) runs here: until endRemoteRequest (or 30 minutes)
+   * every action is remote for the policy and asks on this device, whatever the mode, rules or autopilot.
+   */
+  beginRemoteRequest(options: { id: string; from: string; minutes?: number }): Promise<{ id: string; remote: true }>;
+  endRemoteRequest(options: { id: string }): Promise<{ ended: boolean; remote: boolean }>;
   /** MCP servers the person adds (mcp.mjs): added after a system dialog; each call decided by the same policy as above. */
   mcpServers(): Promise<McpOverview>;
   addMcpServer(options: McpServerInput): Promise<{ server: UserMcpServer }>;

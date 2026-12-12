@@ -31,6 +31,7 @@ import NotificationsSection from "./settings/NotificationsSection";
 import RunSetupAgain from "./settings/RunSetupAgain";
 import { focusSection } from "./settings/navigation";
 import { useSettingsEnvironment } from "./settings/useSettingsEnvironment";
+import { YourDevicesPanel } from "./ContinuityPanel";
 
 type SettingsPageProps = {
   onDisconnect: () => void;
@@ -301,6 +302,12 @@ export default function SettingsPage({ onDisconnect, onGroqKeyChange }: Settings
           onTabGroqKey={(key) => { setSessionGroqKey(key); onGroqKeyChange(key); setHasGroqKey(true); }}
         />
       </Section>
+
+      {usingAccount && (
+        <Section title="Your devices" description="Every device signed in to your account. Continue a chat on one, send it a link, or let HANNAH ask it for what this one can't do. Signing a device out here ends its session at once.">
+          <YourDevicesPanel />
+        </Section>
+      )}
 
       <Section title="Calendar and email" description="Connect Google or Microsoft with their own sign-in. HANNAH reads your calendar and mail when you ask, and adds events, saves drafts or sends mail only after you approve each one.">
         <ConnectionsPanel />
