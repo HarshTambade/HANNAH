@@ -31,7 +31,7 @@ export type GpuProbe = {
   reducedMotion: boolean;
 };
 
-export type FallbackReason = "no-webgl" | "software-renderer" | "low-memory" | "few-cores" | "user-choice" | "model-failed" | "too-slow";
+export type FallbackReason = "no-webgl" | "software-renderer" | "low-memory" | "few-cores" | "user-choice" | "lite-mode" | "model-failed" | "too-slow";
 /** Why the 3D character stopped after it started: the model failed, or it drew too slowly here. */
 export type RuntimeFailure = "model-failed" | "too-slow";
 
@@ -39,6 +39,10 @@ export type CompanionDecision = { mode: CompanionMode; reasons: FallbackReason[]
 
 /** Renderers that draw WebGL on the CPU: the 3D character would run at a few frames a second. */
 const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render/i;
+/** Whether a WebGL renderer string names a CPU (software) renderer. */
+export function isSoftwareRenderer(renderer: string | null | undefined) {
+  return Boolean(renderer && SOFTWARE_RENDERER.test(renderer));
+}
 /** At or below this much memory (GB) the 7 MB model, its textures and three.js don't fit comfortably. */
 export const LOW_MEMORY_GB = 2;
 /** At or below this many logical cores, three.js and the rest of the app compete for too little CPU. */
@@ -110,15 +114,20 @@ export function probeGpu(env: ProbeEnv = defaultEnv()): GpuProbe {
   };
 }
 
-/** Which mode to show, and why it isn't 3D when it isn't. */
-export function decideCompanionMode(probe: GpuProbe, prefs: Pick<CompanionPrefs, "display" | "motion">, runtimeFailure: boolean | RuntimeFailure = false): CompanionDecision {
+/**
+ * Which mode to show, and why it isn't 3D when it isn't. `liteDefault`: the
+ * app's lite performance tier is on (services/performanceMode) and the user
+ * hasn't picked 3D themselves, so the 2D portrait is the default.
+ */
+export function decideCompanionMode(probe: GpuProbe, prefs: Pick<CompanionPrefs, "display" | "motion">, runtimeFailure: boolean | RuntimeFailure = false, liteDefault = false): CompanionDecision {
   const reducedMotion = prefs.motion === "reduced" ? true : prefs.motion === "full" ? false : probe.reducedMotion;
   const reasons: FallbackReason[] = [];
   if (!probe.webgl) reasons.push("no-webgl");
-  else if (probe.renderer && SOFTWARE_RENDERER.test(probe.renderer)) reasons.push("software-renderer");
+  else if (isSoftwareRenderer(probe.renderer)) reasons.push("software-renderer");
   if (probe.deviceMemoryGb !== null && probe.deviceMemoryGb <= LOW_MEMORY_GB) reasons.push("low-memory");
   if (typeof probe.cpuCores === "number" && probe.cpuCores <= FEW_CORES) reasons.push("few-cores");
   if (prefs.display === "2d") reasons.push("user-choice");
+  else if (liteDefault && !reasons.length) reasons.push("lite-mode");
   if (runtimeFailure) reasons.push(runtimeFailure === "too-slow" ? "too-slow" : "model-failed");
   // Reduced motion alone keeps 3D: the rig already slows down and skips the greeting.
   // In 2D it stops the CSS animation entirely.
@@ -132,6 +141,7 @@ export const FALLBACK_REASON_TEXT: Record<FallbackReason, string> = {
   "low-memory": "this device has little memory",
   "few-cores": "this device has only a few processor cores",
   "user-choice": "you chose the 2D companion",
+  "lite-mode": "lite mode is on for this device (choose 3D in Settings → Companion to override)",
   "model-failed": "the 3D model could not be loaded",
   "too-slow": "the 3D character was drawing too slowly here",
 };

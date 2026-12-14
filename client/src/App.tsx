@@ -34,6 +34,11 @@ import { hideCompanion, showCompanion } from "./services/avatar/companionPrefs";
 import { threeDAvailableHere } from "./services/avatar/gpuSupport";
 import { ApprovalCenter } from "./services/ApprovalCenter";
 import { reportCompanionSignals } from "./services/avatar/companionState";
+import { applyPerformanceTier } from "./services/performanceMode";
+
+// The performance tier (services/performanceMode) goes on <html data-perf> before the first render,
+// so a low-end device never paints the expensive glass effects.
+applyPerformanceTier();
 
 // Screens other than the landing page, the apps' welcome and chat load when first opened,
 // so startup parses only the code the first screen needs.

@@ -21,6 +21,7 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { accountRequest, AccountError } from "./Account";
 import { apiFetch, apiUrl, getAccountHint, usesBearerSession } from "./api";
+import { liteModeActive } from "./performanceMode";
 
 export type PhoneCapability = "call" | "sms" | "contacts";
 export type PairedPhone = { id: string; name: string; platform: "android" | "ios"; fingerprint: string; capabilities: PhoneCapability[]; isDefault: boolean; pairedBy: string | null; createdAt: number; lastSeenAt: number | null; online: boolean };
@@ -316,12 +317,20 @@ export function startPhoneBridge(): () => void {
     }
   };
   void updateThisPhone({});
-  const timer = window.setInterval(() => void tick(), 3000);
-  const onVisible = () => { if (document.visibilityState === "visible") { void updateThisPhone({}); void tick(); } };
+  // Ticks do nothing while the app is hidden; in lite mode (services/performanceMode) the
+  // timer itself stops then too, so a backgrounded low-end phone isn't woken every 3 s.
+  let timer: number | null = null;
+  const startTimer = () => { if (timer === null) timer = window.setInterval(() => void tick(), 3000); };
+  const stopTimer = () => { if (timer !== null) { window.clearInterval(timer); timer = null; } };
+  startTimer();
+  const onVisible = () => {
+    if (document.visibilityState === "visible") { startTimer(); void updateThisPhone({}); void tick(); }
+    else if (liteModeActive()) stopTimer();
+  };
   document.addEventListener("visibilitychange", onVisible);
   return () => {
     stopped = true;
-    window.clearInterval(timer);
+    stopTimer();
     document.removeEventListener("visibilitychange", onVisible);
   };
 }
