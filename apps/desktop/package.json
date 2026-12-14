@@ -11,7 +11,7 @@
     "test": "node --test static-server.test.js"
   },
   "devDependencies": {
-    "electron": "^45.6.1",
+    "electron": "^45.7.0",
     "electron-builder": "^26.0.0"
   },
   "build": {

@@ -22,7 +22,7 @@
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.5.0",
     "@sentry/node": "^10.78.0",
-    "acorn": "8.19.1",
+    "acorn": "8.19.2",
     "cors": "^2.8.5",
     "croner": "11.1.0",
     "docx": "9.16.2",
@@ -39,7 +39,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.2",
+    "@electric-sql/pglite": "^0.6.3",
     "@eslint/js": "9.39.1",
     "aedes": "1.2.0",
     "eslint": "9.39.1",

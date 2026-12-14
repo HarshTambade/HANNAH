@@ -62,7 +62,7 @@
     "capacitor-native-agent": "^0.9.16",
     "llama-cpp-capacitor": "^0.1.5",
     "lucide-react": "^0.468.0",
-    "posthog-js": "^1.450.0",
+    "posthog-js": "^1.458.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
