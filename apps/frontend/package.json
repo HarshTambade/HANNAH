@@ -14,7 +14,7 @@
     "@capacitor/filesystem": "^8.0.0",
     "@react-three/drei": "^10.0.0",
     "@react-three/fiber": "^9.0.0",
-    "lucide-react": "^0.468.0",
+    "lucide-react": "^1.90.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "llama-cpp-capacitor": "^0.1.5",
