@@ -775,3 +775,31 @@ test("the Windows helper answers every command HANNAH sends, in a form Windows P
   assert.ok((source.match(/"SECURE_FIELD"/g) || []).length >= 3);
   assert.doesNotMatch(source, /\.Kill\(/);
 });
+
+// Static checks again (no PowerShell here): the helper compiles its C# once and keeps the DLL, and
+// anything wrong with the kept copy falls back to compiling in memory instead of failing.
+test("the Windows helper keeps its compiled C# between requests, with the in-memory compile as the fallback", () => {
+  const source = readFileSync(WINDOWS_HELPER, "utf8");
+  const script = source.slice(source.indexOf("\n'@") + 4);
+  const importer = script.slice(script.indexOf("function Import-HelperAssembly"), script.indexOf("\ntry {"));
+  assert.ok(importer.length > 500, "Import-HelperAssembly is defined before it is used");
+  // Kept in the user's own app-data folder, named by a hash of exactly what was compiled.
+  assert.match(script, /\$env:LOCALAPPDATA/);
+  assert.match(script, /'HANNAH\\uia-helper'/);
+  assert.match(importer, /SHA256\]::Create\(\)/);
+  assert.match(importer, /\$key = \$Source \+ .*\[Environment\]::Version.*\$References -join/);
+  // Loaded when present; otherwise compiled to a private folder, moved into place, then loaded.
+  assert.match(importer, /if \(Test-Path -LiteralPath \$dll\) \{\s*\$kept = \$true\s*Add-Type -Path \$dll/);
+  assert.match(importer, /CompileAssemblyFromSource\(\$options, \$Source\)/);
+  assert.match(importer, /\[System\.IO\.File\]::Move\(\$temp, \$dll\)/);
+  assert.match(importer, /-not \$_\.IsWarning/, "warnings don't fail the build, as with -IgnoreWarnings");
+  // The fallback: the same in-memory Add-Type as before, whenever the type didn't load from the cache.
+  assert.match(importer, /if \(-not \('HannahUiaHelper' -as \[type\]\)\) \{[\s\S]*Add-Type -TypeDefinition \$Source -ReferencedAssemblies \$References -IgnoreWarnings/);
+  // Only files in that folder are removed: a kept DLL that failed to load, older builds and the build folder.
+  for (const removal of importer.match(/Remove-Item[^\n]*/g)) assert.match(removal, /-LiteralPath \$(dll|work|old\.FullName)\b/, removal);
+  // Called inside the try that turns failures into "UI Automation couldn't be loaded".
+  assert.match(script, /\ntry \{[\s\S]*Import-HelperAssembly \$source \$references\n\} catch \{\n  \$reason = "Windows UI Automation couldn't be loaded/);
+  // status reports how the helper was loaded; the answer is still one JSON object.
+  assert.match(script, /if \(\$Command -eq 'status' -and \$answer\.StartsWith\('\{"ok":true,'\)\) \{ \$answer = '\{"ok":true,"helperCache":"' \+ \$script:HelperCache \+ '",' \+ \$answer\.Substring\(11\) \}/);
+  assert.equal('{"ok":true,'.length, 11);
+});
