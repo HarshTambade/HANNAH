@@ -5,7 +5,7 @@
 #
 #   scripts/stage-release-assets.sh <downloaded-artifacts-dir> <output-dir>
 #
-# Required: the desktop installers and the Android APK. Optional, included
+# Required: the desktop installers, HANNAH Lite for Windows and the Android APK. Optional, included
 # only when their signing credentials exist: the Android App Bundle (Play
 # upload key) and the iOS IPA (Apple distribution signing). What was signed is
 # written to <output-dir>/../SIGNING_STATUS for the release notes.
@@ -43,11 +43,12 @@ dir_for() { find "$input" -maxdepth 1 -type d -name "$1" -print -quit; }
 mac="$(dir_for 'hannah-electron-macos*')"
 win="$(dir_for 'hannah-electron-windows*')"
 linux="$(dir_for 'hannah-electron-ubuntu*')"
+lite="$input/hannah-windows-lite"
 android="$input/hannah-android"
 ios="$input/hannah-ios-archive"
-for dir in "$mac" "$win" "$linux" "$android"; do
+for dir in "$mac" "$win" "$linux" "$lite" "$android"; do
   if [ -z "$dir" ] || [ ! -d "$dir" ]; then
-    echo "Missing a platform build artifact (macOS, Windows, Linux or Android)." >&2
+    echo "Missing a platform build artifact (macOS, Windows, Windows Lite, Linux or Android)." >&2
     exit 1
   fi
 done
@@ -56,6 +57,8 @@ echo "Staging release packages:"
 stage "$mac" '*arm64*.dmg' 'HANNAH-macOS-AppleSilicon.dmg' required
 stage "$mac" '*x64*.dmg' 'HANNAH-macOS-Intel.dmg' required
 stage "$win" '*-win-*.exe' 'HANNAH-Windows.exe' required
+# HANNAH Lite (client/desktop-go): one portable exe, updated by download (/download/windows-lite), not electron-updater.
+stage "$lite" 'HANNAH-Windows-Lite.exe' 'HANNAH-Windows-Lite.exe' required
 stage "$linux" '*.AppImage' 'HANNAH-Linux.AppImage' required
 stage "$linux" '*.deb' 'HANNAH-Linux.deb' required
 

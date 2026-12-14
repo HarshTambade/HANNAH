@@ -36,6 +36,22 @@ updates:
       pip-minor-and-patch:
         update-types: [minor, patch]
 
+  # HANNAH Lite for Windows (Go + Wails). Wails majors change the app API; they're moved by hand.
+  - package-ecosystem: gomod
+    directory: "/client/desktop-go"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "fix(deps)"
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "github.com/wailsapp/wails/*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
