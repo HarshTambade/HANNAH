@@ -34,10 +34,15 @@ win:
   forceCodeSigning: false
   # Computer control on Windows: the UI Automation helper is a PowerShell script run by the system's
   # Windows PowerShell 5.1, so it ships outside app.asar in the resources folder (plugin.mjs finds it at
-  # resources/windows-control/). CI checks it's in the packaged app and runs it against Notepad.
+  # resources/windows-control/). Next to it, hannah-control.exe: its native replacement, built from
+  # client/native/windows-control-go by CI before packaging (never committed); the app prefers it and
+  # falls back to the script when it's missing. CI checks both are in the packaged app and runs them
+  # against Notepad.
   extraResources:
     - from: ../native/windows-control/hannah_uia_control.ps1
       to: windows-control/hannah_uia_control.ps1
+    - from: ../native/windows-control/hannah-control.exe
+      to: windows-control/hannah-control.exe
   target:
     - target: nsis
       arch:
