@@ -9,7 +9,7 @@ import { createAppLauncher } from "./apps.mjs";
 import { createPageLoader } from "./browse.mjs";
 import { createBrowser, createPdfRenderer } from "./browser.mjs";
 import { BRIDGED_METHODS, createDesktopTools } from "./core.mjs";
-import { createPlatformAdapter } from "./control.mjs";
+import { createPlatformAdapter, WINDOWS_NATIVE_HELPER } from "./control.mjs";
 
 // The macOS control helper ships unpacked next to the app archive (it can't run from inside app.asar).
 const controlHelper = () => path.join(app.getAppPath().replace(/app\.asar$/, "app.asar.unpacked"), "assets", "hannah-control");
@@ -22,6 +22,9 @@ const linuxControlHelper = () => (app.isPackaged
 const windowsControlHelper = () => (app.isPackaged
   ? path.join(process.resourcesPath, "windows-control", "hannah_uia_control.ps1")
   : path.resolve(app.getAppPath(), "..", "native", "windows-control", "hannah_uia_control.ps1"));
+// Its native replacement, hannah-control.exe (built from client/native/windows-control-go), sits next to it;
+// without it (a development copy that didn't build it) the PowerShell helper does everything.
+const windowsNativeControlHelper = () => path.join(path.dirname(windowsControlHelper()), WINDOWS_NATIVE_HELPER);
 const platformControlHelper = () => (process.platform === "darwin" ? controlHelper() : process.platform === "linux" ? linuxControlHelper() : process.platform === "win32" ? windowsControlHelper() : undefined);
 const STOP_SHORTCUT = process.platform === "darwin" ? "Control+Option+Shift+Escape" : "Ctrl+Alt+Shift+Escape";
 
@@ -115,6 +118,13 @@ class HannahDesktopImpl {
   }
 
   async load() {
+    // Computer control (control.mjs): the platform adapter. Linux and Windows: used only when the helper
+    // file is there; otherwise control reports that it's unavailable.
+    const controlAdapter = createPlatformAdapter({
+      platform: process.platform,
+      helperPath: platformControlHelper(),
+      ...(process.platform === "win32" ? { nativeHelperPath: windowsNativeControlHelper() } : {}),
+    });
     this.tools = createDesktopTools({
       storePath: path.join(app.getPath("userData"), "desktop-access.json"),
       chooseFolder: async () => {
@@ -147,9 +157,8 @@ class HannahDesktopImpl {
       screenPermission,
       captureScreen,
       onScreenSession: (state) => globalThis.__hannahMain?.setScreenIndicator?.(state),
-      // Computer control (control.mjs): the platform adapter, its task history, and the menu bar indicator.
-      // Linux and Windows: used only when the helper file is there; otherwise control reports that it's unavailable.
-      control: createPlatformAdapter({ platform: process.platform, helperPath: platformControlHelper() }),
+      // Computer control: the platform adapter (above), its task history, and the menu bar indicator.
+      control: controlAdapter,
       controlStorePath: path.join(app.getPath("userData"), "control-tasks.json"),
       ownPid: process.pid,
       stopShortcut: STOP_SHORTCUT,
@@ -180,7 +189,8 @@ class HannahDesktopImpl {
       mcpStorePath: path.join(app.getPath("userData"), "mcp-servers.json"),
       secrets: mcpSecrets,
     });
-    app.on("will-quit", () => { void this.tools.closeMcpServers(); });
+    // The Windows control helper keeps running between requests: it stops with the app.
+    app.on("will-quit", () => { void this.tools.closeMcpServers(); controlAdapter.close?.(); });
     // The tray menu (main.ts) can stop or pause screen viewing.
     globalThis.__hannahDesktopTools = this.tools;
     // Autopilot never outlives the person's attention: it ends when the screen
