@@ -15,10 +15,18 @@
 #
 # Everything it needs ships with Windows 10 and 11: Windows PowerShell 5.1, the
 # .NET Framework's UI Automation client (System.Windows.Automation) and its C#
-# compiler, which Add-Type uses for the small C# part below. The tree walk is in
+# compiler, which compiles the small C# part below. The tree walk is in
 # C# too, not PowerShell: every UI Automation property is a call into the other
 # app, and a compiled loop with a cache request keeps a 300-element observation
 # to about a second.
+#
+# Compiling that C# takes a second or more on an older PC, so it happens once per
+# version of it: the DLL is kept under %LOCALAPPDATA%\HANNAH\uia-helper, named by a
+# SHA-256 of the source, the references and the .NET runtime version, and later
+# requests load it instead of running the compiler (Import-HelperAssembly). Any
+# trouble with that folder falls back to compiling in memory, as before. The
+# folder is the user's own and no more writable than the per-user install folder
+# this script runs from, so it doesn't change who can alter what runs.
 #
 # Semantic first: `observe` returns the focused window's UI Automation tree
 # (control types, names, values, states, patterns, frames) with a path for each
@@ -1199,6 +1207,74 @@ public static class HannahUiaHelper {
 
 $raw = [Console]::In.ReadToEnd()
 
+# 'hit' (loaded the kept DLL), 'built' (compiled it and kept it) or 'off' (compiled in memory).
+$script:HelperCache = 'off'
+
+function Get-HelperCacheFolder {
+  $base = $env:LOCALAPPDATA
+  if (-not $base) { $base = [System.IO.Path]::GetTempPath() }
+  return (Join-Path $base 'HANNAH\uia-helper')
+}
+
+function Import-HelperAssembly([string]$Source, [string[]]$References) {
+  $dll = $null
+  $kept = $false
+  try {
+    $folder = Get-HelperCacheFolder
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      $key = $Source + "`n" + [Environment]::Version.ToString() + "`n" + ($References -join "`n")
+      $hash = -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($key)) | ForEach-Object { $_.ToString('x2') })
+    } finally {
+      $sha.Dispose()
+    }
+    $name = 'HannahUiaHelper-' + $hash.Substring(0, 32)
+    $dll = Join-Path $folder ($name + '.dll')
+    if (Test-Path -LiteralPath $dll) {
+      $kept = $true
+      Add-Type -Path $dll
+      $script:HelperCache = 'hit'
+    } else {
+      [void][System.IO.Directory]::CreateDirectory($folder)
+      # Compiled in a folder of this request's own, then moved: another request never loads a half-written file.
+      $work = Join-Path $folder ('build-' + $PID)
+      $temp = Join-Path $work ($name + '.dll')
+      try {
+        [void][System.IO.Directory]::CreateDirectory($work)
+        $options = New-Object System.CodeDom.Compiler.CompilerParameters
+        $options.GenerateInMemory = $false
+        $options.GenerateExecutable = $false
+        $options.IncludeDebugInformation = $false
+        $options.OutputAssembly = $temp
+        foreach ($reference in $References) { [void]$options.ReferencedAssemblies.Add($reference) }
+        $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
+        try { $compiled = $provider.CompileAssemblyFromSource($options, $Source) } finally { $provider.Dispose() }
+        # Warnings don't count (Add-Type -IgnoreWarnings did the same).
+        $errors = @($compiled.Errors | Where-Object { -not $_.IsWarning })
+        if ($errors.Count -gt 0) { throw ($errors[0].ToString()) }
+        # Another request may have kept the same build meanwhile; either copy is the same code.
+        if (-not (Test-Path -LiteralPath $dll)) { try { [System.IO.File]::Move($temp, $dll) } catch { } }
+      } finally {
+        if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+      }
+      Add-Type -Path $dll
+      $script:HelperCache = 'built'
+      # Builds of earlier versions; one still loaded by a running request stays until next time.
+      foreach ($old in @(Get-ChildItem -LiteralPath $folder -Filter 'HannahUiaHelper-*' -ErrorAction SilentlyContinue)) {
+        if ($old.Name -ne ($name + '.dll')) { try { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction Stop } catch { } }
+      }
+    }
+  } catch {
+    # A damaged or unreadable kept DLL: remove it so the next request builds it again.
+    if ($kept -and -not ('HannahUiaHelper' -as [type])) { try { Remove-Item -LiteralPath $dll -Force -ErrorAction Stop } catch { } }
+    $script:HelperCache = 'off'
+  }
+  if (-not ('HannahUiaHelper' -as [type])) {
+    # -IgnoreWarnings: otherwise Windows PowerShell treats a compiler warning as an error.
+    Add-Type -TypeDefinition $Source -ReferencedAssemblies $References -IgnoreWarnings
+  }
+}
+
 try {
   foreach ($name in 'System.Xaml', 'WindowsBase', 'UIAutomationClient', 'UIAutomationTypes', 'System.Web.Extensions') { Add-Type -AssemblyName $name }
   $references = @(
@@ -1210,8 +1286,7 @@ try {
     [System.Windows.Automation.ControlType].Assembly.Location,             # UIAutomationTypes
     [System.Web.Script.Serialization.JavaScriptSerializer].Assembly.Location # System.Web.Extensions
   )
-  # -IgnoreWarnings: otherwise Windows PowerShell treats a compiler warning as an error.
-  Add-Type -TypeDefinition $source -ReferencedAssemblies $references -IgnoreWarnings
+  Import-HelperAssembly $source $references
 } catch {
   $reason = "Windows UI Automation couldn't be loaded, so HANNAH can't control apps here (" + $_.Exception.Message + ")."
   if ($Command -eq 'status' -or $Command -eq 'request-access') {
@@ -1222,5 +1297,8 @@ try {
   exit 1
 }
 
-Write-Answer ([HannahUiaHelper]::Run($Command, $raw))
+$answer = [HannahUiaHelper]::Run($Command, $raw)
+# status says whether the kept DLL was used (scripts/windows-control-check.mjs checks it on CI).
+if ($Command -eq 'status' -and $answer.StartsWith('{"ok":true,')) { $answer = '{"ok":true,"helperCache":"' + $script:HelperCache + '",' + $answer.Substring(11) }
+Write-Answer $answer
 if ([HannahUiaHelper]::LastOk) { exit 0 } else { exit 1 }

@@ -69,6 +69,8 @@ copyFileSync(resolve(clientRoot, "electron-main.ts"), resolve(electronRoot, "mai
 // HANNAH OS bridge (Linux): main.ts imports these; the protocol module keeps its src/services path so the imports match.
 copyFileSync(resolve(clientRoot, "electron-hannah-os.ts"), resolve(electronRoot, "electron-hannah-os.ts"));
 copyFileSync(resolve(clientRoot, "electron-hannah-os-client.ts"), resolve(electronRoot, "electron-hannah-os-client.ts"));
+// GPU fallback and deferred startup work for older and low-end PCs; main.ts imports it.
+copyFileSync(resolve(clientRoot, "electron-performance.ts"), resolve(electronRoot, "electron-performance.ts"));
 mkdirSync(resolve(electronRoot, "src", "services"), { recursive: true });
 copyFileSync(resolve(clientRoot, "src", "services", "hannahOSProtocol.ts"), resolve(electronRoot, "src", "services", "hannahOSProtocol.ts"));
 // HANNAH's window size, minimum size and background colour.

@@ -55,6 +55,10 @@ try {
   const status = await tools.controlStatus();
   check("status: the helper starts (Windows PowerShell, UI Automation, its C# compiled) and answers", status.available && status.accessibility === true, `accessibility ${status.accessibility}; in front: ${status.frontmost?.name || "nothing"}; ${Date.now() - started} ms; ${status.reason || ""}`);
   if (!status.accessibility) throw new Error(`UI Automation isn't available: ${status.reason}`);
+  // A second request, in a fresh PowerShell, loads the C# the first one compiled and kept (%LOCALAPPDATA%\HANNAH\uia-helper).
+  const againStarted = Date.now();
+  const again = await createWindowsAdapter({ helperPath }).status();
+  check("status again: the helper loads its kept DLL instead of compiling its C# again", again.helperCache === "hit", `helperCache ${again.helperCache}; ${Date.now() - againStarted} ms`);
 
   await tools.startControl({ reason: "run HANNAH's Windows control check" });
   const task = await tools.startControlTask({ request: "Windows control check in Notepad", plan: ["open a temporary file", "set text", "click", "type", "save", "check the file", "window", "quit"] });

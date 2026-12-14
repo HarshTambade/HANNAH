@@ -8,6 +8,9 @@ import path from "node:path";
 import { createCapacitorElectronApp } from "@capawesome/capacitor-electron";
 import config from "./capacitor.electron.config";
 import { installHannahOS } from "./electron-hannah-os";
+// Older and low-end PCs: GPU fallback and deferred startup work (electron-performance.ts).
+import { rmSync } from "node:fs";
+import { decideHardwareAcceleration, deferUntilLoaded, GPU_FALLBACK_FILE, gpuFallbackRecord, isGpuCrash } from "./electron-performance";
 const REPOSITORY = "https://github.com/HarshTambade/HANNAH";
 const isMac = process.platform === "darwin";
 /** The one global shortcut: bring HANNAH to the front on the chat screen. */
@@ -288,7 +291,8 @@ function openCompanionWindow() {
     frame: false, resizable: true, movable: true, minimizable: false, maximizable: false, fullscreenable: false,
     alwaysOnTop: true, skipTaskbar: true, show: false, title: "HANNAH companion", backgroundColor: "#0d1b3d",
     // The page only shows the character; it needs no Node, no preload and no native plugins.
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    // backgroundThrottling (the default, kept explicit): hidden or occluded, the 3D character stops drawing.
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: true },
   });
   companionWindow = window;
   window.setAlwaysOnTop(true, "floating");
@@ -606,6 +610,49 @@ function desktopInfo() {
   setWakeIndicator,
 };
 
+// ---------- older and low-end PCs ----------
+
+// GPU acceleration off for this launch when asked (HANNAH_DISABLE_GPU=1, --disable-gpu) or when the
+// GPU process crashed in an earlier run of this version: a bad or old graphics driver otherwise
+// brings a blank or flickering window every launch. Must happen before the app is ready.
+const gpuDecision = decideHardwareAcceleration({ argv: process.argv, env: process.env, record: readJson<unknown>(GPU_FALLBACK_FILE, null), version: app.getVersion() });
+if (gpuDecision.forgetRecord) {
+  try { rmSync(dataFile(GPU_FALLBACK_FILE), { force: true }); } catch { /* checked again next launch */ }
+}
+if (gpuDecision.disable) {
+  app.disableHardwareAcceleration();
+  console.log(`HANNAH: GPU acceleration is off (${gpuDecision.why === "crash" ? "the GPU process crashed in an earlier run of this version" : gpuDecision.why === "env" ? "HANNAH_DISABLE_GPU" : "--disable-gpu"}).`);
+}
+let gpuCrashRecorded = false;
+app.on("child-process-gone", (_event, details) => {
+  if (gpuCrashRecorded || !isGpuCrash(details)) return;
+  gpuCrashRecorded = true;
+  writeJson(GPU_FALLBACK_FILE, gpuFallbackRecord(details, app.getVersion()));
+  console.error(`HANNAH: the GPU process stopped (${details.reason}); the next launch of this version runs without GPU acceleration.`);
+});
+
+// Work that can wait (the update check) runs a few seconds after the app page first loads, not
+// while it is starting: on a slow disk or CPU that competes with the first paint.
+const afterStartup: Array<() => void> = [];
+let startupHasSettled = false;
+// The fallback (the page never loaded) can come before a very slow start is ready; the work waits for that.
+const startupSettled = deferUntilLoaded(() => void app.whenReady().then(() => {
+  startupHasSettled = true;
+  for (const task of afterStartup.splice(0)) task();
+}), { delayMs: 8_000, fallbackMs: 60_000 });
+/** Run `task` once startup has settled (see startupSettled), or now if it already has. */
+function whenStartupSettled(task: () => void) {
+  if (startupHasSettled) task();
+  else afterStartup.push(task);
+}
+app.on("browser-window-created", (_event, window) => {
+  // Background windows throttle timers and animations (Electron's default, kept explicit).
+  window.webContents.setBackgroundThrottling(true);
+  window.webContents.once("did-finish-load", () => {
+    if (window.webContents.getURL().startsWith("capacitor-electron://")) startupSettled.loaded();
+  });
+});
+
 app.whenReady().then(() => {
   app.setAboutPanelOptions({
     applicationName: "HANNAH",
@@ -629,7 +676,7 @@ app.whenReady().then(() => {
 
 app.on("will-quit", () => globalShortcut.unregisterAll());
 
-app.on("ready", () => {
+whenStartupSettled(() => {
   if (!app.isPackaged) return;
   void autoUpdater.checkForUpdatesAndNotify().catch(() => {
     console.error("HANNAH could not check for desktop updates.");

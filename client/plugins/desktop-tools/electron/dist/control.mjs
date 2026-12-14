@@ -231,9 +231,11 @@ export function windowsPowerShellPath(env = process.env) {
  * applies to this one process, so the helper runs on PCs whose policy blocks
  * scripts; a policy set by the organization (Group Policy) still wins, and
  * the helper then can't start. Same protocol as the macOS helper, including
- * clicks and keys (SendInput). PowerShell starts and compiles the helper's C#
- * on every request, so each answer takes a second or two: the timeout is longer
- * than on macOS, and a successful status is reused for a few seconds.
+ * clicks and keys (SendInput). The helper's C# is compiled on the first request
+ * and kept as a DLL in %LOCALAPPDATA%\HANNAH\uia-helper (rebuilt when the script
+ * changes), so later requests only pay for starting PowerShell; the first one,
+ * and every one where that folder can't be used, compiles: the timeout is
+ * longer than on macOS, and a successful status is reused for a few seconds.
  */
 export function createWindowsAdapter({ helperPath, execFile = nodeExecFile, env = process.env, powershell, timeoutMs = 20_000, statusMs = 5_000, now = Date.now } = {}) {
   const run = helperRunner({
