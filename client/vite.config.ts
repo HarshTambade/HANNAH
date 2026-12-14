@@ -59,8 +59,12 @@ export default defineConfig(({ mode }) => ({
       workbox: {
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         globPatterns: ["**/*.{js,css,html,svg,wasm}"],
-        // The wake-word engine (models/wake) loads only after it's turned on; don't precache it for everyone.
-        globIgnores: ["models/**"],
+        // Not precached for everyone (each downloads on first use instead):
+        //  - models/**: the wake-word engine, loaded only after it's turned on;
+        //  - the on-device AI worker (6 MB), loaded only when on-device AI is turned on;
+        //  - draco/**: the 3D model's decoder, needed only where the 3D companion is
+        //    drawn (cached at runtime below, like the model itself).
+        globIgnores: ["models/**", "assets/webllm.worker-*.js", "draco/**"],
         // These paths belong to the HANNAH server, not the app: let navigations
         // to them reach the network instead of the cached app page. Without this,
         // /download/android showed the app's "Page not found" screen.
@@ -75,6 +79,13 @@ export default defineConfig(({ mode }) => ({
             cacheName: "hannah-pyodide",
             expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 90 },
             cacheableResponse: { statuses: [200] },
+          },
+        }, {
+          urlPattern: /\/draco\/draco_(?:wasm_wrapper\.js|decoder\.(?:wasm|js))$/,
+          handler: "StaleWhileRevalidate",
+          options: {
+            cacheName: "hannah-draco-decoder",
+            expiration: { maxEntries: 4, maxAgeSeconds: 60 * 60 * 24 * 30 },
           },
         }, {
           urlPattern: /\/models\/.*\.glb$/,
