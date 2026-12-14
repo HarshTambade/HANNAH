@@ -1,17 +1,36 @@
 import { Capacitor } from "@capacitor/core";
 import { Preferences } from "@capacitor/preferences";
-import { MobileClawEngine, type DeviceTool as MobileClawTool } from "capacitor-mobile-claw";
-import { LanceDB, MemoryManager } from "capacitor-lancedb";
-import { MobileCron } from "capacitor-mobilecron";
+import type { DeviceTool as MobileClawTool, MobileClawEngine } from "capacitor-mobile-claw";
+import type { LanceDB as LanceDBPlugin, MemoryManager } from "capacitor-lancedb";
+import type { MobileCron as MobileCronPlugin } from "capacitor-mobilecron";
 import { getMobileClawTools } from "./DeviceTools";
 import { SafetyGuard } from "./SafetyGuard";
 import { getAgentRuntimePolicy, normalizeToolName, screenIncomingPrompt, screenOutgoingText } from "./AgentGuardrails";
 import { MarketplaceService } from "./MarketplaceService";
 
-const engine = new MobileClawEngine();
-const memory = new MemoryManager();
+/**
+ * The native agent engine, its on-device memory and scheduler, loaded the first time the
+ * agent is used (only the iOS and Android apps can), so the web and desktop apps never
+ * download or parse them at startup.
+ */
+type Engines = { engine: MobileClawEngine; memory: MemoryManager; LanceDB: typeof LanceDBPlugin };
+let loadedEngines: Engines | undefined;
+let enginesLoading: Promise<Engines & { MobileCron: typeof MobileCronPlugin }> | undefined;
+function loadEngines() {
+  enginesLoading ??= Promise.all([import("capacitor-mobile-claw"), import("capacitor-lancedb"), import("capacitor-mobilecron")])
+    .then(([claw, lance, cron]) => {
+      const engines = { engine: new claw.MobileClawEngine(), memory: new lance.MemoryManager(), LanceDB: lance.LanceDB, MobileCron: cron.MobileCron };
+      loadedEngines = engines;
+      return engines;
+    })
+    .catch((error) => {
+      enginesLoading = undefined;
+      throw error;
+    });
+  return enginesLoading;
+}
 const memoryConsentKey = "hannah.memoryConsent.v1";
-let initialization: Promise<void> | undefined;
+let initialization: Promise<Engines> | undefined;
 let activeAllowedToolNames = new Set<string>();
 
 async function hasMemoryConsent() {
@@ -24,7 +43,7 @@ async function hasMemoryConsent() {
   }
 }
 
-function getProtectedMemoryTools() {
+function getProtectedMemoryTools(memory: MemoryManager) {
   return memory.getTools().map((tool) => ({
     ...tool,
     requiresApproval: tool.name === "memory_store" || tool.name === "memory_forget",
@@ -45,13 +64,14 @@ function initialize() {
   if (!Capacitor.isNativePlatform()) throw new Error("The MobileClaw agent runs in the iOS and Android app.");
   if (!initialization) {
     initialization = (async () => {
+      const { engine, memory, LanceDB, MobileCron } = await loadEngines();
       await memory.init({
         dbPath: "hannah-agent-memory",
         agentId: "hannah",
         autoRecall: false,
         autoCapture: false,
       });
-      const memoryTools = getProtectedMemoryTools() as unknown as MobileClawTool[];
+      const memoryTools = getProtectedMemoryTools(memory) as unknown as MobileClawTool[];
       const tools: MobileClawTool[] = [...getMobileClawTools(), ...memoryTools];
       const ready = await engine.init({ tools, mobileCron: MobileCron });
       if (!engine.available || !ready.openclawRoot) {
@@ -72,6 +92,7 @@ function initialize() {
           allowed ? undefined : "This tool is not allowlisted for HANNAH.",
         ).catch(() => undefined);
       });
+      return { engine, memory, LanceDB };
     })().catch((error) => {
       initialization = undefined;
       throw error;
@@ -83,29 +104,29 @@ function initialize() {
 export async function setMobileAgentApiKey(apiKey: string) {
   const value = apiKey.trim();
   if (!value) throw new Error("Enter an Anthropic API key.");
-  await initialize();
+  const { engine } = await initialize();
   await engine.setAuthKey(value, "anthropic", "api_key");
 }
 
 export async function removeMobileAgentApiKey() {
-  await initialize();
+  const { engine } = await initialize();
   await SafetyGuard.require("delete_credential", { summary: "Anthropic API key stored by the native agent" });
   await engine.updateConfig({ action: "deleteAuth", provider: "anthropic" });
 }
 
 export async function getNativeMemoryTools() {
-  await initialize();
-  return await hasMemoryConsent() ? getProtectedMemoryTools() : [];
+  const { memory } = await initialize();
+  return await hasMemoryConsent() ? getProtectedMemoryTools(memory) : [];
 }
 
 export async function getMobileAgentMemoryStatus() {
   if (!Capacitor.isNativePlatform()) return { enabled: false, count: 0 };
-  await initialize();
+  const { memory } = await initialize();
   return { enabled: await hasMemoryConsent(), count: await memory.count() };
 }
 
 export async function setMobileAgentMemoryConsent(enabled: boolean) {
-  await initialize();
+  const { memory } = await initialize();
   await Preferences.set({ key: memoryConsentKey, value: String(enabled) });
   memory.updateConfig({ autoRecall: enabled, autoCapture: enabled });
   if (!enabled) activeAllowedToolNames = new Set(getMobileClawTools().map((tool) => tool.name));
@@ -114,7 +135,7 @@ export async function setMobileAgentMemoryConsent(enabled: boolean) {
 export type MobileMemoryItem = { key: string; text: string; category: string; score: number };
 
 export async function searchMobileAgentMemories(query: string, limit = 20): Promise<MobileMemoryItem[]> {
-  await initialize();
+  const { memory, LanceDB } = await initialize();
   const normalizedQuery = query.trim();
   if (normalizedQuery.length < 2) throw new Error("Enter at least two characters to search saved memories.");
   const queryVector = await memory.embed(normalizedQuery);
@@ -136,13 +157,13 @@ export async function searchMobileAgentMemories(query: string, limit = 20): Prom
 }
 
 export async function deleteMobileAgentMemory(key: string) {
-  await initialize();
+  const { LanceDB } = await initialize();
   await SafetyGuard.require("delete_memory", { summary: key });
   await LanceDB.delete({ key });
 }
 
 export async function clearMobileAgentMemories() {
-  await initialize();
+  const { memory } = await initialize();
   const count = await memory.count();
   if (count === 0) return;
   await SafetyGuard.require("delete_memory", { summary: `all ${count} saved memories` });
@@ -152,7 +173,7 @@ export async function clearMobileAgentMemories() {
 export async function getMobileAgentStatus() {
   if (!Capacitor.isNativePlatform()) return { available: false, initialized: false, hasApiKey: false };
   try {
-    await initialize();
+    const { engine } = await initialize();
     const auth = await engine.getAuthStatus("anthropic");
     return { available: true, initialized: engine.ready, hasApiKey: auth.hasKey };
   } catch {
@@ -161,7 +182,7 @@ export async function getMobileAgentStatus() {
 }
 
 export async function runMobileAgentTurn(prompt: string, onActivity: (message: string, acting?: boolean) => void) {
-  await initialize();
+  const { engine, memory } = await initialize();
   const auth = await engine.getAuthStatus("anthropic");
   if (!auth.hasKey) throw new Error("Add an Anthropic API key in Settings to use the native MobileClaw agent.");
 
@@ -201,7 +222,7 @@ export async function runMobileAgentTurn(prompt: string, onActivity: (message: s
     const policy = getAgentRuntimePolicy();
     const deniedTools = new Set(policy.toolDenyList);
     const deviceTools = getMobileClawTools().filter((tool) => !deniedTools.has(normalizeToolName(tool.name)));
-    const memoryTools = await hasMemoryConsent() ? getProtectedMemoryTools() as unknown as MobileClawTool[] : [];
+    const memoryTools = await hasMemoryConsent() ? getProtectedMemoryTools(memory) as unknown as MobileClawTool[] : [];
     const tools: MobileClawTool[] = [...deviceTools, ...memoryTools];
     activeAllowedToolNames = new Set(tools.map((tool) => tool.name));
     await engine.startSkill("hannah-assistant", {
@@ -225,5 +246,6 @@ export async function runMobileAgentTurn(prompt: string, onActivity: (message: s
 }
 
 export async function clearMobileAgentConversation() {
-  if (engine.ready) await engine.clearConversation();
+  // Nothing to clear when the engine was never loaded.
+  if (loadedEngines?.engine.ready) await loadedEngines.engine.clearConversation();
 }
