@@ -732,6 +732,7 @@ Never put a secret in a `VITE_*` variable: Vite embeds those values in the publi
 | `OPENAI_TTS_MODEL`, `GROQ_STT_MODEL` | `gpt-4o-mini-tts`, `whisper-large-v3-turbo` | Models for the hosted voice engines. |
 | `HANNAH_MCP_SERVERS` | — | JSON list of outside MCP servers HANNAH can use as a client, for example `[{"id":"docs","name":"Team docs","url":"https://…/mcp","headers":{"Authorization":"Bearer …"}}]`. |
 | `HANNAH_PUBLIC_URL` | request host | Public base URL used in the A2A agent card. |
+| `HANNAH_MIN_APP_VERSION` | newest release | Oldest app version that may still run, for example `1.8.0`. Older apps show a blocking **Update required** screen; versions between this and the newest only get the dismissible notice. Unset, every new release is required. Never above the newest release. See [Updates](#updates). |
 | `HANNAH_PROVIDER_FALLBACKS` | — | Comma-separated providers to try when `hannah-auto` requests without a routing mode fail with a retryable error, for example `openrouter,together`. Never used for visitor keys or a pinned provider. Routed requests fall back to the router's own alternatives. |
 | `HANNAH_SELF_HOSTED_PROVIDERS` | — | Providers to treat as self-hosted in Private mode even on a public address, for example `custom,vllm` for your own inference box. Local runtimes and loopback or private-network endpoints count already. |
 | `MCP_ENABLED`, `MCP_API_TOKEN`, `HANNAH_API_URL` | on, —, `http://127.0.0.1:3001` | Remote MCP endpoint at `/mcp`: `false` turns it off; the token is an optional extra operator credential. |
@@ -1573,6 +1574,8 @@ With *reduce motion* turned on in the operating system, she keeps her expression
 | iOS | The same check; **Update** opens the App Store or TestFlight link set with `VITE_IOS_DOWNLOAD_URL` at build time, or shows the release notes without it. |
 
 Phones and desktops get a new version only when a `v*` release is published; pushing to `main` updates the website.
+
+**Required updates.** `GET /download/:package/latest` and `GET /api/version` (the website's own deploy) also answer `minVersion`: `HANNAH_MIN_APP_VERSION` when set, otherwise the newest version, so by default every release is required. A version older than `minVersion` shows a full-screen **Update required** dialog that can't be closed: desktop downloads the update with progress, then **Restart and update** (or **Download the installer** if the updater fails); Android opens the new APK and iOS the store link; the website reloads into the new deploy once per click and says "Still updating" if the new version hasn't arrived yet. A failed check (offline, no release, GitHub unreachable), a development build or an unknown version never blocks.
 
 ### CI and releases
 

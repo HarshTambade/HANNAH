@@ -101,20 +101,59 @@ function tellPage(event: string, detail: unknown) {
   }
 }
 
+/** Is version a newer than b? Numeric parts (1.10.0 > 1.9.3); a pre-release sorts before its release. */
+function isNewerVersion(a: string, b: string): boolean {
+  const parse = (value: string) => {
+    const [core, pre = ""] = String(value).trim().replace(/^v/i, "").split("-", 2);
+    return { parts: core.split(".").map((part) => Number.parseInt(part, 10) || 0), pre };
+  };
+  const left = parse(a);
+  const right = parse(b);
+  for (let index = 0; index < Math.max(left.parts.length, right.parts.length); index += 1) {
+    const diff = (left.parts[index] ?? 0) - (right.parts[index] ?? 0);
+    if (diff) return diff > 0;
+  }
+  if (left.pre === right.pre) return false;
+  if (!left.pre) return true;
+  if (!right.pre) return false;
+  return left.pre > right.pre;
+}
+
+/** Where the updater is, for the page's forced-update screen (window event "hannah:update-state"). */
+type UpdateState = { state: "idle" | "checking" | "up-to-date" | "available" | "downloading" | "downloaded" | "error"; version?: string; percent?: number; error?: string };
+let updateState: UpdateState = { state: "idle" };
+function setUpdateState(next: UpdateState) {
+  updateState = next;
+  tellPage("hannah:update-state", updateState);
+}
+
+autoUpdater.on("checking-for-update", () => {
+  if (updateState.state !== "downloading" && updateState.state !== "downloaded") setUpdateState({ state: "checking" });
+});
 autoUpdater.on("update-available", (info) => {
   lastUpdateCheck = { at: Date.now(), outcome: "available", version: info.version };
+  // autoDownload: the download starts right away.
+  setUpdateState({ state: "downloading", version: info.version, percent: 0 });
 });
 autoUpdater.on("update-not-available", () => {
   lastUpdateCheck = { at: Date.now(), outcome: "up-to-date" };
+  setUpdateState({ state: "up-to-date" });
+});
+autoUpdater.on("download-progress", (progress) => {
+  const percent = Math.max(0, Math.min(100, Math.round(Number(progress?.percent) || 0)));
+  setUpdateState({ state: "downloading", version: updateState.version, percent });
 });
 let downloadedVersion: string | null = null;
 autoUpdater.on("update-downloaded", (info) => {
   downloadedVersion = info.version;
   lastUpdateCheck = { at: Date.now(), outcome: "downloaded", version: info.version };
+  setUpdateState({ state: "downloaded", version: info.version, percent: 100 });
   tellPage("hannah:update-available", { version: info.version, channel: updateSettings.channel, releaseNotesUrl: `${REPOSITORY}/releases/tag/v${info.version}` });
 });
 autoUpdater.on("error", (error) => {
   lastUpdateCheck = { at: Date.now(), outcome: `failed: ${error?.message ?? "unknown error"}` };
+  // A downloaded update still installs; otherwise the page offers the installer instead.
+  if (!downloadedVersion) setUpdateState({ state: "error", version: updateState.version, error: error?.message ?? "unknown error" });
 });
 
 async function checkForUpdates(): Promise<{ available: boolean; version?: string; outcome: string }> {
@@ -122,13 +161,28 @@ async function checkForUpdates(): Promise<{ available: boolean; version?: string
   try {
     const result = await autoUpdater.checkForUpdates();
     const latest = result?.updateInfo?.version;
-    const available = Boolean(latest && latest !== app.getVersion());
+    const available = Boolean(latest && isNewerVersion(latest, app.getVersion()));
     lastUpdateCheck = { at: Date.now(), outcome: available ? "available" : "up-to-date", ...(latest ? { version: latest } : {}) };
     return { available, outcome: lastUpdateCheck.outcome, ...(latest ? { version: latest } : {}) };
   } catch (error) {
     lastUpdateCheck = { at: Date.now(), outcome: `failed: ${error instanceof Error ? error.message : String(error)}` };
     return { available: false, outcome: lastUpdateCheck.outcome };
   }
+}
+
+/** "Update now" on the forced-update screen: find the update and download it (progress arrives as "hannah:update-state"). */
+async function downloadUpdate(): Promise<UpdateState> {
+  if (!app.isPackaged) return { state: "error", error: "This is a development build; updates work in the installed app." };
+  if (downloadedVersion || updateState.state === "downloading") return updateState;
+  const result = await checkForUpdates();
+  if (result.outcome.startsWith("failed")) setUpdateState({ state: "error", error: result.outcome.replace(/^failed: /, "") });
+  else if (!result.available) setUpdateState({ state: "up-to-date" });
+  else {
+    // The updater's events may have moved on during the check (TypeScript can't see that).
+    const now = updateState.state as UpdateState["state"];
+    if (now !== "downloading" && now !== "downloaded") setUpdateState({ state: "downloading", version: result.version, percent: 0 });
+  }
+  return updateState;
 }
 
 /** Restart into the downloaded update now instead of at the next quit. */
@@ -580,9 +634,11 @@ function desktopInfo() {
     version: app.getVersion(),
     packaged: app.isPackaged,
     platform: process.platform,
+    arch: process.arch,
     channel: updateSettings.channel,
     prerelease: autoUpdater.allowPrerelease,
     lastUpdateCheck,
+    updateState,
     updateHistory: readJson<UpdateHistoryEntry[]>("update-history.json", []),
     shortcut: { accelerator: TALK_SHORTCUT, registered: globalShortcut.isRegistered(TALK_SHORTCUT) },
     tray: tray !== null,
@@ -598,6 +654,7 @@ function desktopInfo() {
   desktopInfo,
   setUpdateChannel: (channel: unknown) => { applyUpdateChannel(channel === "beta" ? "beta" : "stable"); return desktopInfo(); },
   checkForUpdates,
+  downloadUpdate,
   installUpdate,
   openDeepLink,
   setScreenIndicator,

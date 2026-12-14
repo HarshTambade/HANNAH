@@ -10,6 +10,7 @@ import { initAnalytics } from "./services/analytics";
 import PwaUpdatePrompt from "./components/PwaUpdatePrompt";
 import DesktopUpdateToast from "./components/DesktopUpdateToast";
 import MobileUpdateNotice from "./components/MobileUpdateNotice";
+import ForcedUpdateGate from "./components/ForcedUpdateGate";
 import CrashScreen from "./components/CrashScreen";
 import { isNativeShell, removeServiceWorkers } from "./services/appShell";
 
@@ -36,6 +37,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <DesktopUpdateToast />
         <MobileUpdateNotice />
       </AgeGateGuard>
+      {/* Outside the age gate and above it: a version too old to run asks for the update first. */}
+      <ForcedUpdateGate />
     </Sentry.ErrorBoundary>
   </React.StrictMode>,
 );

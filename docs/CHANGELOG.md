@@ -6,6 +6,7 @@ All notable changes to HANNAH. Versions follow [Semantic Versioning](https://sem
 
 ### Added
 
+- **Required updates.** An app older than the minimum supported version shows a full-screen **Update required** dialog it can't close until it updates: desktop downloads with progress and restarts into the update (or offers the installer when the updater fails), Android and iOS open the download or store link, the website reloads into the new deploy. The minimum is `HANNAH_MIN_APP_VERSION`, or the newest release when unset. `GET /download/:package/latest` now includes `minVersion`, and the new public `GET /api/version` gives the website's. Failed checks and development builds never block. The desktop updater's own check now compares versions instead of treating any different version as newer.
 - **Permission modes and session autopilot for the desktop tools.**
   - **Modes:** **Settings → Desktop access → Permissions** offers **Ask every time** (as before) or **Ask for risky only**, where reading, looking at the screen and browsing don't ask.
   - **Rules:** always-allow rules for an exact command, a command prefix such as `npm test*`, or writing files, each scoped to one shared folder, and **Always allow this tool** for one MCP tool.

@@ -137,6 +137,8 @@ export interface HannahDesktopPlugin {
   desktopInfo(): Promise<DesktopInfo>;
   setUpdateChannel(options: { channel: UpdateChannel }): Promise<DesktopInfo>;
   checkForUpdates(): Promise<{ available: boolean; version?: string; outcome: string }>;
+  /** Find and download an update now (the forced-update screen); progress arrives as the window event "hannah:update-state". */
+  downloadUpdate(): Promise<DesktopUpdateState>;
   /** Restart into a downloaded update now (otherwise it installs at the next quit). */
   installUpdate(): Promise<{ installing: boolean; outcome: string }>;
 }
@@ -207,14 +209,19 @@ export type McpServerInput =
 export type McpCallResult = { server: string; tool: string; decision: string; isError: boolean; text: string; truncated: boolean };
 
 export type UpdateChannel = "stable" | "beta";
+/** The desktop updater's progress (electron-main.ts), also sent as the window event "hannah:update-state". */
+export type DesktopUpdateState = { state: "idle" | "checking" | "up-to-date" | "available" | "downloading" | "downloaded" | "error"; version?: string; percent?: number; error?: string };
 export type DesktopInfo = {
   version: string;
   packaged: boolean;
   platform: string;
+  /** process.arch: "arm64" or "x64" picks the macOS download. */
+  arch?: string;
   channel: UpdateChannel;
   /** The updater accepts pre-releases (the beta channel). */
   prerelease: boolean;
   lastUpdateCheck: { at: number; outcome: string; version?: string } | null;
+  updateState?: DesktopUpdateState;
   updateHistory: Array<{ version: string; at: number }>;
   shortcut: { accelerator: string; registered: boolean };
   tray: boolean;
