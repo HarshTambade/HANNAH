@@ -1,30 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import IntegrationsPage from "./components/IntegrationsPage";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import LandingPage from "./components/LandingPage";
-import MarketplacePage from "./components/MarketplacePage";
-import ModelsPage from "./components/ModelsPage";
-import AgentsPage from "./components/AgentsPage";
-import WorkforcePage from "./components/WorkforcePage";
-import ComputerCenterPage from "./components/ComputerCenterPage";
-import RoutineCenterPage from "./components/RoutineCenterPage";
-import SkillLibraryPage from "./components/SkillLibraryPage";
-import VaultPage from "./components/VaultPage";
-import TeamCenterPage from "./components/TeamCenterPage";
-import ArtifactLibraryPage from "./components/ArtifactLibraryPage";
-import AgentActivityPage from "./components/AgentActivityPage";
-import AutomationsScreen from "./components/AutomationsScreen";
-import AgentAccountabilityDashboard from "./components/AgentAccountabilityDashboard";
 import ChatUI from "./components/ChatUI";
 import AvatarScene, { type AvatarActivity, type AvatarMotion } from "./components/AvatarScene";
 import AppShell, { type AppSection } from "./components/AppShell";
-import Dashboard from "./components/Dashboard";
-import SettingsPage from "./components/SettingsPage";
-import OperatorPage from "./components/OperatorPage";
-import RoboticsPage from "./components/RoboticsPage";
-import EmailSecurityPage from "./components/EmailSecurityPage";
-import RobotOSPage from "./components/RobotOSPage";
-import DevicesPage from "./components/DevicesPage";
-import SystemPage from "./components/SystemPage";
 import { Robotics } from "./services/Robotics";
 import { Devices } from "./services/Devices";
 import { REMINDER_FIRED_EVENT, startReminderScheduler, type Reminder } from "./services/ReminderService";
@@ -45,13 +23,10 @@ import { installConnectorTools } from "./services/Connectors";
 import { installUserMcpTools } from "./services/UserMcp";
 import { startLocalChannelLoop } from "./services/LocalChannels";
 import type { Emotion, InferenceMode } from "./types";
-import NotFoundPage from "./components/NotFoundPage";
 import { legacyHashRedirect, pathForScreen, ROUTE_TITLES, screenForLocation, type AppScreen, type Screen } from "./routes";
 import AppWelcome from "./components/AppWelcome";
 import { MarketplaceService } from "./services/MarketplaceService";
 import { IS_WEBSITE } from "./config/site";
-import CompanionWindow from "./components/CompanionWindow";
-import { CompanionSettingsSection } from "./components/CompanionSettings";
 import { signalsFromActivity, useCompanionState, useLastInteraction, usePageHidden, useReportedSignals } from "./services/avatar/companionState";
 import { useShareCompanionSignals } from "./services/companionWindow";
 import { HannahOSFirstRun, type CharacterChoice } from "./components/firstrun";
@@ -59,6 +34,48 @@ import { hideCompanion, showCompanion } from "./services/avatar/companionPrefs";
 import { threeDAvailableHere } from "./services/avatar/gpuSupport";
 import { ApprovalCenter } from "./services/ApprovalCenter";
 import { reportCompanionSignals } from "./services/avatar/companionState";
+import { applyPerformanceTier } from "./services/performanceMode";
+
+// The performance tier (services/performanceMode) goes on <html data-perf> before the first render,
+// so a low-end device never paints the expensive glass effects.
+applyPerformanceTier();
+
+// Screens other than the landing page, the apps' welcome and chat load when first opened,
+// so startup parses only the code the first screen needs.
+const IntegrationsPage = lazy(() => import("./components/IntegrationsPage"));
+const MarketplacePage = lazy(() => import("./components/MarketplacePage"));
+const ModelsPage = lazy(() => import("./components/ModelsPage"));
+const AgentsPage = lazy(() => import("./components/AgentsPage"));
+const WorkforcePage = lazy(() => import("./components/WorkforcePage"));
+const ComputerCenterPage = lazy(() => import("./components/ComputerCenterPage"));
+const RoutineCenterPage = lazy(() => import("./components/RoutineCenterPage"));
+const SkillLibraryPage = lazy(() => import("./components/SkillLibraryPage"));
+const VaultPage = lazy(() => import("./components/VaultPage"));
+const TeamCenterPage = lazy(() => import("./components/TeamCenterPage"));
+const ArtifactLibraryPage = lazy(() => import("./components/ArtifactLibraryPage"));
+const AgentActivityPage = lazy(() => import("./components/AgentActivityPage"));
+const AutomationsScreen = lazy(() => import("./components/AutomationsScreen"));
+const AgentAccountabilityDashboard = lazy(() => import("./components/AgentAccountabilityDashboard"));
+const Dashboard = lazy(() => import("./components/Dashboard"));
+const SettingsPage = lazy(() => import("./components/SettingsPage"));
+const OperatorPage = lazy(() => import("./components/OperatorPage"));
+const RoboticsPage = lazy(() => import("./components/RoboticsPage"));
+const EmailSecurityPage = lazy(() => import("./components/EmailSecurityPage"));
+const RobotOSPage = lazy(() => import("./components/RobotOSPage"));
+const DevicesPage = lazy(() => import("./components/DevicesPage"));
+const SystemPage = lazy(() => import("./components/SystemPage"));
+const CompanionWindow = lazy(() => import("./components/CompanionWindow"));
+const NotFoundPage = lazy(() => import("./components/NotFoundPage"));
+const CompanionSettingsSection = lazy(() => import("./components/CompanionSettings").then((module) => ({ default: module.CompanionSettingsSection })));
+
+/** Shown for the moment a screen's code takes to arrive (usually instant once cached). */
+function ScreenLoading() {
+  return <div className="min-h-[40vh]" role="status" aria-busy="true"><span className="sr-only">Loading…</span></div>;
+}
+
+function Lazy({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<ScreenLoading />}>{children}</Suspense>;
+}
 
 const appSections = new Set<Screen>(["conversation", "companion", "agents", "models", "accountability", "automations", "actions", "robotics", "robot-os", "devices", "settings", "workforce", "computers", "routines", "skills", "vault", "teams", "artifacts", "activity", "email-security"]);
 const base = import.meta.env.BASE_URL;
@@ -70,7 +87,7 @@ function currentScreen(): Screen {
 export default function App() {
   // The companion window is a page of its own: none of the app's background work (reminders, sync, wake word) runs in it.
   const [companionOnly] = useState(() => screenForLocation(window.location, base) === "companion-window");
-  if (companionOnly) return <CompanionWindow />;
+  if (companionOnly) return <Lazy><CompanionWindow /></Lazy>;
   return (
     <>
       <MainApp />
@@ -259,11 +276,11 @@ function MainApp() {
     navigate(target);
   };
 
-  if (screen === "integrations") return <IntegrationsPage onBack={() => navigate(returnScreen === "integrations" ? "landing" : returnScreen)} />;
-  if (screen === "marketplace") return <MarketplacePage onBack={() => navigate(returnScreen === "marketplace" ? "landing" : returnScreen)} onOpenChat={() => navigate("conversation")} />;
+  if (screen === "integrations") return <Lazy><IntegrationsPage onBack={() => navigate(returnScreen === "integrations" ? "landing" : returnScreen)} /></Lazy>;
+  if (screen === "marketplace") return <Lazy><MarketplacePage onBack={() => navigate(returnScreen === "marketplace" ? "landing" : returnScreen)} onOpenChat={() => navigate("conversation")} /></Lazy>;
 
-  if (screen === "companion-window") return <CompanionWindow />;
-  if (screen === "not-found") return <NotFoundPage onHome={() => navigate("landing")} onChat={() => navigate("conversation")} />;
+  if (screen === "companion-window") return <Lazy><CompanionWindow /></Lazy>;
+  if (screen === "not-found") return <Lazy><NotFoundPage onHome={() => navigate("landing")} onChat={() => navigate("conversation")} /></Lazy>;
 
   if (screen === "landing" && !IS_WEBSITE) {
     // The apps start on their own welcome screen, not the website's landing page.
@@ -336,7 +353,9 @@ function MainApp() {
   if (screen === "accountability") {
     return (
       <AppShell {...shellProps}>
-        <div className="mx-auto max-w-6xl px-3 pb-12 pt-5 sm:px-6 sm:pt-8"><AgentAccountabilityDashboard /></div>
+        <Lazy>
+          <div className="mx-auto max-w-6xl px-3 pb-12 pt-5 sm:px-6 sm:pt-8"><AgentAccountabilityDashboard /></div>
+        </Lazy>
       </AppShell>
     );
   }
@@ -344,7 +363,9 @@ function MainApp() {
   if (screen === "agents") {
     return (
       <AppShell {...shellProps}>
-        <AgentsPage />
+        <Lazy>
+          <AgentsPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -352,7 +373,9 @@ function MainApp() {
   if (screen === "workforce") {
     return (
       <AppShell {...shellProps}>
-        <WorkforcePage />
+        <Lazy>
+          <WorkforcePage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -360,7 +383,9 @@ function MainApp() {
   if (screen === "computers") {
     return (
       <AppShell {...shellProps}>
-        <ComputerCenterPage />
+        <Lazy>
+          <ComputerCenterPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -368,7 +393,9 @@ function MainApp() {
   if (screen === "routines") {
     return (
       <AppShell {...shellProps}>
-        <RoutineCenterPage />
+        <Lazy>
+          <RoutineCenterPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -376,7 +403,9 @@ function MainApp() {
   if (screen === "skills") {
     return (
       <AppShell {...shellProps}>
-        <SkillLibraryPage />
+        <Lazy>
+          <SkillLibraryPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -384,7 +413,9 @@ function MainApp() {
   if (screen === "vault") {
     return (
       <AppShell {...shellProps}>
-        <VaultPage />
+        <Lazy>
+          <VaultPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -392,7 +423,9 @@ function MainApp() {
   if (screen === "teams") {
     return (
       <AppShell {...shellProps}>
-        <TeamCenterPage />
+        <Lazy>
+          <TeamCenterPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -400,7 +433,9 @@ function MainApp() {
   if (screen === "artifacts") {
     return (
       <AppShell {...shellProps}>
-        <ArtifactLibraryPage />
+        <Lazy>
+          <ArtifactLibraryPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -408,7 +443,9 @@ function MainApp() {
   if (screen === "activity") {
     return (
       <AppShell {...shellProps}>
-        <AgentActivityPage />
+        <Lazy>
+          <AgentActivityPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -416,7 +453,9 @@ function MainApp() {
   if (screen === "models") {
     return (
       <AppShell {...shellProps}>
-        <ModelsPage onOpenChat={() => navigate("conversation")} />
+        <Lazy>
+          <ModelsPage onOpenChat={() => navigate("conversation")} />
+        </Lazy>
       </AppShell>
     );
   }
@@ -424,7 +463,9 @@ function MainApp() {
   if (screen === "automations") {
     return (
       <AppShell {...shellProps}>
-        <AutomationsScreen />
+        <Lazy>
+          <AutomationsScreen />
+        </Lazy>
       </AppShell>
     );
   }
@@ -432,7 +473,9 @@ function MainApp() {
   if (screen === "actions") {
     return (
       <AppShell {...shellProps}>
-        <OperatorPage />
+        <Lazy>
+          <OperatorPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -440,7 +483,9 @@ function MainApp() {
   if (screen === "email-security") {
     return (
       <AppShell {...shellProps}>
-        <EmailSecurityPage />
+        <Lazy>
+          <EmailSecurityPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -448,7 +493,9 @@ function MainApp() {
   if (screen === "robotics") {
     return (
       <AppShell {...shellProps}>
-        <RoboticsPage />
+        <Lazy>
+          <RoboticsPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -456,7 +503,9 @@ function MainApp() {
   if (screen === "robot-os") {
     return (
       <AppShell {...shellProps}>
-        <RobotOSPage />
+        <Lazy>
+          <RobotOSPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -464,7 +513,9 @@ function MainApp() {
   if (screen === "devices") {
     return (
       <AppShell {...shellProps}>
-        <DevicesPage />
+        <Lazy>
+          <DevicesPage />
+        </Lazy>
       </AppShell>
     );
   }
@@ -472,7 +523,9 @@ function MainApp() {
   if (screen === "system") {
     return (
       <AppShell {...shellProps}>
-        <SystemPage onOpenRobots={() => navigate("robotics")} />
+        <Lazy>
+          <SystemPage onOpenRobots={() => navigate("robotics")} />
+        </Lazy>
       </AppShell>
     );
   }
@@ -480,22 +533,26 @@ function MainApp() {
   if (screen === "settings") {
     return (
       <AppShell {...shellProps}>
-        <SettingsPage onDisconnect={disconnect} onGroqKeyChange={setGroqApiKey} />
-        <CompanionSettingsSection />
+        <Lazy>
+          <SettingsPage onDisconnect={disconnect} onGroqKeyChange={setGroqApiKey} />
+          <CompanionSettingsSection />
+        </Lazy>
       </AppShell>
     );
   }
 
   return (
     <AppShell {...shellProps}>
-      <Dashboard
-        onOpenChat={() => navigate("conversation")}
-        onOpenMemory={() => navigate("accountability")}
-        onOpenAutomations={() => navigate("automations")}
-        onOpenMarketplace={() => openSecondary("marketplace")}
-        onOpenIntegrations={() => openSecondary("integrations")}
-        onOpenSettings={() => navigate("settings")}
-      />
+      <Lazy>
+        <Dashboard
+          onOpenChat={() => navigate("conversation")}
+          onOpenMemory={() => navigate("accountability")}
+          onOpenAutomations={() => navigate("automations")}
+          onOpenMarketplace={() => openSecondary("marketplace")}
+          onOpenIntegrations={() => openSecondary("integrations")}
+          onOpenSettings={() => navigate("settings")}
+        />
+      </Lazy>
     </AppShell>
   );
 }

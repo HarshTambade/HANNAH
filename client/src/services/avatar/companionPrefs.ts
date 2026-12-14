@@ -149,3 +149,31 @@ export function hideCompanion(store: StorageLike | null = storage()) {
 export function showCompanion(threeDAvailable: boolean, store: StorageLike | null = storage()) {
   return saveCompanionPrefs({ display: displayToShow(threeDAvailable, store) }, store);
 }
+
+// ---------- an explicit 3D choice (lite mode) ----------
+
+/**
+ * "1" once the user picked the 3D character in Settings → Companion. Lite mode
+ * (services/performanceMode) shows the 2D portrait by default; this choice
+ * overrides that default. Picking 2D or hidden clears it.
+ */
+export const COMPANION_3D_CHOSEN_KEY = "hannah.companion.chose3d";
+let session3dChosen: boolean | null = null;
+
+export function threeDChosenExplicitly(store: StorageLike | null = storage()): boolean {
+  if (session3dChosen !== null) return session3dChosen;
+  try { return store?.getItem(COMPANION_3D_CHOSEN_KEY) === "1"; } catch { return false; }
+}
+
+/** Remember (or forget) an explicit display choice made in Settings; call before saveCompanionPrefs. */
+export function rememberDisplayChoice(display: CompanionDisplay, store: StorageLike | null = storage()) {
+  const chose3d = display === "3d";
+  try {
+    if (store) {
+      store.setItem(COMPANION_3D_CHOSEN_KEY, chose3d ? "1" : "0");
+      session3dChosen = null;
+      return;
+    }
+  } catch { /* kept for this page below */ }
+  session3dChosen = chose3d;
+}

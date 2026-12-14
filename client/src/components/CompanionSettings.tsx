@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
-import { hideCompanion, saveCompanionPrefs, showCompanion, useCompanionPrefs, type CompanionDisplay, type CompanionMotion } from "../services/avatar/companionPrefs";
+import { hideCompanion, rememberDisplayChoice, saveCompanionPrefs, showCompanion, threeDChosenExplicitly, useCompanionPrefs, type CompanionDisplay, type CompanionMotion } from "../services/avatar/companionPrefs";
+import { useLiteMode } from "../services/performanceMode";
+import PerformanceSettings from "./PerformanceSettings";
 import { cachedGpuProbe, decideCompanionMode, FALLBACK_REASON_TEXT } from "../services/avatar/gpuSupport";
 
 /**
@@ -22,6 +24,10 @@ const MOTION_OPTIONS: Array<{ value: CompanionMotion; label: string }> = [
 
 export default function CompanionSettings() {
   const prefs = useCompanionPrefs();
+  const lite = useLiteMode();
+  // Lite mode shows the 2D portrait unless 3D was picked here; the choices show what is really in effect.
+  const liteDefault2d = lite && prefs.display === "3d" && !threeDChosenExplicitly();
+  const shownDisplay: CompanionDisplay = liteDefault2d ? "2d" : prefs.display;
   const [unsaved, setUnsaved] = useState(false);
   const probe = useMemo(() => cachedGpuProbe(), []);
   // Whether 3D could run here at all, whatever the user picked.
@@ -30,6 +36,7 @@ export default function CompanionSettings() {
   const unavailableBecause = capability.reasons.map((reason) => FALLBACK_REASON_TEXT[reason]).join("; ");
 
   const save = (change: Parameters<typeof saveCompanionPrefs>[0]) => {
+    if (change.display) rememberDisplayChoice(change.display);
     // Hiding goes through hideCompanion so "Show HANNAH" brings back the display she had.
     const { stored } = change.display === "hidden" ? hideCompanion() : saveCompanionPrefs(change);
     setUnsaved(!stored);
@@ -51,12 +58,12 @@ export default function CompanionSettings() {
         {DISPLAY_OPTIONS.map((option) => {
           const disabled = option.value === "3d" && !threeDAvailable;
           return (
-            <label key={option.value} className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${prefs.display === option.value ? "border-sky-500 bg-sky-50" : "border-slate-200 bg-white"} ${disabled ? "opacity-60" : "cursor-pointer"}`}>
+            <label key={option.value} className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-sm ${shownDisplay === option.value ? "border-sky-500 bg-sky-50" : "border-slate-200 bg-white"} ${disabled ? "opacity-60" : "cursor-pointer"}`}>
               <input
                 type="radio"
                 name="companion-display"
                 value={option.value}
-                checked={prefs.display === option.value}
+                checked={shownDisplay === option.value}
                 disabled={disabled}
                 onChange={() => save({ display: option.value })}
                 className="mt-0.5"
@@ -64,7 +71,9 @@ export default function CompanionSettings() {
               <span>
                 <span className="block font-medium text-ink">{option.label}</span>
                 <span className="block text-xs text-slate-500">
-                  {disabled ? `Unavailable: ${unavailableBecause}. The 2D portrait is shown instead.` : option.hint}
+                  {disabled
+                    ? `Unavailable: ${unavailableBecause}. The 2D portrait is shown instead.`
+                    : option.value === "2d" && liteDefault2d ? `${option.hint} Lite mode's default here.` : option.hint}
                 </span>
               </span>
             </label>
@@ -112,7 +121,8 @@ export default function CompanionSettings() {
 }
 
 /**
- * Settings → Companion: display (3D, 2D, hidden) and motion. Shown under the
+ * Settings → Companion: display (3D, 2D, hidden) and motion, with the
+ * Performance (Auto / Lite / Full) choice beside it. Shown under the
  * settings page until the settings screen gets its own Companion Character
  * section (it then moves there).
  */
@@ -122,6 +132,11 @@ export function CompanionSettingsSection() {
       <section className="deck-frame" aria-label="Companion character" id="companion-settings">
         <div className="deck-card tone-plain">
           <CompanionSettings />
+        </div>
+      </section>
+      <section className="deck-frame mt-4" aria-label="Performance" id="performance-settings">
+        <div className="deck-card tone-plain">
+          <PerformanceSettings />
         </div>
       </section>
     </div>

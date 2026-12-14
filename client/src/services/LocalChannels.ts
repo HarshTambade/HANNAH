@@ -7,6 +7,7 @@
 import { apiFetch, apiUrl } from "./api";
 import { desktopFilesAvailable, hannahDesktop, type LocalMessage } from "./DesktopFiles";
 import { routingRequest } from "./ModelRouting";
+import { liteModeActive } from "./performanceMode";
 
 const POLL_MS = 5_000;
 const HISTORY_TURNS = 8;
@@ -39,6 +40,14 @@ export async function replyTo(message: LocalMessage, ask: Ask = defaultAsk) {
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 
+/** Lite mode checks this much less often while HANNAH's window is hidden (replies still go out, just later). */
+export const HIDDEN_LITE_SLOWDOWN = 4;
+
+/** The wait before the next check: `every`, or longer in lite mode while the window is hidden. Exported for tests. */
+export function nextCheckDelay(every: number, { lite = liteModeActive(), hidden = typeof document !== "undefined" && document.visibilityState === "hidden" } = {}) {
+  return lite && hidden ? every * HIDDEN_LITE_SLOWDOWN : every;
+}
+
 /** Start checking for messages (desktop app only). Returns a function that stops it. */
 export function startLocalChannelLoop({ ask = defaultAsk, every = POLL_MS } = {}) {
   if (!desktopFilesAvailable() || timer) return () => undefined;
@@ -61,7 +70,7 @@ export function startLocalChannelLoop({ ask = defaultAsk, every = POLL_MS } = {}
       // The desktop app reports problems in Chat apps (lastError); try again next time.
     } finally {
       running = false;
-      if (!stopped) timer = setTimeout(() => void tick(), every);
+      if (!stopped) timer = setTimeout(() => void tick(), nextCheckDelay(every));
     }
   };
   timer = setTimeout(() => void tick(), every);

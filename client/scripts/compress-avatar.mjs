@@ -19,6 +19,9 @@ const result = spawnSync(process.execPath, [npmCli, "exec", "--yes", "--package=
 });
 if (result.status !== 0) throw new Error("glTF Transform failed to compress avatar.glb with Draco.");
 
+// Only the decoder the app loads (DRACOLoader with the draco/ path): the WebAssembly build and
+// its plain-JS fallback. The encoders and the gltf/ duplicate set are never used at runtime.
+const DECODER_FILES = ["draco_decoder.js", "draco_decoder.wasm", "draco_wasm_wrapper.js"];
 mkdirSync(decoderTarget, { recursive: true });
-cpSync(decoderSource, decoderTarget, { recursive: true });
+for (const file of DECODER_FILES) cpSync(join(decoderSource, file), join(decoderTarget, file));
 console.log(`Created ${compressedPath} and copied the local Draco decoder to ${decoderTarget}.`);

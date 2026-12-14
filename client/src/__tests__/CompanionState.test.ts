@@ -341,10 +341,14 @@ describe("companion settings", () => {
 
 describe("companion scene module", () => {
   it("probes the GPU and preloads the model only when a scene mounts, not on import", () => {
-    const source = readFileSync(resolve(__dirname, "../components/AvatarScene.tsx"), "utf8");
-    const topLevel = source.split("\n").filter((line) => /^(if|useGLTF|cachedGpuProbe|const \w+ = cachedGpuProbe)/.test(line));
-    expect(topLevel).toEqual([]);
-    expect(source).toMatch(/useEffect\(\(\) => \{ preloadAvatarModel\(\); \}, \[\]\)/);
+    // The page-level module (AvatarScene) and the three.js stage it loads on demand (Avatar3DStage).
+    for (const file of ["../components/AvatarScene.tsx", "../components/Avatar3DStage.tsx"]) {
+      const source = readFileSync(resolve(__dirname, file), "utf8");
+      const topLevel = source.split("\n").filter((line) => /^(if|useGLTF|cachedGpuProbe|const \w+ = cachedGpuProbe)/.test(line));
+      expect(topLevel).toEqual([]);
+    }
+    const stage = readFileSync(resolve(__dirname, "../components/Avatar3DStage.tsx"), "utf8");
+    expect(stage).toMatch(/useEffect\(\(\) => \{ preloadAvatarModel\(\); \}, \[\]\)/);
   });
 });
 
