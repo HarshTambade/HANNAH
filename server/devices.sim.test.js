@@ -282,7 +282,8 @@ test("a hub enrolls once, shows the same fingerprint on both sides, and says wha
   assert.deepEqual(view.adapters, ["ble", "http", "matter", "modbus-rtu", "modbus-tcp", "mqtt", "opcua", "zigbee", "zwave"]);
   assert.ok(view.adapterDetails.every((adapter) => adapter.tested && adapter.notSupported && adapter.security));
   const identity = JSON.parse(fs.readFileSync(path.join(stateDir, "identity.json"), "utf8"));
-  assert.equal(fs.statSync(path.join(stateDir, "identity.json")).mode & 0o077, 0, "the hub's key file is readable only by its user");
+  // Unix permission bits; Windows reports 0o666 whatever the file's ACL says.
+  if (process.platform !== "win32") assert.equal(fs.statSync(path.join(stateDir, "identity.json")).mode & 0o077, 0, "the hub's key file is readable only by its user");
   // The secret is not in the registry's answers, and a second use of the code is refused.
   assert.ok(!JSON.stringify((await call("GET", "/devices/overview")).body).includes(identity.secret));
   const again = await fetch(`${base}/api/hubs/enroll`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: "AAAA-BBBB", descriptor: { protocol: "hannah-hub/1" } }) });

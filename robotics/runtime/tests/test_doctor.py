@@ -51,6 +51,7 @@ class Doctor(unittest.TestCase):
         self.assertNotIn("server", by_id, "there is no server to check yet")
         self.assertIn("1 problem to fix", report(found))
 
+    @unittest.skipIf(os.name == "nt", "mode bits are POSIX only: on Windows os.chmod can't make a file readable by others and doctor doesn't read modes")
     def test_a_secret_other_users_can_read_is_a_problem_with_its_fix(self):
         self.enrol(mode=0o644)
         by_id, _ = self.run_checks()

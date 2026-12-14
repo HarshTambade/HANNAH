@@ -90,7 +90,8 @@ test("every .p7s verifies with OpenSSL against the permissions CA, and a changed
       const result = verify(file);
       assert.equal(result.status, 0, `${file}: ${result.stderr}`);
       const original = file.endsWith("governance.p7s") ? keystore.files["enclaves/governance.xml"] : keystore.files[file.replace(/permissions\.p7s$/, "permissions.xml")];
-      assert.equal(fs.readFileSync(path.join(dir, "out.txt"), "utf8").replace(/\r\n/g, "\n"), original, `${file} carries the document exactly`);
+      // S/MIME text is CRLF; OpenSSL on Windows writes it in text mode as \r\r\n, so drop every \r before a newline.
+      assert.equal(fs.readFileSync(path.join(dir, "out.txt"), "utf8").replace(/\r+\n/g, "\n"), original, `${file} carries the document exactly`);
     }
     const tampered = keystore.files["enclaves/hannah/drivers/lidar/permissions.p7s"].replace("<topic>rt/scan</topic>", "<topic>rt/cmd_vel</topic>");
     fs.writeFileSync(path.join(dir, "tampered.p7s"), tampered);

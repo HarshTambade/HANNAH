@@ -85,7 +85,8 @@ test("the command-line tool signs the example package and verifies it; a tampere
   const tool = path.join(__dirname, "scripts", "robot-package.js");
   const run = (...args) => execFileSync(process.execPath, [tool, ...args], { cwd: work, encoding: "utf8" });
   assert.match(run("keygen", "dev"), /Key id [0-9a-f]{16}\. Keep dev\.private\.pem off any server\./);
-  assert.equal(fs.statSync(path.join(work, "dev.private.pem")).mode & 0o777, 0o600);
+  // Windows has no Unix permission bits (Node reports 0666 there), so this holds on macOS and Linux.
+  if (process.platform !== "win32") assert.equal(fs.statSync(path.join(work, "dev.private.pem")).mode & 0o777, 0o600);
   assert.match(run("sign", folder, "dev.private.pem"), /Signed in\.eliteforums\.hannah\.home-world 0\.1\.0: 2 files/);
   const verified = JSON.parse(run("verify", folder, "dev.public.pem", "me"));
   assert.deepEqual([verified.ok, verified.signedBy, verified.review.kind, verified.review.risk], [true, "me", "simulation-environment", "low: data only"]);

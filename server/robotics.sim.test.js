@@ -155,7 +155,8 @@ test("the runtime enrolls as a simulation and keeps its secret to itself", { ski
   assert.equal(value.state.pose.source, GAZEBO ? "map localization (tf)" : "odometry");
   assert.equal(value.state.sim.kind, GAZEBO ? "gazebo-harmonic" : "hannah-kinematic");
   const credentials = path.join(stateDir, "credentials.json");
-  assert.equal(fs.statSync(credentials).mode & 0o777, 0o600);
+  // Mode bits are POSIX only: Node reports 0o666 for every writable file on Windows (the runtime restricts its ACL instead).
+  if (process.platform !== "win32") assert.equal(fs.statSync(credentials).mode & 0o777, 0o600);
   const { secret } = JSON.parse(fs.readFileSync(credentials, "utf8"));
   assert.equal(log.some((line) => JSON.stringify(line).includes(secret)), false, "the secret is never logged");
   assert.ok(log.some((line) => line.event === "running" && line.simulation === (GAZEBO ? "gazebo-harmonic" : "hannah-kinematic")));

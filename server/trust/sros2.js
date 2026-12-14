@@ -114,7 +114,8 @@ function ddsTopics(enclave) {
 const isoTime = (at) => new Date(at).toISOString().replace(/\.\d{3}Z$/, "+00:00");
 
 function governanceXml({ domainId = 0 } = {}) {
-  const template = fs.readFileSync(path.join(__dirname, "sros2-schemas", "governance.default.xml"), "utf8");
+  // LF on every system: a Windows checkout (core.autocrlf) has this file as CRLF, which would change the signed bytes.
+  const template = fs.readFileSync(path.join(__dirname, "sros2-schemas", "governance.default.xml"), "utf8").replace(/\r\n/g, "\n");
   return template.replace(/<id>0<\/id>/g, `<id>${Number(domainId)}</id>`);
 }
 

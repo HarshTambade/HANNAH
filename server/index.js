@@ -1,4 +1,6 @@
-require("dotenv").config();
+// Under `node --test` (NODE_TEST_CONTEXT is set) the tests set what they need; a
+// developer's own .env (an Ollama URL, provider keys) would change their results.
+if (!process.env.NODE_TEST_CONTEXT) require("dotenv").config();
 
 // Initialize error tracking before Express is imported so its instrumentation
 // can wrap the framework. With no SENTRY_DSN this is a no-op.

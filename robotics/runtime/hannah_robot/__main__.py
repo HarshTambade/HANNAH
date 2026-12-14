@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import signal
+import subprocess
 import sys
 
 from . import __version__
@@ -35,6 +36,16 @@ def _state_dir(args) -> str:
 
 def _credentials_path(state_dir: str) -> str:
     return os.path.join(state_dir, "credentials.json")
+
+
+def _restrict_to_user_windows(path: str) -> None:
+    """Windows has no mode bits (os.chmod only sets read-only), so give the file an
+    ACL with this user alone: no inherited entries, full control for the current SID."""
+    found = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True)
+    sid = found.stdout.strip().rsplit(",", 1)[-1].strip().strip('"')
+    if not sid.startswith("S-"):
+        raise OSError(f"couldn't read this user's SID from whoami: {found.stdout!r}")
+    subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", f"*{sid}:F"], capture_output=True, text=True, check=True)
 
 
 def main(argv=None) -> int:
@@ -89,6 +100,11 @@ def main(argv=None) -> int:
             with os.fdopen(handle, "w", encoding="utf-8") as out:
                 json.dump({"server": server, "robotId": answer["robotId"], "secret": answer["secret"], "name": answer.get("name", "")}, out)
             os.chmod(path, 0o600)
+            if os.name == "nt":
+                try:
+                    _restrict_to_user_windows(path)
+                except (OSError, subprocess.CalledProcessError) as error:
+                    print(f"Warning: couldn't restrict {path} to this user ({error}). Check its permissions.", file=sys.stderr)
             # A new secret starts a new command sequence.
             guard_path = os.path.join(state_dir, "guard.json")
             if os.path.exists(guard_path):

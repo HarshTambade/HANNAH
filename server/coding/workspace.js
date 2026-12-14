@@ -79,10 +79,22 @@ function hookEnv() {
   return env;
 }
 
+/**
+ * On Windows npm and npx are .cmd scripts, which Node won't start without a shell,
+ * and a shell would re-parse the project's script names. Run their JavaScript entry
+ * with this server's Node instead, so the argv stays exactly as checked.
+ */
+function windowsArgv(argv) {
+  if (process.platform !== "win32" || !["npm", "npx"].includes(argv[0])) return argv;
+  const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", `${argv[0]}-cli.js`);
+  return fs.existsSync(cli) ? [process.execPath, cli, ...argv.slice(1)] : argv;
+}
+
 function run(argv, cwd, { timeoutMs = COMMAND_TIMEOUT_MS } = {}) {
   const env = { CI: "1", NODE_ENV: "test", FORCE_COLOR: "0", NO_COLOR: "1" };
   for (const name of PASS_ENV) if (process.env[name]) env[name] = process.env[name];
   const started = Date.now();
+  argv = windowsArgv(argv);
   return new Promise((resolve) => {
     execFile(argv[0], argv.slice(1), { cwd, env, timeout: timeoutMs, maxBuffer: OUTPUT_LIMIT, windowsHide: true, shell: false }, (error, stdout, stderr) => {
       const tail = (text) => { const value = String(text || "").replace(/\u001b\[[0-9;]*m/g, ""); return value.length > 12_000 ? `… (${value.length - 12_000} earlier characters not shown)\n${value.slice(-12_000)}` : value; };

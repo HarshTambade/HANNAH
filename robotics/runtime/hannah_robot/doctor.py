@@ -77,9 +77,15 @@ def checks(profile_path: str, state_dir: str, allow_insecure: bool = False, fetc
 
     credentials = None
     path = os.path.join(state_dir, "credentials.json")
+    # Windows has no mode bits: os.stat always reports 777/666 there and access is governed by ACLs
+    # (enroll restricts the credentials file's ACL to this user), so the mode checks are POSIX only.
+    windows = os.name == "nt"
     try:
         mode = stat.S_IMODE(os.stat(state_dir).st_mode)
-        add("state-dir", None if mode & 0o077 else True, f"{state_dir}" + (f" is accessible to other users (mode {mode:o}). Run: chmod 700 {state_dir}" if mode & 0o077 else " is private to this user"))
+        if windows:
+            add("state-dir", True, f"{state_dir} exists (Windows: access is controlled by its ACL, not checked here)")
+        else:
+            add("state-dir", None if mode & 0o077 else True, f"{state_dir}" + (f" is accessible to other users (mode {mode:o}). Run: chmod 700 {state_dir}" if mode & 0o077 else " is private to this user"))
     except OSError:
         add("state-dir", False, f"{state_dir} doesn't exist. Enroll first.")
     try:
@@ -89,7 +95,7 @@ def checks(profile_path: str, state_dir: str, allow_insecure: bool = False, fetc
         if not all(isinstance(credentials.get(key), str) and credentials.get(key) for key in ("server", "robotId", "secret")):
             credentials = None
             add("credentials", False, f"{path} is incomplete. Enroll again with a new code.")
-        elif mode & 0o077:
+        elif mode & 0o077 and not windows:
             add("credentials", False, f"{path} holds this robot's secret and is readable by other users (mode {mode:o}). Run: chmod 600 {path}")
         else:
             add("credentials", True, f"Enrolled as {credentials['robotId']}. Fingerprint {fingerprint(credentials['secret'])}: it must match the one HANNAH shows for this robot.")

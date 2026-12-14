@@ -290,7 +290,8 @@ test("the package tool builds, signs and verifies a package", () => {
     const { signature: _s, artifacts: _a, ...unsigned } = manifest();
     fs.writeFileSync(path.join(dir, "pkg", updates.MANIFEST), JSON.stringify(unsigned));
     assert.equal(run("keygen", "acme").code, 0);
-    assert.equal((fs.statSync(path.join(dir, "acme.private.pem")).mode & 0o777).toString(8), "600");
+    // Windows has no Unix permission bits (Node reports 0666 there), so this holds on macOS and Linux.
+    if (process.platform !== "win32") assert.equal((fs.statSync(path.join(dir, "acme.private.pem")).mode & 0o777).toString(8), "600");
     const signedRun = run("sign", "pkg", "acme.private.pem");
     assert.equal(signedRun.code, 0, signedRun.out);
     const written = JSON.parse(fs.readFileSync(path.join(dir, "pkg", updates.MANIFEST), "utf8"));

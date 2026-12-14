@@ -18,6 +18,7 @@
  *     their desktop happens in the desktop runtime, never on this server.
  */
 const express = require("express");
+const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
@@ -279,6 +280,26 @@ async function validateCommand(workspace, command, args, cwd = "") {
   return { name, list, readOnly: Boolean(spec?.readOnly), extended };
 }
 
+/**
+ * The terminal's PATH. Unix: the system folders, then the server's own Node.
+ * Windows has no /usr/bin: the allow-listed tools (ls, cat, find, grep…) come from
+ * Git for Windows' usr\bin, found next to git.exe, before System32 so `find` is the
+ * Unix one; entries are joined with Windows' ";" separator.
+ */
+function terminalPath() {
+  const nodeDir = path.dirname(process.execPath);
+  if (process.platform !== "win32") return `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${nodeDir}`;
+  const dirs = [];
+  for (const dir of String(process.env.PATH || "").split(path.delimiter).filter(Boolean)) {
+    if (!fs.existsSync(path.join(dir, "git.exe"))) continue;
+    const usrBin = path.resolve(dir, "..", path.basename(dir).toLowerCase() === "cmd" ? "usr/bin" : "../usr/bin");
+    if (fs.existsSync(path.join(usrBin, "ls.exe"))) { dirs.push(usrBin); break; }
+  }
+  dirs.push(nodeDir);
+  if (process.env.SystemRoot) dirs.push(path.join(process.env.SystemRoot, "System32"));
+  return dirs.join(path.delimiter);
+}
+
 async function runTerminal(workspace, { command, args, cwd, timeoutMs }) {
   const parsed = await validateCommand(workspace, command, args, cwd);
   const dir = cwd ? (await safePath(workspace, cwd)).absolute : workspace;
@@ -294,7 +315,7 @@ async function runTerminal(workspace, { command, args, cwd, timeoutMs }) {
   const launch = await sandbox.wrap({
     workspace, cwd: dir, program: parsed.name, args: parsed.list,
     // The server's own Node comes last, so the extended "node" works where Node isn't in /usr; the allow-list still decides what runs.
-    env: { PATH: `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${path.dirname(process.execPath)}`, LANG: "en_US.UTF-8", HOME: home, TMPDIR: tmp },
+    env: { PATH: terminalPath(), LANG: "en_US.UTF-8", HOME: home, TMPDIR: tmp, ...(process.platform === "win32" && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
     root: workforceRoot(), hidden: [path.resolve(__dirname, "..")],
   });
   return new Promise((resolve) => {

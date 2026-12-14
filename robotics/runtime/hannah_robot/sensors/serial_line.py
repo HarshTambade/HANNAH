@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import os
 import select
-import termios
+
+try:  # POSIX only. Without it (Windows) the runtime still loads; only a real serial line can't open.
+    import termios
+except ImportError:  # pragma: no cover
+    termios = None
 
 BAUD_RATES = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400)
 
@@ -21,6 +25,8 @@ class SerialError(Exception):
 
 class SerialLine:
     def __init__(self, path: str, baudrate: int = 9600):
+        if termios is None:
+            raise SerialError("serial sensors need a POSIX system (termios); this one doesn't have it")
         if baudrate not in BAUD_RATES or not hasattr(termios, f"B{baudrate}"):
             raise SerialError(f"unsupported baud rate {baudrate}")
         self.path = path

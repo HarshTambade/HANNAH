@@ -22,14 +22,18 @@ The standard: Modbus over Serial Line V1.02 and Modbus Application Protocol V1.1
 from __future__ import annotations
 
 import errno
-import fcntl
 import os
 import re
 import select
 import stat
 import struct
-import termios
 import threading
+
+try:  # POSIX only. Without them (Windows) the hub still loads; only a real RS-485 line can't open.
+    import fcntl
+    import termios
+except ImportError:  # pragma: no cover
+    fcntl = termios = None
 import time
 
 from .modbus import EXCEPTIONS, ModbusClient, ModbusError
@@ -115,6 +119,8 @@ class SerialPort:
         self.fd = None
 
     def open(self) -> None:
+        if termios is None:
+            raise ModbusError("Modbus RTU needs a POSIX system (termios); this one doesn't have it.", "unsupported")
         path = check_port(self.path)
         try:
             fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)

@@ -43,6 +43,9 @@ def load_identity(state_dir: str) -> dict | None:
 def _updated_env(state_dir: str) -> dict:
     env = os.environ.copy()
     current = os.path.abspath(os.path.join(state_dir, "updates", "current"))
+    if os.name == "nt" and os.path.isfile(current):  # Windows pointer file (see update.Updater._point)
+        with open(current, encoding="utf-8") as handle:
+            current = os.path.abspath(os.path.join(state_dir, "updates", handle.read().strip()))
     existing = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = current + (os.pathsep + existing if existing else "")
     return env
@@ -58,7 +61,50 @@ def _exec_current_update(args) -> None:
     # still contain the old checkout. Start in the state folder so the selected
     # updates/current package is the first importable hannah_edge package.
     os.chdir(state_dir)
+    if os.name == "nt":
+        # Windows has no exec: os.execv* starts a new process and ends this one,
+        # so whatever started the hub loses it and can no longer stop it. Run the
+        # selected version as a child bound to this process instead, and end with its code.
+        sys.exit(_run_bound(command, _updated_env(state_dir)))
     os.execvpe(sys.executable, command, _updated_env(state_dir))
+
+
+def _run_bound(command: list, env: dict) -> int:
+    """Windows: run `command` in a job object that is killed when this process ends, however it ends."""
+    import ctypes
+    import subprocess
+    from ctypes import wintypes
+
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64), ("LimitFlags", wintypes.DWORD),
+                    ("MinimumWorkingSetSize", ctypes.c_size_t), ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+    class ExtendedLimits(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", BasicLimits), ("IoInfo", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    job = kernel32.CreateJobObjectW(None, None)  # never closed by hand: the OS closes it when this process ends
+    limits = ExtendedLimits()
+    limits.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    bound = bool(job) and kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))  # 9: JobObjectExtendedLimitInformation
+    child = subprocess.Popen(command, env=env)
+    if bound and not kernel32.AssignProcessToJobObject(job, int(child._handle)):
+        bound = False
+    if not bound:
+        log(event="update-restart-unbound", message="The restarted hub couldn't be tied to this process; stopping this one won't stop it.")
+    try:
+        return child.wait()
+    except KeyboardInterrupt:
+        child.terminate()
+        return child.wait()
 
 
 def cmd_enroll(args) -> int:

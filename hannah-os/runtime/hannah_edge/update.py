@@ -113,8 +113,26 @@ class Updater:
         temporary = link + ".new"
         if os.path.lexists(temporary):
             os.remove(temporary)
-        os.symlink(os.path.join("versions", version), temporary)
+        try:
+            os.symlink(os.path.join("versions", version), temporary)
+        except OSError:
+            # Windows lets only admins (or Developer Mode) make symlinks. There the
+            # pointer is a small file naming the same folder, replaced the same way.
+            if os.name != "nt":
+                raise
+            with open(temporary, "w", encoding="utf-8") as handle:
+                handle.write(os.path.join("versions", version))
         os.replace(temporary, link)  # one step: there is never a moment with no current version
+
+    def _pointed(self) -> str | None:
+        """What `current` names: a symlink's target, or a Windows pointer file's text."""
+        link = os.path.join(self.root, "current")
+        if os.path.islink(link):
+            return os.readlink(link)
+        if os.name == "nt" and os.path.isfile(link):
+            with open(link, encoding="utf-8") as handle:
+                return handle.read().strip()
+        return None
 
     def initialize(self, version: str, source: str) -> str:
         """Save the currently installed package as the rollback point on first run."""
@@ -122,8 +140,7 @@ class Updater:
         if state["current"]:
             if state["current"] not in self.installed():
                 raise UpdateError("The selected hub version is missing from its update store.", "not-installed")
-            link = os.path.join(self.root, "current")
-            if not os.path.islink(link) or os.readlink(link) != os.path.join("versions", state["current"]):
+            if self._pointed() != os.path.join("versions", state["current"]):
                 self._point(state["current"])
             return state["current"]
         if not VERSION.match(str(version)):
@@ -139,9 +156,8 @@ class Updater:
             self._save({"current": version, "previous": None, "pending": None, "last": {"result": "installed", "version": version, "at": int(self._clock() * 1000)}})
         except OSError:
             if linked:
-                link = os.path.join(self.root, "current")
-                if os.path.islink(link) and os.readlink(link) == os.path.join("versions", version):
-                    os.remove(link)
+                if self._pointed() == os.path.join("versions", version):
+                    os.remove(os.path.join(self.root, "current"))
             shutil.rmtree(target, ignore_errors=True)
             raise
         return version

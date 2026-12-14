@@ -126,8 +126,20 @@ A tiny order service.
 `,
 };
 
+// Git for Windows can't open os.devNull ("\\.\nul") as a config file, so use an empty file there.
+let emptyConfig = null;
+function emptyGitConfig() {
+  if (process.platform !== "win32") return os.devNull;
+  if (!emptyConfig) {
+    emptyConfig = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "hannah-gitconfig-")), "empty");
+    fs.writeFileSync(emptyConfig, "");
+  }
+  return emptyConfig;
+}
+
 function git(cwd, ...args) {
-  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "Asha", GIT_AUTHOR_EMAIL: "asha@example.com", GIT_COMMITTER_NAME: "Asha", GIT_COMMITTER_EMAIL: "asha@example.com", GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } }).trim();
+  const config = emptyGitConfig();
+  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "Asha", GIT_AUTHOR_EMAIL: "asha@example.com", GIT_COMMITTER_NAME: "Asha", GIT_COMMITTER_EMAIL: "asha@example.com", GIT_CONFIG_GLOBAL: config, GIT_CONFIG_SYSTEM: config } }).trim();
 }
 
 /** Write the repository under `parent` and commit it. Returns { root, sha, files, git }. */
@@ -148,7 +160,9 @@ function createSeededRepo(parent, { name = "seeded-shop", files = FILES } = {}) 
 
 /** The repository as the gzipped tar a host would serve for a commit. */
 function tarballOf(root, prefix = "asha-seeded-shop-abc1234/") {
-  return execFileSync("git", ["archive", "--format=tar.gz", `--prefix=${prefix}`, "HEAD"], { cwd: root, maxBuffer: 32 * 1024 * 1024 });
+  // The same clean config as git(): a host serves the committed bytes, not this machine's line-ending conversion.
+  const config = emptyGitConfig();
+  return execFileSync("git", ["archive", "--format=tar.gz", `--prefix=${prefix}`, "HEAD"], { cwd: root, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_SYSTEM: config } });
 }
 
 const FIXED_AVERAGE = "  return total / values.length;";
