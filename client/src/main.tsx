@@ -13,6 +13,7 @@ import MobileUpdateNotice from "./components/MobileUpdateNotice";
 import ForcedUpdateGate from "./components/ForcedUpdateGate";
 import CrashScreen from "./components/CrashScreen";
 import { isNativeShell, removeServiceWorkers } from "./services/appShell";
+import { liteShell } from "./services/liteShell";
 
 // A DSN-less build is a no-op; the error boundary still protects the app.
 initClientTelemetry();
@@ -25,7 +26,8 @@ Diagnostics.install();
 // updater; a worker there would serve the old bundle after an app update (and
 // on Android its install fails, because the app shell answers /favicon.ico
 // with an empty response). Those apps drop any worker an older version left.
-const usesServiceWorker = !isNativeShell();
+// HANNAH Lite (Windows) runs the website's build but carries its files the same way.
+const usesServiceWorker = !isNativeShell() && !liteShell();
 if (!usesServiceWorker) void removeServiceWorkers();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
