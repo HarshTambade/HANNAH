@@ -13,6 +13,7 @@ from backend.privacy_scrub import (
     redact_sensitive_text,
     sanitize_event,
     sanitize_headers,
+    sanitize_span,
     sanitize_transaction,
     sanitize_url,
 )
@@ -192,6 +193,36 @@ def test_sentry_stays_disabled_without_a_dsn(monkeypatch) -> None:
     monkeypatch.setenv("SENTRY_ENABLED", "true")
     monkeypatch.setattr(sentry_setup, "_initialized", False)
     assert sentry_setup.init_sentry() is False
+
+
+def test_sentry_starts_with_a_dsn_and_collects_metadata_only(monkeypatch) -> None:
+    sentry_sdk = __import__("pytest").importorskip("sentry_sdk")
+    monkeypatch.setenv("SENTRY_DSN", "https://public@o0.ingest.sentry.io/0")
+    monkeypatch.setenv("SENTRY_ENABLED", "true")
+    monkeypatch.setattr(sentry_setup, "_initialized", False)
+    try:
+        # An option the installed SDK doesn't know raises inside init_sentry and
+        # silently leaves error tracking off: this catches that.
+        assert sentry_setup.init_sentry() is True
+        options = sentry_sdk.get_client().options
+        collection = options.get("data_collection") or {}
+        if collection:
+            assert collection["user_info"] is False
+            assert collection["http_bodies"] == []
+            assert collection["gen_ai"] == {"inputs": False, "outputs": False}
+            assert collection["stack_frame_variables"] is False
+    finally:
+        sentry_sdk.init()  # no DSN: back to a disabled client for the rest of the tests
+        monkeypatch.setattr(sentry_setup, "_initialized", False)
+
+
+def test_python_span_scrubbing() -> None:
+    clean = sanitize_span({
+        "name": "POST /chat?token=sk-live-secret",
+        "attributes": {"authorization": "Bearer sk-live-secret", "http.method": "POST"},
+    })
+    assert "sk-live-secret" not in json.dumps(clean)
+    assert clean["attributes"]["http.method"] == "POST"
 
 
 def test_python_llm_trace_is_metadata_only(tmp_path: Path, monkeypatch) -> None:

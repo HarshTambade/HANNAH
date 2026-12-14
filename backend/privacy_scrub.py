@@ -260,3 +260,16 @@ def sanitize_transaction(event: dict[str, Any]) -> dict[str, Any]:
             clean_spans.append(clean)
         event["spans"] = clean_spans
     return event
+
+
+def sanitize_span(span: Any) -> Any:
+    """sentry-sdk 3 sends spans one by one (``before_send_span``): scrub each like a transaction's spans."""
+    if not isinstance(span, dict):
+        return span
+    clean = dict(span)
+    if clean.get("name"):
+        # Span names are bare routes ("POST /chat?..."): drop query strings as sanitize_url does.
+        clean["name"] = redact_sensitive_text(re.sub(r"\?[^\s]*", "", str(clean["name"])), 500)
+    if clean.get("attributes"):
+        clean["attributes"] = sanitize_map(clean["attributes"])
+    return clean

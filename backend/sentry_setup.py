@@ -1,15 +1,17 @@
 """Optional Sentry initialization for the Python FastAPI service.
 
-The integration is metadata-only by construction: `send_default_pii` is off,
-request bodies and query strings are removed, identity is discarded, and
-Authorization headers plus chat payloads are redacted before transmission.
+The integration is metadata-only by construction: `data_collection` turns off
+identity, cookies, headers, query strings, request and response bodies, AI
+prompts and outputs, and stack-frame variables (sentry-sdk 3 collects all of
+them by default), and Authorization headers plus chat payloads are redacted
+again before transmission.
 """
 
 from __future__ import annotations
 
 import os
 
-from backend.privacy_scrub import sanitize_breadcrumb, sanitize_event, sanitize_transaction
+from backend.privacy_scrub import sanitize_breadcrumb, sanitize_event, sanitize_span
 
 _initialized = False
 
@@ -46,17 +48,28 @@ def init_sentry() -> bool:
             dsn=dsn,
             environment=os.getenv("SENTRY_ENVIRONMENT") or os.getenv("NODE_ENV") or "development",
             release=os.getenv("SENTRY_RELEASE") or None,
-            send_default_pii=False,
+            # sentry-sdk 3 replaced send_default_pii with per-category switches; all off.
+            data_collection={
+                "user_info": False,
+                "cookies": {"mode": "off"},
+                "http_headers": {"request": {"mode": "off"}},
+                "url_query_params": {"mode": "off"},
+                "http_bodies": [],
+                "gen_ai": {"inputs": False, "outputs": False},
+                "mcp": {"inputs": False, "outputs": False},
+                "graphql": {"document": False, "variables": False},
+                "database_query_data": False,
+                "stack_frame_variables": False,
+            },
             attach_stacktrace=True,
             max_breadcrumbs=20,
             traces_sample_rate=_sample_rate(os.getenv("SENTRY_TRACES_SAMPLE_RATE"), 0.1),
-            profiles_sample_rate=0.0,
             integrations=[
-                StarletteIntegration(transaction_style="endpoint"),
-                FastApiIntegration(transaction_style="endpoint"),
+                StarletteIntegration(),
+                FastApiIntegration(),
             ],
             before_send=lambda event, _hint: sanitize_event(event),
-            before_send_transaction=lambda event, _hint: sanitize_transaction(event),
+            before_send_span=lambda span, _hint: sanitize_span(span),
             before_breadcrumb=sanitize_breadcrumb,
         )
     except Exception as error:  # Telemetry must never prevent the agent from starting.
