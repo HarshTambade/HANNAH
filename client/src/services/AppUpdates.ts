@@ -82,8 +82,8 @@ export function dismissVersion(version: string) {
 export type UpdateRequirement = "required" | "available" | "none";
 /** Desktop packages, as /download/<package> names them (server/downloads.js). */
 export type DesktopPackage = "windows" | "macos-arm64" | "macos-intel" | "linux-appimage";
-/** "web" asks the server it was deployed with (/api/version); the others ask for their package's newest release. */
-export type UpdateTarget = MobilePlatform | DesktopPackage | "web";
+/** "web" asks the server it was deployed with (/api/version); the others ask for their package's newest release ("windows-lite" is HANNAH Lite, client/desktop-go). */
+export type UpdateTarget = MobilePlatform | DesktopPackage | "windows-lite" | "web";
 export type UpdateStatus = { requirement: UpdateRequirement; current: string; version: string; minVersion: string; notesUrl: string | null; installUrl: string | null };
 
 const VERSION_PATTERN = /^v?\d+(\.\d+){0,3}(-[0-9A-Za-z.-]+)?$/;

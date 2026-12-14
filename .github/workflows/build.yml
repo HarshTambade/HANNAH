@@ -207,6 +207,43 @@ jobs:
             client/dist
             client/bundle-report.html
 
+  windows-lite:
+    name: HANNAH Lite for Windows (Go + WebView2)
+    # Cross-compiled on Linux: the shell is pure Go (Wails v3, CGO off), so no Windows runner is needed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: client/desktop-go/go.mod
+          cache-dependency-path: client/desktop-go/go.sum
+      - run: npm ci --ignore-scripts
+        working-directory: client
+      - run: npm run build
+        working-directory: client
+      - name: Vet and test the shell
+        working-directory: client/desktop-go
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet -tags production ./...
+          go test ./...
+      - name: Build HANNAH-Windows-Lite.exe
+        working-directory: client
+        run: |
+          node desktop-go/build.mjs
+          ls -l desktop-go/bin/HANNAH-Windows-Lite.exe >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hannah-windows-lite
+          path: client/desktop-go/bin/HANNAH-Windows-Lite.exe
+          if-no-files-found: error
+
   electron:
     name: Electron (${{ matrix.os }})
     # Read-only: packaging runs with --publish never; the release job below publishes.
@@ -621,7 +658,7 @@ jobs:
     name: Publish release installers
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
     # Nothing is published unless the tests and every platform build passed.
-    needs: [quality, e2e, electron, android, ios]
+    needs: [quality, e2e, electron, windows-lite, android, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

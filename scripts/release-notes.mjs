@@ -32,6 +32,7 @@ const gpg = process.env.GPG_SIGNED === "true";
 const rows = [
   ["macOS", "`HANNAH-macOS-AppleSilicon.dmg`, `HANNAH-macOS-Intel.dmg`", signedMac ? "Signed and notarized" : "Not signed or notarized: Control-click the app, choose **Open** the first time"],
   ["Windows", "`HANNAH-Windows.exe` (installer)", signedWin ? "Code-signed" : "Not code-signed: SmartScreen may warn; choose **More info → Run anyway**"],
+  ["Windows (Lite)", "`HANNAH-Windows-Lite.exe` (portable, no installer)", "The web app in a light window (needs the WebView2 runtime, built into Windows 10 and 11); no computer control, MCP or local models. Not code-signed: SmartScreen may warn"],
   ["Linux", "`HANNAH-Linux.AppImage`, `HANNAH-Linux.deb`", gpg ? "GPG signatures attached (`.asc`)" : "Verify with `SHA256SUMS`"],
   ["Android", `\`HANNAH-Android.apk\`${status.aab === "yes" ? ", `HANNAH-Android.aab`" : ""}`, status.android === "release-signed" ? "Release-signed" : "Debug-signed test build for sideloading (no Play Store listing yet)"],
   ["iOS", status.ios === "signed" ? "`HANNAH-iOS.ipa`" : "Not included", status.ios === "signed" ? "Signed for App Store Connect / TestFlight" : "Needs an Apple Developer signing identity; build from source with Xcode meanwhile"],

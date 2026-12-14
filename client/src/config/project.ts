@@ -19,7 +19,7 @@ export const RELEASE_NOTES_URL = `${RELEASES_URL}/tag/v${APP_VERSION}`;
  * releases' file names still work. Package ids match the server's list.
  * On the website it's a link on the same domain; the apps link to the website.
  */
-export type DownloadPackage = "android" | "macos-arm64" | "macos-intel" | "windows" | "linux-appimage" | "linux-deb";
+export type DownloadPackage = "android" | "macos-arm64" | "macos-intel" | "windows" | "windows-lite" | "linux-appimage" | "linux-deb";
 export const downloadUrl = (packageId: DownloadPackage) => `${IS_WEBSITE ? "" : SITE_URL}/download/${packageId}`;
 
 export type PlatformDownload = {
@@ -53,8 +53,11 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
   {
     id: "windows",
     name: "Windows",
-    files: [{ label: "Installer (64-bit)", href: env.VITE_WINDOWS_DOWNLOAD_URL?.trim() || downloadUrl("windows") }],
-    note: "Not yet code-signed, so SmartScreen may warn you. Choose More info, then Run anyway. Uninstall from Settings → Apps.",
+    files: [
+      { label: "Installer (64-bit)", href: env.VITE_WINDOWS_DOWNLOAD_URL?.trim() || downloadUrl("windows") },
+      { label: "HANNAH Lite (one small file)", href: downloadUrl("windows-lite") },
+    ],
+    note: "Not yet code-signed, so SmartScreen may warn you. Choose More info, then Run anyway. Uninstall from Settings → Apps. HANNAH Lite is the web app in a light window, without computer control or local models; it needs nothing installed.",
   },
   {
     id: "linux",

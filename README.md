@@ -68,6 +68,7 @@ Three rules shape the product:
 - [Command-line tool](#command-line-tool)
 - [Voice and calls](#voice-and-calls)
 - [Mobile, desktop and PWA builds](#mobile-desktop-and-pwa-builds)
+- [HANNAH Lite for Windows](#hannah-lite-for-windows)
 - [Deployment](#deployment)
 - [API reference](#api-reference)
 - [Project structure](#project-structure)
@@ -89,6 +90,7 @@ Installers for **HANNAH 1.8.0** are attached to the [latest release](https://git
 | --- | --- | --- |
 | macOS | [Apple silicon](https://github.com/HarshTambade/HANNAH/releases/latest/download/HANNAH-macOS-AppleSilicon.dmg) · [Intel](https://github.com/HarshTambade/HANNAH/releases/latest/download/HANNAH-macOS-Intel.dmg) | Not notarized yet. The first time, Control-click HANNAH in Applications and choose **Open**. |
 | Windows | [Installer](https://github.com/HarshTambade/HANNAH/releases/latest/download/HANNAH-Windows.exe) | Not code-signed yet, so SmartScreen may warn: choose **More info → Run anyway**. Uninstall from Settings → Apps. |
+| Windows (Lite) | [HANNAH Lite](https://github.com/HarshTambade/HANNAH/releases/latest/download/HANNAH-Windows-Lite.exe) | One portable file, no installer: the web app in a light window. See [HANNAH Lite for Windows](#hannah-lite-for-windows) for what it leaves out. Not code-signed either. |
 | Linux | [AppImage](https://github.com/HarshTambade/HANNAH/releases/latest/download/HANNAH-Linux.AppImage) · [.deb](https://github.com/HarshTambade/HANNAH/releases/latest/download/HANNAH-Linux.deb) | x86-64. `chmod +x` the AppImage and run it, or install the `.deb`. |
 | Android | [APK](https://github.com/HarshTambade/HANNAH/releases/latest/download/HANNAH-Android.apk) | A debug-signed test build for sideloading until a Play signing key is configured. |
 | iOS | Not distributed yet | iOS apps need an Apple Developer signing identity. Build from source with Xcode ([Mobile, desktop and PWA builds](#mobile-desktop-and-pwa-builds)) or use the web app in Safari. |
@@ -1570,6 +1572,7 @@ With *reduce motion* turned on in the operating system, she keeps her expression
 |---|---|
 | Website / PWA | A new deploy is picked up by the service worker; open pages offer **Reload**. |
 | Windows, macOS, Linux | electron-updater checks at launch and every 4 hours, downloads the update from the GitHub release and installs it when you quit, or at once with **Restart now**. Stable or beta channel in Settings → Desktop app. macOS installs updates only for a signed app. |
+| Windows (HANNAH Lite) | 10 seconds after start and every 4 hours it asks `GET /download/windows-lite/latest` and offers to download a newer version in the browser; **Later** skips that version. The tray menu has **Check for updates**. |
 | Android | At launch, every 6 hours and when reopened, the app asks `GET /download/android/latest`; a newer release shows **Update**, which downloads the new APK. |
 | iOS | The same check; **Update** opens the App Store or TestFlight link set with `VITE_IOS_DOWNLOAD_URL` at build time, or shows the release notes without it. |
 
@@ -1587,6 +1590,7 @@ Phones and desktops get a new version only when a `v*` release is published; pus
 | Browser end-to-end | Production build plus Playwright against a mocked API. |
 | Web and PWA | Draco avatar, build, bundle-size budget; uploads `hannah-web-pwa`. |
 | Electron (macOS, Windows, Ubuntu) | Generates the Electron project, audits it, packages it, and checks installer size. Unsigned unless signing secrets exist. |
+| HANNAH Lite for Windows | Builds the client, runs `go vet` and `go test` for the Go shell, cross-compiles `HANNAH-Windows-Lite.exe` on Linux and uploads `hannah-windows-lite`. |
 | Android | SDK 36 and NDK 29; debug APK, or a signed APK and AAB for releases. |
 | iOS | Unsigned Xcode archive, or a signed IPA for releases when the signing secrets exist. |
 | Red-team suite | Runs [`scripts/run_redteam.py`](./scripts/run_redteam.py) against a live server when `HANNAH_API_TOKEN` and `GROQ_API_KEY` secrets exist. |
@@ -1594,9 +1598,32 @@ Phones and desktops get a new version only when a `v*` release is published; pus
 
 [`.github/workflows/nightly.yml`](./.github/workflows/nightly.yml) repeats the audits and tests nightly and fails if code adds an approval bypass, such as a `skipConfirmation` flag or a `*_BYPASS` switch.
 
-Supply-chain and code scanning run alongside: [CodeQL](./.github/workflows/codeql.yml) (JavaScript/TypeScript, Python and the workflows themselves), [OpenSSF Scorecard](./.github/workflows/scorecard.yml), [dependency review](./.github/workflows/dependency-review.yml) on pull requests (blocks new dependencies with high or critical advisories), the [Docker image](./.github/workflows/docker.yml) build and smoke test, and weekly grouped [Dependabot](./.github/dependabot.yml) updates for npm, pip, Docker and GitHub Actions. Separate workflows cover email security, HANNAH OS images, Robot OS (unit, image, ROS 2 and external acceptance) and Gazebo.
+Supply-chain and code scanning run alongside: [CodeQL](./.github/workflows/codeql.yml) (JavaScript/TypeScript, Python and the workflows themselves), [OpenSSF Scorecard](./.github/workflows/scorecard.yml), [dependency review](./.github/workflows/dependency-review.yml) on pull requests (blocks new dependencies with high or critical advisories), the [Docker image](./.github/workflows/docker.yml) build and smoke test, and weekly grouped [Dependabot](./.github/dependabot.yml) updates for npm, pip, Go modules (HANNAH Lite), Docker and GitHub Actions. Separate workflows cover email security, HANNAH OS images, Robot OS (unit, image, ROS 2 and external acceptance) and Gazebo.
 
 To release: `git tag vX.Y.Z && git push origin vX.Y.Z`, or run the workflow manually with **publish release** enabled. Signed iOS builds need the repository variable `IOS_SIGNING_ENABLED=true` and the secrets `IOS_CERTIFICATE_BASE64`, `IOS_CERTIFICATE_PASSWORD`, `APPLE_TEAM_ID`, `APPSTORE_ISSUER_ID`, `APPSTORE_API_KEY_ID` and `APPSTORE_API_PRIVATE_KEY`.
+
+---
+
+## HANNAH Lite for Windows
+
+HANNAH Lite is a small Windows app for people who only want to chat: the website's build of HANNAH in a native window, made with Go and [Wails v3](https://v3.wails.io) on the WebView2 browser engine that Windows already has. Instead of the full desktop app's bundled Chromium and Node.js, it's one portable exe of about 14 MB with no installer, and it runs on the Edge engine Windows already keeps loaded, so it needs less disk space and memory.
+
+**What works.** Everything the website does, against the hosted HANNAH server: chat, the agents and tools that run on the server, accounts, sync across devices, connectors and the update screen. It keeps its window size and place, allows one copy at a time (opening it again brings the window forward), has a tray icon with **Show HANNAH** and **Quit HANNAH**, and can keep running in the tray when its window is closed (off by default; a checkbox in the tray menu). Links to other sites open in your default browser.
+
+**What it leaves out**, compared with the [full desktop app](#downloads): computer control (HANNAH using your apps, screenshots, mouse and keyboard), MCP servers on your computer, local files and terminal, the always-on-top companion window, global shortcuts including the emergency stop, local models (Ollama, LM Studio) and the self-installing updater. The page identifies itself as the website, so these features are absent exactly as they are in a browser.
+
+**How it works.** The exe carries the web client (zipped) and serves it to WebView2 from its own origin. Calls to `/api`, `/v1`, `/download`, `/s` and `/mcp` go through a small proxy in the app to the HANNAH server, so the session cookie stays first-party, as on the website. The 3D avatar, the Draco decoder and the in-browser model worker aren't in the exe: they come from the HANNAH website the first time the page needs them, and WebView2 caches them. The server is `https://hannah.eliteforums.in` unless `HANNAH_SERVER_URL` (environment) or `serverUrl` in `%APPDATA%\HANNAH Lite\settings.json` names another one. Its data (window place, settings, and WebView2's cookies and storage) is in `%APPDATA%\HANNAH Lite`. Two limits come from Wails on Windows: it hands a response to WebView2 only once it's complete, so streamed answers (Studio, the operator) appear all at once at the end; and a response that sets more than one cookie at once can lose them (HANNAH's server sets one at a time).
+
+**Requirements.** Windows 10 or 11, 64-bit, with the Microsoft Edge WebView2 Runtime. It's built into Windows 11 and comes with current Windows 10 updates; if it's missing (some trimmed or older Windows 10 installs), HANNAH Lite says so at start and offers Microsoft's [Evergreen bootstrapper](https://developer.microsoft.com/microsoft-edge/webview2/); install it, then start HANNAH Lite again.
+
+**Build it** (on Windows, macOS or Linux; Go 1.26 or newer and Node.js):
+
+```bash
+cd client
+npm run desktop:lite        # builds the web client, then desktop-go/bin/HANNAH-Windows-Lite.exe
+```
+
+[`client/desktop-go/build.mjs`](./client/desktop-go/build.mjs) packs `client/dist` into the Go module, writes the icon, manifest and version resources with a pure-Go tool, and cross-compiles with `CGO_ENABLED=0 GOOS=windows`, `-trimpath -ldflags "-s -w -H windowsgui"` and the version from `client/package.json`. Set `GO` to use a particular Go binary and `HANNAH_SERVER_URL` to change the build's default server. Tests: `cd client/desktop-go && go vet ./... && go test ./...`.
 
 ---
 

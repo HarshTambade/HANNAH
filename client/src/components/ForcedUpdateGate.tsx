@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { checkUpdateRequirement, desktopPackage, openOutside, setForcedUpdateShowing, type UpdateStatus, type UpdateTarget } from "../services/AppUpdates";
 import { hannahDesktop, type DesktopUpdateState } from "../services/DesktopFiles";
 import { isNativeShell, removeServiceWorkers } from "../services/appShell";
+import { liteShell } from "../services/liteShell";
 import { webHref } from "../services/webHref";
 import { RELEASES_URL } from "../config/project";
 
@@ -21,7 +22,7 @@ import { RELEASES_URL } from "../config/project";
 const CHECK_EVERY_MS = 3 * 60 * 60 * 1000;
 const RELOADED_KEY = "hannah.update.reloadedFor";
 
-type Mode = "web" | "mobile" | "desktop";
+type Mode = "web" | "mobile" | "desktop" | "lite";
 type Checker = { mode: Mode; target: UpdateTarget; current: string };
 
 function buildVersion() {
@@ -43,6 +44,9 @@ async function resolveChecker(): Promise<Checker | null> {
     }
   }
   if (isNativeShell()) return null;
+  // HANNAH Lite carries this build inside its exe: it updates with a new download, like the phone apps.
+  const lite = liteShell();
+  if (lite) return { mode: "lite", target: "windows-lite", current: lite.version };
   return { mode: "web", target: "web", current: buildVersion() };
 }
 
@@ -195,6 +199,10 @@ export default function ForcedUpdateGate() {
       if (status.installUrl) await openOutside(status.installUrl);
       return;
     }
+    if (checker.mode === "lite") {
+      if (!(await liteShell()?.openExternal(status.installUrl ?? "/download/windows-lite"))) setProblem("Couldn't open your browser. Download HANNAH Lite from the HANNAH website.");
+      return;
+    }
     setBusy(true);
     try {
       if (desktop?.state === "downloaded") {
@@ -220,7 +228,7 @@ export default function ForcedUpdateGate() {
   let primaryLabel = "Update now";
   let primaryAction: () => void = () => void act();
   if (checker.mode === "web") primaryLabel = busy ? "Reloading…" : "Reload to update";
-  else if (checker.mode === "mobile") primaryLabel = "Download update";
+  else if (checker.mode === "mobile" || checker.mode === "lite") primaryLabel = "Download update";
   else if (desktopFailed) { primaryLabel = "Download the installer"; primaryAction = () => window.open(installerUrl, "_blank", "noopener"); }
   else if (desktop?.state === "downloaded") primaryLabel = busy ? "Restarting…" : "Restart and update";
   else if (downloading) primaryLabel = desktop?.state === "checking" ? "Checking…" : `Downloading… ${percent}%`;
@@ -244,6 +252,7 @@ export default function ForcedUpdateGate() {
           </p>
           {checker.mode === "web" && <p>Reload to load the new version. Your conversations stay on this device.</p>}
           {checker.mode === "mobile" && (mobileWithoutLink ? <p>Update HANNAH from the App Store or TestFlight, then open it again.</p> : <p>Download and install the update, then open HANNAH again.</p>)}
+          {checker.mode === "lite" && <p>Download the new HANNAH Lite, close this one and run the new file. Your conversations and settings stay.</p>}
           {checker.mode === "desktop" && !desktopFailed && <p>HANNAH downloads the update, then restarts into it.</p>}
           {desktopFailed && <p>The automatic update didn't work{desktop?.error ? ` (${desktop.error})` : ""}. Download the installer and run it; your data stays.</p>}
           {stillUpdating && <p role="status" className="font-semibold text-amber-700">Still updating. The new version may take a minute to reach you; try again shortly.</p>}

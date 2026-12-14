@@ -144,3 +144,26 @@ test("says the release list is unreachable instead of guessing a version", async
     server.close();
   }
 });
+
+test("keeps HANNAH Lite and the full Windows installer apart", async () => {
+  // A release with only the Lite exe must not hand it out as the full app's installer, and the reverse.
+  const liteOnly = [{ tag_name: "v1.9.0", prerelease: false, draft: false, assets: [asset("HANNAH-Windows-Lite.exe", "v1.9.0")] }];
+  assert.equal(pickAsset(liteOnly, PACKAGES.windows), null);
+  assert.equal(pickAsset(liteOnly, PACKAGES["windows-lite"]).asset.name, "HANNAH-Windows-Lite.exe");
+  assert.equal(pickAsset(releases, PACKAGES["windows-lite"]), null);
+
+  const both = [{ tag_name: "v2.0.0", prerelease: false, draft: false, assets: [asset("HANNAH-Windows-Lite.exe", "v2.0.0"), asset("HANNAH-Windows.exe", "v2.0.0")] }, ...releases];
+  const { server, get } = await serve(async () => new Response(JSON.stringify(both), { status: 200 }));
+  try {
+    const lite = await get("/download/windows-lite");
+    assert.equal(lite.status, 302);
+    assert.equal(lite.headers.get("location"), "https://github.com/o/r/releases/download/v2.0.0/HANNAH-Windows-Lite.exe");
+    assert.equal((await get("/download/windows")).headers.get("location"), "https://github.com/o/r/releases/download/v2.0.0/HANNAH-Windows.exe");
+    const latest = await (await get("/download/windows-lite/latest")).json();
+    assert.equal(latest.package, "windows-lite");
+    assert.equal(latest.version, "2.0.0");
+    assert.equal(latest.downloadUrl, "/download/windows-lite");
+  } finally {
+    server.close();
+  }
+});
