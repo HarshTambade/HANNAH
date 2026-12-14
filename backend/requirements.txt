@@ -6,7 +6,7 @@ python-dotenv>=1,<2
 httpx>=0.29.0,<1
 sentry-sdk[fastapi]>=3.1.0,<4
 docker>=7.2.0,<8
-playwright>=1.65.3,<2
+playwright>=1.66.0,<2
 pyautogui>=0.9.54,<1
 llama-cpp-python>=0.3.38,<1
 # Install BCC and matching kernel headers from the Linux distribution package
