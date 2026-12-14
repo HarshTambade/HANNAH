@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { checkForAppUpdate, compareVersions } from "../services/AppUpdates";
+import { checkForAppUpdate, checkUpdateRequirement, compareVersions, desktopPackage, isReleaseVersion, updateRequirement } from "../services/AppUpdates";
 
 const answer = (body: unknown, status = 200) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
@@ -42,5 +42,69 @@ describe("checkForAppUpdate", () => {
     const fetchImpl = answer({ version: "1.9.0", downloadUrl: null });
     expect((await checkForAppUpdate("ios", "1.8.0", { fetchImpl, iosStoreUrl: "https://apps.apple.com/app/id1" }))?.installUrl).toBe("https://apps.apple.com/app/id1");
     expect((await checkForAppUpdate("ios", "1.8.0", { fetchImpl, iosStoreUrl: "" }))?.installUrl).toBeNull();
+  });
+});
+
+describe("updateRequirement", () => {
+  it("requires an update below minVersion and only offers one between minVersion and the newest", () => {
+    expect(updateRequirement("1.8.0", { version: "1.9.0", minVersion: "1.9.0" })).toBe("required");
+    expect(updateRequirement("1.8.0", { version: "1.9.0", minVersion: "1.7.0" })).toBe("available");
+    expect(updateRequirement("1.8.0", { version: "1.9.0", minVersion: "1.8.0" })).toBe("available");
+    expect(updateRequirement("1.8.0", { version: "1.9.0" })).toBe("available");
+    expect(updateRequirement("1.9.0-beta.1", { version: "1.9.0", minVersion: "1.9.0" })).toBe("required");
+  });
+
+  it("never blocks the current or a newer version", () => {
+    expect(updateRequirement("1.9.0", { version: "1.9.0", minVersion: "1.9.0" })).toBe("none");
+    expect(updateRequirement("2.0.0", { version: "1.9.0", minVersion: "1.9.0" })).toBe("none");
+    // A floor above the newest release would ask for an update that doesn't exist.
+    expect(updateRequirement("1.9.0", { version: "1.9.0", minVersion: "3.0.0" })).toBe("none");
+  });
+
+  it("never blocks a development build, an unknown version or a malformed answer", () => {
+    for (const current of ["", "dev", "0.0.0", "0.0.0-dev", undefined, null]) {
+      expect(updateRequirement(current, { version: "1.9.0", minVersion: "1.9.0" })).toBe("none");
+    }
+    expect(updateRequirement("1.8.0", null)).toBe("none");
+    expect(updateRequirement("1.8.0", { version: "<script>", minVersion: "1.9.0" })).toBe("none");
+    expect(updateRequirement("1.8.0", { version: "1.9.0", minVersion: "soon" })).toBe("available");
+    expect(isReleaseVersion("1.9.0")).toBe(true);
+    expect(isReleaseVersion("0.0.0")).toBe(false);
+  });
+});
+
+describe("desktopPackage", () => {
+  it("picks the download for this computer", () => {
+    expect(desktopPackage("win32", "x64")).toBe("windows");
+    expect(desktopPackage("darwin", "arm64")).toBe("macos-arm64");
+    expect(desktopPackage("darwin", "x64")).toBe("macos-intel");
+    expect(desktopPackage("linux", "x64")).toBe("linux-appimage");
+    expect(desktopPackage("freebsd", "x64")).toBeNull();
+    expect(desktopPackage(undefined)).toBeNull();
+  });
+});
+
+describe("checkUpdateRequirement", () => {
+  it("asks the package's newest release and reports a required update with its download", async () => {
+    const fetchImpl = answer({ version: "1.9.0", minVersion: "1.9.0", notesUrl: "https://github.com/o/r/releases/tag/v1.9.0", downloadUrl: "/download/windows" });
+    const status = await checkUpdateRequirement("windows", "1.8.0", { fetchImpl });
+    expect(fetchImpl.mock.calls[0][0]).toMatch(/\/download\/windows\/latest$/);
+    expect(status).toMatchObject({ requirement: "required", current: "1.8.0", version: "1.9.0", minVersion: "1.9.0", notesUrl: "https://github.com/o/r/releases/tag/v1.9.0" });
+    expect(status?.installUrl).toMatch(/\/download\/windows$/);
+  });
+
+  it("asks the website's own server for the web version", async () => {
+    const fetchImpl = answer({ version: "1.9.0", minVersion: "1.8.0" });
+    expect((await checkUpdateRequirement("web", "1.7.0", { fetchImpl }))?.requirement).toBe("required");
+    expect(fetchImpl.mock.calls[0][0]).toMatch(/\/api\/version$/);
+    expect((await checkUpdateRequirement("web", "1.8.5", { fetchImpl }))).toMatchObject({ requirement: "available", installUrl: null });
+  });
+
+  it("gives no answer when the check fails, so nothing blocks", async () => {
+    expect(await checkUpdateRequirement("android", "1.0.0", { fetchImpl: answer({ error: "No published release has this package yet." }, 404) })).toBeNull();
+    expect(await checkUpdateRequirement("web", "1.0.0", { fetchImpl: answer({ error: "down" }, 503) })).toBeNull();
+    expect(await checkUpdateRequirement("web", "1.0.0", { fetchImpl: vi.fn(async () => { throw new Error("offline"); }) })).toBeNull();
+    expect(await checkUpdateRequirement("web", "1.0.0", { fetchImpl: vi.fn(async () => new Response("<html>", { status: 200 })) })).toBeNull();
+    expect((await checkUpdateRequirement("web", "1.0.0", { fetchImpl: answer({}) }))?.requirement).toBe("none");
   });
 });

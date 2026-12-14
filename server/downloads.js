@@ -16,6 +16,7 @@
  * instead of GitHub's 404.
  */
 const express = require("express");
+const { minimumVersion } = require("./app-version");
 
 const REPOSITORY = (process.env.HANNAH_RELEASES_REPOSITORY || "HarshTambade/HANNAH").trim();
 const CACHE_MS = 10 * 60 * 1000;
@@ -59,7 +60,8 @@ function unavailablePage(label, releasesUrl) {
 }
 
 /**
- * @param {{ fetchImpl?: typeof fetch, repository?: string, token?: string, now?: () => number }} [options]
+ * @param {{ fetchImpl?: typeof fetch, repository?: string, token?: string, now?: () => number, minVersion?: string }} [options]
+ *   minVersion: the forced-update floor (default HANNAH_MIN_APP_VERSION, read on each request; see app-version.js).
  */
 function createDownloadRouter(options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
@@ -106,7 +108,8 @@ function createDownloadRouter(options = {}) {
 
   /**
    * The newest published version of a package, for the apps' update check:
-   *   GET /download/android/latest -> { package, version, tag, publishedAt, notesUrl, downloadUrl }
+   *   GET /download/android/latest -> { package, version, minVersion, tag, publishedAt, notesUrl, downloadUrl }
+   * An app older than minVersion must update (it shows a blocking screen); see app-version.js.
    * "ios" has no file here (iPhones install from the App Store or TestFlight), so it's the newest published release.
    */
   router.get("/:package/latest", async (req, res) => {
@@ -126,10 +129,12 @@ function createDownloadRouter(options = {}) {
       return res.status(404).json({ error: "No published release has this package yet." });
     }
     const tag = String(release.tag_name || "");
+    const version = tag.replace(/^v/i, "");
     res.setHeader("Cache-Control", "public, max-age=300");
     return res.json({
       package: name,
-      version: tag.replace(/^v/i, ""),
+      version,
+      minVersion: minimumVersion(version, options.minVersion ?? process.env.HANNAH_MIN_APP_VERSION),
       tag,
       publishedAt: release.published_at || null,
       notesUrl: typeof release.html_url === "string" && release.html_url.startsWith("https://github.com/") ? release.html_url : `${releasesUrl}/tag/${encodeURIComponent(tag)}`,

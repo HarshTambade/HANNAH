@@ -9,7 +9,7 @@ test("a visitor connects with only a Groq key and chats with the avatar", async 
     const request = route.request();
     const url = new URL(request.url());
     // Public endpoints (health, whether this server offers accounts, the connector directory the home page shows) need no credentials.
-    if (!["/api/health", "/api/account/status", "/api/db/status", "/api/connectors/catalog"].includes(url.pathname)) {
+    if (!["/api/health", "/api/version", "/api/account/status", "/api/db/status", "/api/connectors/catalog"].includes(url.pathname)) {
       protectedRequests.push({ authorization: request.headers().authorization ?? "", groqKey: request.headers()["x-groq-api-key"] ?? "" });
     }
 

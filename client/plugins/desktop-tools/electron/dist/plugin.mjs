@@ -224,7 +224,12 @@ HannahDesktopImpl.prototype.installUpdate = async function installUpdate() {
   if (!api?.installUpdate) throw new Error("The desktop app isn't available.");
   return api.installUpdate();
 };
-const DESKTOP_METHODS = ["desktopInfo", "setUpdateChannel", "checkForUpdates", "installUpdate"];
+HannahDesktopImpl.prototype.downloadUpdate = async function downloadUpdate() {
+  const api = main();
+  if (!api?.downloadUpdate) throw new Error("The desktop app isn't available.");
+  return api.downloadUpdate();
+};
+const DESKTOP_METHODS = ["desktopInfo", "setUpdateChannel", "checkForUpdates", "downloadUpdate", "installUpdate"];
 
 HannahDesktopImpl.__capacitorElectronPlugin = { name: "HannahDesktop", methods: [...BRIDGED_METHODS, ...DESKTOP_METHODS] };
 

@@ -1,21 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Capacitor } from "@capacitor/core";
-import { checkForAppUpdate, dismissVersion, dismissedVersion, type AppUpdate, type MobilePlatform } from "../services/AppUpdates";
+import { checkForAppUpdate, dismissVersion, dismissedVersion, isForcedUpdateShowing, openOutside, subscribeForcedUpdate, type AppUpdate, type MobilePlatform } from "../services/AppUpdates";
 
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
-
-async function openOutside(url: string) {
-  try {
-    const { AppLauncher } = await import("@capacitor/app-launcher");
-    await AppLauncher.openUrl({ url });
-  } catch {
-    window.open(url, "_blank", "noopener");
-  }
-}
 
 /** Android and iOS: says when a newer HANNAH is published, with a button to get it. */
 export default function MobileUpdateNotice() {
   const [update, setUpdate] = useState<AppUpdate | null>(null);
+  // The blocking update screen (ForcedUpdateGate) says it all; no second notice under it.
+  const forced = useSyncExternalStore(subscribeForcedUpdate, isForcedUpdateShowing, () => false);
 
   useEffect(() => {
     const platform = Capacitor.getPlatform();
@@ -40,7 +33,7 @@ export default function MobileUpdateNotice() {
     };
   }, []);
 
-  if (!update) return null;
+  if (!update || forced) return null;
   const later = () => { dismissVersion(update.version); setUpdate(null); };
 
   return (
