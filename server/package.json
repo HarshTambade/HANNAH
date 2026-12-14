@@ -43,7 +43,7 @@
     "@eslint/js": "10.0.1",
     "aedes": "1.2.0",
     "eslint": "9.39.1",
-    "globals": "15.15.0"
+    "globals": "17.15.0"
   },
   "overrides": {
     "image-size": "2.0.4",
