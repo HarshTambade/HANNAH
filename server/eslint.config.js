@@ -19,12 +19,15 @@ module.exports = [
       "eqeqeq": ["error", "smart"],
       // Input cleaning strips control characters on purpose.
       "no-control-regex": "off",
+      // ESLint 10's recommended set flags a default that every path overwrites
+      // (`let x = ""; try { x = ... } catch { x = "" }`): style, not a bug.
+      "no-useless-assignment": "off",
     },
   },
   {
     files: ["**/*.mjs"],
     ...js.configs.recommended,
     languageOptions: { ecmaVersion: 2023, sourceType: "module", globals: { ...globals.node } },
-    rules: { ...js.configs.recommended.rules, "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" }] },
+    rules: { ...js.configs.recommended.rules, "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" }], "no-useless-assignment": "off" },
   },
 ];

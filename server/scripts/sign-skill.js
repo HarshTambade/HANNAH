@@ -27,7 +27,7 @@ function readJson(filePath) {
   try {
     return JSON.parse(fs.readFileSync(filePath, "utf8"));
   } catch (error) {
-    throw new Error(`Could not read JSON from ${filePath}: ${error.message}`);
+    throw new Error(`Could not read JSON from ${filePath}: ${error.message}`, { cause: error });
   }
 }
 

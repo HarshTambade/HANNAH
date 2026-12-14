@@ -35,6 +35,9 @@ export default tseslint.config(
       "@typescript-eslint/no-explicit-any": "off",
       "@typescript-eslint/no-empty-object-type": "off",
       "no-empty": ["error", { allowEmptyCatch: true }],
+      // ESLint 10's recommended set flags a default that every path overwrites
+      // (`let x = ""; try { x = ... } catch { x = "" }`): style, not a bug.
+      "no-useless-assignment": "off",
     },
   },
   {

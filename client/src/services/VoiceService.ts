@@ -94,7 +94,7 @@ function startBrowserSession(language: SpeechLanguage, onTranscript: TranscriptL
   try {
     recognition.start();
   } catch (error) {
-    throw new Error(error instanceof Error ? error.message : "Could not start browser speech recognition.");
+    throw new Error(error instanceof Error ? error.message : "Could not start browser speech recognition.", { cause: error });
   }
 
   return async () => {
