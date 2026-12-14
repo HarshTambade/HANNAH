@@ -28,7 +28,10 @@ const PACKAGES = {
   android: { label: "Android APK", exact: "HANNAH-Android.apk", patterns: [/android.*\.apk$/i, /\.apk$/i] },
   "macos-arm64": { label: "macOS (Apple silicon)", exact: "HANNAH-macOS-AppleSilicon.dmg", patterns: [/(arm64|apple ?silicon).*\.dmg$/i, /^(?!.*(x64|intel)).*\.dmg$/i] },
   "macos-intel": { label: "macOS (Intel)", exact: "HANNAH-macOS-Intel.dmg", patterns: [/(x64|intel).*\.dmg$/i] },
-  windows: { label: "Windows installer", exact: "HANNAH-Windows.exe", patterns: [/win.*\.exe$/i, /\.exe$/i] },
+  // The full app's installer; never HANNAH Lite's exe (below), which is a different app.
+  windows: { label: "Windows installer", exact: "HANNAH-Windows.exe", patterns: [/^(?!.*lite).*win.*\.exe$/i, /^(?!.*lite).*\.exe$/i] },
+  // HANNAH Lite: the web app in a small Go + WebView2 window (client/desktop-go), one portable exe.
+  "windows-lite": { label: "HANNAH Lite for Windows", exact: "HANNAH-Windows-Lite.exe", patterns: [/win.*lite.*\.exe$/i] },
   "linux-appimage": { label: "Linux AppImage", exact: "HANNAH-Linux.AppImage", patterns: [/\.AppImage$/i] },
   "linux-deb": { label: "Linux .deb", exact: "HANNAH-Linux.deb", patterns: [/\.deb$/i] },
 };
