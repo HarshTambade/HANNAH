@@ -33,6 +33,14 @@ test("health remains available without a bearer token", async () => {
   assert.equal((await response.json()).status, "ok");
 });
 
+test("the app version is public, so an old cached page can learn it must reload", async () => {
+  const response = await fetch(baseUrl + "/api/version");
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.version, require("./package.json").version);
+  assert.equal(typeof body.minVersion, "string");
+});
+
 test("all API paths except health reject unauthenticated requests", async () => {
   const cases = [
     ["GET", "/api/providers"],

@@ -13,9 +13,9 @@ const releases = [
   { tag_name: "v1.0.2", prerelease: false, draft: false, assets: [asset("Shanaya-Android.apk", "v1.0.2"), asset("Shanaya-macOS.dmg", "v1.0.2"), asset("Shanaya-Linux.AppImage", "v1.0.2")] },
 ];
 
-async function serve(fetchImpl) {
+async function serve(fetchImpl, options = {}) {
   const app = express();
-  app.use("/download", createDownloadRouter({ fetchImpl, repository: "o/r", token: "" }));
+  app.use("/download", createDownloadRouter({ fetchImpl, repository: "o/r", token: "", minVersion: "", ...options }));
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -95,7 +95,7 @@ test("tells the apps the newest published version of their package", async () =>
   try {
     const android = await (await get("/download/android/latest")).json();
     // The beta isn't offered; the newest published release with an APK is.
-    assert.deepEqual(android, { package: "android", version: "1.0.2", tag: "v1.0.2", publishedAt: null, notesUrl: "https://github.com/o/r/releases/tag/v1.0.2", downloadUrl: "/download/android" });
+    assert.deepEqual(android, { package: "android", version: "1.0.2", minVersion: "1.0.2", tag: "v1.0.2", publishedAt: null, notesUrl: "https://github.com/o/r/releases/tag/v1.0.2", downloadUrl: "/download/android" });
     const windows = await (await get("/download/windows/latest")).json();
     assert.equal(windows.version, "1.3.0");
     const ios = await (await get("/download/ios/latest")).json();
@@ -104,6 +104,33 @@ test("tells the apps the newest published version of their package", async () =>
     assert.equal((await get("/download/nonsense/latest")).status, 404);
   } finally {
     server.close();
+  }
+});
+
+test("requires the newest release by default, or the configured minimum when it is lower", async () => {
+  const list = async () => new Response(JSON.stringify(releases), { status: 200 });
+  for (const [configured, expected] of [["", "1.3.0"], ["not-a-version", "1.3.0"], ["1.2.0", "1.2.0"], ["v1.1", "1.1"], ["2.0.0", "1.3.0"]]) {
+    const { server, get } = await serve(list, { minVersion: configured });
+    try {
+      const windows = await (await get("/download/windows/latest")).json();
+      assert.equal(windows.version, "1.3.0");
+      assert.equal(windows.minVersion, expected, `HANNAH_MIN_APP_VERSION=${configured}`);
+    } finally {
+      server.close();
+    }
+  }
+});
+
+test("reads HANNAH_MIN_APP_VERSION when no minimum is passed", async () => {
+  const saved = process.env.HANNAH_MIN_APP_VERSION;
+  process.env.HANNAH_MIN_APP_VERSION = "1.2.5";
+  const { server, get } = await serve(async () => new Response(JSON.stringify(releases), { status: 200 }), { minVersion: undefined });
+  try {
+    assert.equal((await (await get("/download/windows/latest")).json()).minVersion, "1.2.5");
+  } finally {
+    server.close();
+    if (saved === undefined) delete process.env.HANNAH_MIN_APP_VERSION;
+    else process.env.HANNAH_MIN_APP_VERSION = saved;
   }
 });
 

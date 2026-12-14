@@ -62,6 +62,7 @@ const { createChannelHookRouter, createChannelsRouter } = require("./channels");
 const { createA2ARouter } = require("./a2a");
 const { createWebhookRouter, emitUserEvent, onUserEvent } = require("./webhooks");
 const { createDownloadRouter } = require("./downloads");
+const { versionHandler } = require("./app-version");
 const { createDeviceTaskRouter } = require("./device-tasks");
 const { createAccountChangesRouter } = require("./account-changes");
 const { createAccountDevicesRouter } = require("./account-devices");
@@ -721,6 +722,9 @@ app.get("/api/health", (_req, res) => {
   // guestAccess: visitors can connect with only their own Groq key.
   res.json({ status: "ok", provider: cloudProvider, ready: Boolean((cloudApiKey || configuredDefaultProvider.local) && cloudModels.length), guestAccess: true });
 });
+
+// The version of this deploy and the oldest the website may still run: a cached page older than minVersion asks to reload.
+app.get("/api/version", versionHandler(serverVersion));
 
 app.get("/api/health/agent", async (_req, res) => {
   try {
