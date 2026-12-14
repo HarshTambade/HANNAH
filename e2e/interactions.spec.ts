@@ -4,6 +4,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// The app holds a long-poll open on the account's change feed; drop routes still
+// waiting on it when a test ends, instead of failing the test on "route.fetch: Test ended".
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Press every control on every screen, signed in against a real server with a
  * database, and fail on any uncaught error, console error or 5xx it causes.
@@ -102,7 +108,7 @@ for (const screen of SCREENS) {
     });
     page.on("dialog", (dialog) => void dialog.dismiss());
     await page.goto(screen);
-    await page.waitForLoadState("networkidle").catch(() => undefined);
+    await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
 
     const seen = new Set<string>();
     for (let round = 0; round < 120; round += 1) {
@@ -121,7 +127,7 @@ for (const screen of SCREENS) {
         await page.waitForTimeout(250);
         if (!page.url().endsWith(screen)) {
           await page.goto(screen);
-          await page.waitForLoadState("networkidle").catch(() => undefined);
+          await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => undefined);
         }
         await page.keyboard.press("Escape").catch(() => undefined);
         clicked = true;

@@ -153,7 +153,16 @@ describe("requests between devices", () => {
     await expect(Continuity.handoffChat(phone.id, { chatId: "chat-1", projectId: null, messages, title: "Plan Lisbon" })).rejects.toThrow(/couldn't sync first/);
   });
 
-  it("registers this device and retries when the server doesn't know it yet", async () => {
+  it("registers this device before its first request, so the server never has to refuse it", async () => {
+    server.registered = false;
+    await Continuity.refresh();
+    expect(server.calls.map((call) => `${call.init.method ?? "GET"} ${call.path.split("?")[0]}`)).toEqual(["PUT /api/account/devices/" + MyDevices.thisId(), "GET /api/account/requests"]);
+    expect(Continuity.snapshot().error).toBe("");
+  });
+
+  it("registers again and retries when the server has forgotten this device", async () => {
+    await MyDevices.register();
+    server.calls = [];
     server.registered = false;
     await Continuity.sendToDevice(phone.id, { kind: "link", url: "https://example.com" });
     expect(server.calls.map((call) => call.init.method ?? "GET")).toEqual(["POST", "PUT", "POST"]);
@@ -169,7 +178,7 @@ describe("requests between devices", () => {
     const puts = server.calls.filter((call) => call.init.method === "PUT").map((call) => call.path.split("/").pop());
     expect(puts).toEqual([old, fresh]);
     const posts = server.calls.filter((call) => call.path === "/api/account/requests").map((call) => JSON.parse(String(call.init.body)).deviceId);
-    expect(posts).toEqual([old, fresh]);
+    expect(posts).toEqual([fresh]);
   });
 
   it("posts a watched request's outcome to the chat once, and nothing for others", async () => {

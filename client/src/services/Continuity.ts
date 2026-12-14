@@ -155,6 +155,9 @@ const deviceBody = () => ({ deviceId: DeviceTasks.device().id });
 async function call<T>(path: string | (() => string), init: RequestInit | (() => RequestInit) = {}): Promise<T> {
   // Built again for the retry: registering can give this install a new id (MyDevices.register).
   const send = () => accountRequest<T>(typeof path === "function" ? path() : path, typeof init === "function" ? init() : init);
+  // Register first rather than letting the server refuse an unknown device: a refused
+  // request shows up as an error in the browser console even when the retry succeeds.
+  if (!MyDevices.isRegistered()) await MyDevices.register();
   try {
     return await send();
   } catch (error) {

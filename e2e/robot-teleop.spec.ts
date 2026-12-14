@@ -13,6 +13,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+// The app holds a long-poll open on the account's change feed; drop routes still
+// waiting on it when a test ends, instead of failing the test on "route.fetch: Test ended".
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 const serverDir = resolve(__dirname, "../server");
 const runtimeDir = resolve(__dirname, "../robotics/runtime");
 const port = 3800 + Math.floor(Math.random() * 90);

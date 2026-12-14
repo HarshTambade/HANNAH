@@ -12,6 +12,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
+// The app holds a long-poll open on the account's change feed; drop routes still
+// waiting on it when a test ends, instead of failing the test on "route.fetch: Test ended".
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 const here = __dirname;
 const serverDir = resolve(here, "../server");
 const seeded = createRequire(join(here, "actions.spec.ts"))(join(serverDir, "test-fixtures", "seeded-repo.js")) as { BUG_LINE: string; FIXED_AVERAGE: string; createSeededRepo: (parent: string, options?: { name?: string }) => { root: string; sha: string } };

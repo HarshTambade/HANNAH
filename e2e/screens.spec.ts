@@ -5,6 +5,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// The app holds a long-poll open on the account's change feed; drop routes still
+// waiting on it when a test ends, instead of failing the test on "route.fetch: Test ended".
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Every screen, the way people actually use HANNAH, against a real server:
  *
