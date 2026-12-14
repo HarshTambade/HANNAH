@@ -10,6 +10,7 @@
     "bundle:size": "node scripts/check-bundle-size.mjs",
     "build:check-size": "npm run build && npm run bundle:size -- --strict",
     "preview": "vite preview",
+    "desktop:lite": "npm run build && node desktop-go/build.mjs",
     "cap:sync": "npm run build && cap sync && npm run cap:patch:android && npm run cap:patch:ios",
     "cap:patch:android": "node scripts/patch-capacitor-gradle.mjs",
     "cap:patch:ios": "node scripts/patch-capacitor-ios.mjs",
