@@ -33,10 +33,12 @@
 // actions only, no synthetic clicks or keys (Wayland allows those only through
 // the RemoteDesktop portal). It's unit-tested with fakes and unverified on a
 // real GNOME session. Windows uses UI Automation and SendInput through a
-// PowerShell helper (client/native/windows-control, createWindowsAdapter) that
-// needs nothing beyond Windows itself; CI runs it against Notepad on a real
+// native helper (client/native/windows-control-go, hannah-control.exe), kept
+// running while it's used, with the PowerShell helper it replaces
+// (client/native/windows-control) as the fallback; both need nothing beyond
+// Windows itself (createWindowsAdapter). CI runs them against Notepad on a real
 // Windows runner (scripts/windows-control-check.mjs).
-import { execFile as nodeExecFile } from "node:child_process";
+import { execFile as nodeExecFile, spawn as nodeSpawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, promises as fsp } from "node:fs";
 import path from "node:path";
@@ -225,20 +227,177 @@ export function windowsPowerShellPath(env = process.env) {
   return path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 }
 
+/** The native Windows helper's file name; it ships next to the PowerShell helper (resources/windows-control/). */
+export const WINDOWS_NATIVE_HELPER = "hannah-control.exe";
+
+const helperFailure = (code, message, extra = {}) => Object.assign(new ControlError(code, message), extra);
+
 /**
- * Windows: the UI Automation helper (client/native/windows-control/hannah_uia_control.ps1),
- * run by Windows PowerShell 5.1 without profiles. `-ExecutionPolicy Bypass`
- * applies to this one process, so the helper runs on PCs whose policy blocks
- * scripts; a policy set by the organization (Group Policy) still wins, and
- * the helper then can't start. Same protocol as the macOS helper, including
- * clicks and keys (SendInput). The helper's C# is compiled on the first request
- * and kept as a DLL in %LOCALAPPDATA%\HANNAH\uia-helper (rebuilt when the script
- * changes), so later requests only pay for starting PowerShell; the first one,
- * and every one where that folder can't be used, compiles: the timeout is
- * longer than on macOS, and a successful status is reused for a few seconds.
+ * A helper kept running: `<file> serve` reads one JSON request per line
+ * ({id, command, args}) and answers one JSON line per request ({id, ok, ...}).
+ * It starts on the first request, answers requests by id (several can be in
+ * flight; the helper runs them one at a time, in order), and stops after
+ * `idleMs` without a request or on close(). A request that gets no answer in
+ * `timeoutMs` fails with TIMEOUT and the helper is stopped (a UI Automation call
+ * stuck in another app can't be cancelled). If the helper exits, the requests in
+ * flight fail (never retried: one may have acted already) and the next request
+ * starts it again, after a backoff; more than `maxRestarts` exits in
+ * `restartWindowMs` and requests are refused with `fallback` set until that
+ * window passes. A helper that can't be started at all (missing, blocked,
+ * not executable) refuses every request with `fallback` set. Exported for tests.
  */
-export function createWindowsAdapter({ helperPath, execFile = nodeExecFile, env = process.env, powershell, timeoutMs = 20_000, statusMs = 5_000, now = Date.now } = {}) {
-  const run = helperRunner({
+export function createServeClient({ file, spawn = nodeSpawn, timeoutMs = 20_000, idleMs = 120_000, maxRestarts = 3, restartWindowMs = 60_000, backoffMs = 250, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  let child = null;
+  let starting = null;
+  let unusable = null; // why the helper can't be started at all
+  let nextId = 1;
+  let idleTimer = null;
+  let exits = []; // when the helper stopped unexpectedly
+  const pending = new Map(); // id -> { resolve, reject, timer }
+
+  const failAll = (error) => {
+    for (const [id, entry] of pending) { clearTimeout(entry.timer); pending.delete(id); entry.reject(error); }
+  };
+  const stop = (proc) => {
+    if (!proc) return;
+    proc.hannahStopped = true;
+    if (child === proc) child = null;
+    try { proc.stdin?.end(); } catch { /* already closed */ }
+    try { proc.kill(); } catch { /* already gone */ }
+  };
+  const scheduleIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+    if (!child || pending.size) return;
+    const proc = child;
+    idleTimer = setTimeout(() => { if (child === proc && !pending.size) stop(proc); }, idleMs);
+    idleTimer.unref?.();
+  };
+  const answer = (line) => {
+    let body;
+    try { body = JSON.parse(line); } catch { return; }
+    const entry = pending.get(body?.id);
+    if (!entry) return;
+    pending.delete(body.id);
+    clearTimeout(entry.timer);
+    const { id: _id, ...rest } = body;
+    if (rest.ok) entry.resolve(rest);
+    else entry.reject(helperFailure(rest.code || "FAILED", rest.error || "The action failed.", rest.code === "HELPER_FALLBACK" ? { fallback: true } : {}));
+    scheduleIdle();
+  };
+
+  async function start() {
+    exits = exits.filter((at) => at > now() - restartWindowMs);
+    if (exits.length >= maxRestarts) throw helperFailure("UNAVAILABLE", "HANNAH's native control helper keeps stopping; using the PowerShell helper for now.", { fallback: true });
+    if (exits.length) await sleep(backoffMs * 2 ** (exits.length - 1));
+    return new Promise((resolve, reject) => {
+      let proc;
+      try {
+        proc = spawn(file, ["serve"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+      } catch (error) {
+        unusable = error;
+        reject(helperFailure("UNAVAILABLE", `HANNAH's native control helper can't start (${error.message}).`, { fallback: true }));
+        return;
+      }
+      let spawned = false;
+      proc.once("spawn", () => {
+        spawned = true;
+        child = proc;
+        // Neither the helper nor its pipes keep the app running; a request waiting for an answer does (its timer).
+        proc.unref?.();
+        proc.stdin?.unref?.();
+        proc.stdout?.unref?.();
+        resolve(proc);
+      });
+      proc.once("error", (error) => {
+        if (spawned) return; // reported by "exit"
+        unusable = error;
+        reject(helperFailure("UNAVAILABLE", `HANNAH's native control helper can't start (${error.message}).`, { fallback: true }));
+      });
+      proc.stdin?.on("error", () => { /* the helper exited; "exit" reports it */ });
+      let buffered = "";
+      proc.stdout?.setEncoding?.("utf8");
+      proc.stdout?.on("data", (chunk) => {
+        buffered += chunk;
+        let newline;
+        while ((newline = buffered.indexOf("\n")) >= 0) {
+          const line = buffered.slice(0, newline).trim();
+          buffered = buffered.slice(newline + 1);
+          if (line) answer(line);
+        }
+      });
+      proc.once("exit", () => {
+        if (!spawned) return;
+        if (child === proc) child = null;
+        if (!proc.hannahStopped) exits.push(now());
+        failAll(new ControlError("FAILED", "HANNAH's control helper stopped unexpectedly."));
+        if (!pending.size) { clearTimeout(idleTimer); idleTimer = null; }
+      });
+    });
+  }
+
+  return {
+    /** Whether a helper process is running now (for tests and diagnostics). */
+    get running() { return Boolean(child); },
+    async request(command, options = {}) {
+      if (unusable) throw helperFailure("UNAVAILABLE", `HANNAH's native control helper can't start (${unusable.message}).`, { fallback: true });
+      clearTimeout(idleTimer);
+      idleTimer = null;
+      if (!child) {
+        starting ??= start().finally(() => { starting = null; });
+        await starting;
+      }
+      const proc = child;
+      if (!proc) throw new ControlError("FAILED", "HANNAH's control helper stopped unexpectedly.");
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new ControlError("TIMEOUT", "The app didn't answer in time."));
+          // Stuck: requests behind it would wait too. The next request starts a fresh helper.
+          exits.push(now());
+          stop(proc);
+          failAll(new ControlError("FAILED", "HANNAH's control helper stopped unexpectedly."));
+        }, timeoutMs);
+        pending.set(id, { resolve, reject, timer });
+        proc.stdin.write(`${asciiJson({ id, command, args: options })}\n`);
+      });
+    },
+    /** Stop the helper now (the app is quitting). Requests in flight fail. */
+    close() {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+      const proc = child;
+      stop(proc);
+      failAll(new ControlError("STOPPED", "HANNAH's control helper was stopped."));
+    },
+  };
+}
+
+/**
+ * Windows: the native helper (client/native/windows-control-go, hannah-control.exe)
+ * when this build has it, else, or when it can't start, the PowerShell helper
+ * (client/native/windows-control/hannah_uia_control.ps1). Both answer the same
+ * commands with the same JSON and the same refusals.
+ *
+ * The native helper runs as `hannah-control.exe serve`, started on the first
+ * request and kept running (createServeClient): a request takes milliseconds.
+ * It stops after two minutes without a request and when the app quits (close()).
+ * A request it can't do on this computer (HELPER_FALLBACK: on Windows on Arm,
+ * slider steps and moving or resizing a window) goes to the PowerShell helper.
+ *
+ * The PowerShell helper runs by Windows PowerShell 5.1 without profiles, one
+ * process per request. `-ExecutionPolicy Bypass` applies to this one process, so
+ * the helper runs on PCs whose policy blocks scripts; a policy set by the
+ * organization (Group Policy) still wins, and the helper then can't start. Its C#
+ * is compiled on the first request and kept as a DLL in
+ * %LOCALAPPDATA%\HANNAH\uia-helper (rebuilt when the script changes), so later
+ * requests only pay for starting PowerShell; the first one, and every one where
+ * that folder can't be used, compiles: the timeout is longer than on macOS.
+ * Either way, a successful status is reused for a few seconds.
+ */
+export function createWindowsAdapter({ helperPath, nativeHelperPath, exists = existsSync, spawn = nodeSpawn, execFile = nodeExecFile, env = process.env, powershell, timeoutMs = 20_000, statusMs = 5_000, idleMs = 120_000, now = Date.now } = {}) {
+  const powershellRun = helperRunner({
     execFile,
     file: powershell || windowsPowerShellPath(env),
     args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helperPath],
@@ -246,6 +405,17 @@ export function createWindowsAdapter({ helperPath, execFile = nodeExecFile, env 
     missing: "Windows PowerShell isn't available, so HANNAH's UI Automation helper can't run.",
     ascii: true,
   });
+  const native = nativeHelperPath && exists(nativeHelperPath) ? createServeClient({ file: nativeHelperPath, spawn, timeoutMs, idleMs, now }) : null;
+  const run = native
+    ? async (command, options = {}) => {
+      try {
+        return await native.request(command, options);
+      } catch (error) {
+        if (error?.fallback) return powershellRun(command, options);
+        throw error;
+      }
+    }
+    : powershellRun;
   let lastStatus = null;
   const status = async () => {
     if (lastStatus && now() - lastStatus.at < statusMs) return lastStatus.value;
@@ -256,6 +426,7 @@ export function createWindowsAdapter({ helperPath, execFile = nodeExecFile, env 
   return {
     platform: "win32",
     available: true,
+    helper: native ? "native" : "powershell",
     status,
     requestAccess: () => run("request-access"),
     observe: (options) => run("observe", options),
@@ -265,14 +436,20 @@ export function createWindowsAdapter({ helperPath, execFile = nodeExecFile, env 
     activate: (options) => run("activate", options),
     quit: (options) => run("quit", options),
     window: (options) => run("window", options),
+    /** Stop the native helper (the app is quitting). */
+    close: () => native?.close(),
   };
 }
 
 /** The adapter for this platform. On Linux and Windows, only when the helper is in this build. */
-export function createPlatformAdapter({ platform = process.platform, helperPath, execFile, exists = existsSync, env } = {}) {
+/** On Windows the native helper is looked for next to the PowerShell one unless `nativeHelperPath` says where. */
+export function createPlatformAdapter({ platform = process.platform, helperPath, nativeHelperPath, execFile, spawn, exists = existsSync, env } = {}) {
   if (platform === "darwin" && helperPath) return createMacAdapter({ helperPath, execFile });
   if (platform === "linux" && helperPath && exists(helperPath)) return createLinuxAdapter({ helperPath, execFile, env });
-  if (platform === "win32" && helperPath && exists(helperPath)) return createWindowsAdapter({ helperPath, execFile, env });
+  if (platform === "win32" && helperPath && exists(helperPath)) {
+    const native = nativeHelperPath ?? path.win32.join(path.win32.dirname(helperPath), WINDOWS_NATIVE_HELPER);
+    return createWindowsAdapter({ helperPath, nativeHelperPath: native, exists, ...(spawn ? { spawn } : {}), execFile, env });
+  }
   return createUnsupportedAdapter(platform);
 }
 

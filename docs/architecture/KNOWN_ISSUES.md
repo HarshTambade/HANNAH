@@ -296,7 +296,7 @@ From the 2026-11-18 repository audit. Each entry gives the subsystem, evidence, 
 
 ### KI-25: computer control on Windows and Linux not yet tried on real PCs (P2)
 
-- **Windows:** `createWindowsAdapter` and `client/native/windows-control/hannah_uia_control.ps1` (UI Automation and SendInput through Windows PowerShell). The rules are tested with a fake helper; the helper runs against Notepad in CI's windows-latest Electron job (`client/scripts/windows-control-check.mjs`). Not yet tried on a person's PC, with high-DPI or multiple monitors, with Store apps, or in Chromium and Electron apps.
+- **Windows:** `createWindowsAdapter` and `client/native/windows-control/hannah_uia_control.ps1` (UI Automation and SendInput through Windows PowerShell), and its Go port `hannah-control.exe` (`client/native/windows-control-go`), which the adapter prefers. The Go helper's COM, UI Automation and SendInput calls have only been compiled and run against a fake desktop, never on Windows. The rules are tested with a fake helper; the helper runs against Notepad in CI's windows-latest Electron job (`client/scripts/windows-control-check.mjs`). Not yet tried on a person's PC, with high-DPI or multiple monitors, with Store apps, or in Chromium and Electron apps.
 - **Linux:** the AT-SPI adapter acts on elements only; clicks and keys still need X11 input or, on Wayland, the desktop's remote-desktop portal. Unverified on a real GNOME session.
 - **Next:** run `node client/scripts/windows-control-check.mjs` on a Windows 11 PC, then ask HANNAH to "open Notepad and write hello" in the installed app (KI-12).
 

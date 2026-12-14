@@ -133,6 +133,23 @@ jobs:
         working-directory: hannah-os/platform
       - name: Linux desktop control (AT-SPI adapter, with a fake accessibility bus; standard library only)
         run: python -m unittest discover -s client/native/linux-control -p 'test_*.py'
+      # The native Windows control helper (hannah-control.exe): its commands, answers and refusals run here
+      # against a fake desktop; vetted and built for both Windows architectures. CI's Windows Electron job
+      # builds the shipped copy and runs it against Notepad.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: client/native/windows-control-go/go.mod
+          cache-dependency-path: client/native/windows-control-go/go.sum
+      - name: Windows desktop control (native helper; fake desktop, vet, cross-compile)
+        working-directory: client/native/windows-control-go
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::Go files need gofmt."; exit 1; }
+          go vet ./...
+          go test ./...
+          for arch in amd64 arm64; do
+            GOOS=windows GOARCH=$arch go vet ./...
+            GOOS=windows GOARCH=$arch go build -trimpath -ldflags "-s -w" -o /dev/null .
+          done
       - name: Device hub tests (protocol stacks, simulated devices, image description; standard library only)
         run: |
           python -m unittest discover -s tests -t .
@@ -293,6 +310,27 @@ jobs:
         run: node scripts/audit-gate.mjs client/electron
       - run: npx cap sync @capawesome/capacitor-electron
         working-directory: client
+      # Computer control on Windows: the native helper, built from source before packaging
+      # (electron-builder.yml ships it next to the PowerShell helper; it's never committed).
+      # On this runner GOOS/GOARCH are the host's, so go test runs the Windows build of the tests.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        if: runner.os == 'Windows'
+        with:
+          go-version-file: client/native/windows-control-go/go.mod
+          cache-dependency-path: client/native/windows-control-go/go.sum
+      - name: Build the Windows control helper (hannah-control.exe)
+        if: runner.os == 'Windows'
+        working-directory: client/native/windows-control-go
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go test ./...
+          go build -trimpath -ldflags "-s -w" -o ../windows-control/hannah-control.exe .
+          ls -l ../windows-control/hannah-control.exe
       - name: Package Electron app
         working-directory: client/electron
         shell: bash
@@ -393,11 +431,13 @@ jobs:
             grep -q '"ok":true' <<< "$status"
           done < <(find client/electron/dist -path '*HANNAH.app/Contents/Resources/app.asar.unpacked/assets/hannah-control' -type f)
           if [ "$found" = 0 ]; then echo "::error::The packaged app has no control helper (app.asar.unpacked/assets/hannah-control)."; exit 1; fi
-      # Computer control on Windows: the packaged UI Automation helper, run against a real window.
-      # The check opens Notepad on a temporary file, reads its UI Automation tree, clicks, types with
-      # real key events and reads the text back, saves with Ctrl+S and checks the file on disk,
-      # minimizes and restores the window, quits Notepad, and checks the Windows-only refusals.
-      - name: Windows control on a real window (packaged helper, Notepad)
+      # Computer control on Windows: the packaged UI Automation helpers, run against a real window.
+      # The check runs the native helper (hannah-control.exe) once per request and as `serve`, compares
+      # its answers' shape with the PowerShell helper's, then opens Notepad on a temporary file through
+      # the app's adapter (native first): reads its UI Automation tree, clicks, types with real key
+      # events and reads the text back, saves with Ctrl+S and checks the file on disk, minimizes and
+      # restores the window, quits Notepad, and checks the Windows-only refusals with both helpers.
+      - name: Windows control on a real window (packaged helpers, Notepad)
         if: runner.os == 'Windows'
         shell: bash
         timeout-minutes: 10
@@ -405,7 +445,9 @@ jobs:
           set -euo pipefail
           helper="$(find client/electron/dist -path '*win-unpacked/resources/windows-control/hannah_uia_control.ps1' -type f | head -n 1)"
           if [ -z "$helper" ]; then echo "::error::The packaged app has no Windows control helper (win-unpacked/resources/windows-control/hannah_uia_control.ps1)."; exit 1; fi
-          node client/scripts/windows-control-check.mjs --helper "$helper"
+          native="$(find client/electron/dist -path '*win-unpacked/resources/windows-control/hannah-control.exe' -type f | head -n 1)"
+          if [ -z "$native" ]; then echo "::error::The packaged app has no native Windows control helper (win-unpacked/resources/windows-control/hannah-control.exe)."; exit 1; fi
+          node client/scripts/windows-control-check.mjs --helper "$helper" --native "$native"
       - name: Enforce renderer and installer size targets
         working-directory: client/electron
         run: node ../scripts/check-bundle-size.mjs --strict --package-dir dist
