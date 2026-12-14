@@ -61,7 +61,7 @@
     "capacitor-mobilecron": "^0.2.24",
     "capacitor-native-agent": "^0.9.16",
     "llama-cpp-capacitor": "^0.1.5",
-    "lucide-react": "^0.468.0",
+    "lucide-react": "^1.90.0",
     "posthog-js": "^1.450.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
