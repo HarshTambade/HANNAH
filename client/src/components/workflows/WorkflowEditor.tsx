@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow,
-  type Connection, type Edge, type EdgeChange, type Node, type NodeChange, type NodeProps,
+  type Connection, type Edge, type EdgeChangeset, type Node, type NodeChangeset, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
@@ -391,7 +391,9 @@ function EditorInner({ workflowId, catalog, onBack, onOpenExecution }: Props) {
     };
   }), [definition, run, runState]);
 
-  const onNodesChange = useCallback((changes: NodeChange<CardNode>[]) => {
+  // @xyflow/react 13 hands over a changeset object rather than an array.
+  const onNodesChange = useCallback((changeset: NodeChangeset<CardNode>) => {
+    const changes = changeset.toArray();
     setDefinition((current) => {
       if (!current) return current;
       let nodes = current.nodes;
@@ -415,8 +417,8 @@ function EditorInner({ workflowId, catalog, onBack, onOpenExecution }: Props) {
     if (panelNode && ids.includes(panelNode)) setPanelNode(null);
   }, [definition, change, panelNode]);
 
-  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
-    const removed = changes.filter((item) => item.type === "remove").map((item) => item.id);
+  const onEdgesChange = useCallback((changeset: EdgeChangeset<Edge>) => {
+    const removed = changeset.toArray().filter((item) => item.type === "remove").map((item) => item.id);
     if (removed.length && definition) change({ ...definition, connections: definition.connections.filter((connection) => !removed.includes(connection.id)) });
   }, [definition, change]);
 
