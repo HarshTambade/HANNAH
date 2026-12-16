@@ -5,6 +5,7 @@ const {
   modelChain,
   providerKey,
   providerModelOverrides,
+  refusesLocalProvider,
   resolveProvider,
   validateBaseUrl,
 } = require("./catalog");
@@ -113,6 +114,8 @@ function signAws({ method, url, body, headers, accessKey, secretKey, sessionToke
 }
 
 function providerConfigured(provider, apiKey = providerKey(provider)) {
+  // The hosted server can't reach a model on someone's own computer or network (catalog.js).
+  if (refusesLocalProvider(provider)) return false;
   if (provider.local) return true;
   if (provider.id === "custom") return Boolean(provider.baseUrl);
   return Boolean(apiKey) || provider.id === "groq";
@@ -120,12 +123,44 @@ function providerConfigured(provider, apiKey = providerKey(provider)) {
 
 function resolveConfiguredProvider(id, apiKey) {
   const provider = resolveProvider({ id });
+  if (refusesLocalProvider(provider)) {
+    const error = new Error(`${provider.label} runs on your own computer or network, which the hosted HANNAH server can't reach. Use it from the HANNAH desktop app or a self-hosted server.`);
+    error.status = 400;
+    throw error;
+  }
   if (!providerConfigured(provider, apiKey)) {
     const error = new Error(`Configure ${provider.envKey || "provider credentials"} on the server before selecting ${provider.label}.`);
     error.status = 503;
     throw error;
   }
   return provider;
+}
+
+/**
+ * OpenAI-style messages for Ollama's native /api/chat: content parts become
+ * one text plus `images` (bare base64), which is how Ollama's vision models
+ * (qwen2.5vl, gemma3, llama3.2-vision, llava) take screenshots. Image URLs
+ * that aren't data URLs are dropped: Ollama can't fetch them, and the server
+ * shouldn't fetch arbitrary URLs for it.
+ */
+function toOllamaMessages(messages) {
+  return (Array.isArray(messages) ? messages : []).map((message) => {
+    if (!Array.isArray(message?.content)) return message;
+    const texts = [];
+    const images = [];
+    for (const part of message.content) {
+      if (typeof part === "string") texts.push(part);
+      else if (part?.type === "text") texts.push(String(part.text || ""));
+      else if (part?.type === "image_url" || part?.type === "image") {
+        const url = String(part.image_url?.url ?? part.image_url ?? part.source?.data ?? "");
+        const match = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i.exec(url);
+        if (match) images.push(match[1].replace(/\s+/g, ""));
+        else if (part?.source?.type === "base64" && typeof part.source.data === "string") images.push(part.source.data);
+      }
+    }
+    const { content: _content, ...rest } = message;
+    return { ...rest, content: texts.join("\n"), ...(images.length ? { images: [...(Array.isArray(message.images) ? message.images : []), ...images] } : {}) };
+  });
 }
 
 function normalizeOpenAiMessage(message) {
@@ -348,7 +383,7 @@ async function callProviderMeasured({ provider, apiKey, model, messages, tools, 
   };
 
   if (provider.kind === "ollama") {
-    const ollamaMessages = withSystem(messages);
+    const ollamaMessages = toOllamaMessages(withSystem(messages));
     const data = await requestJson(ollamaUrl(provider.baseUrl, "chat"), {
       method: "POST",
       headers: providerHeaders(provider, apiKey),
@@ -703,5 +738,6 @@ module.exports = {
   resolveConfiguredProvider,
   signAws,
   streamProvider,
+  toOllamaMessages,
   validateBaseUrl,
 };

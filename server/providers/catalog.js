@@ -17,6 +17,9 @@
  * without a code change.
  */
 
+const net = require("node:net");
+const { isBlockedAddress } = require("../net-guard");
+
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
 
 /**
@@ -235,8 +238,9 @@ const PROVIDERS = [
     docs: "https://platform.deepseek.com/api_keys",
     streaming: true,
     models: [
-      { id: "deepseek-chat", structuredOutput: "json_object", label: "DeepSeek V3 Chat", tools: true },
-      { id: "deepseek-reasoner", label: "DeepSeek R1 Reasoner", tools: false },
+      // DeepSeek's API takes text only: Pilot can't plan from screenshots with it.
+      { id: "deepseek-chat", structuredOutput: "json_object", label: "DeepSeek V3 Chat", tools: true, vision: false },
+      { id: "deepseek-reasoner", label: "DeepSeek R1 Reasoner", tools: false, vision: false },
     ],
   },
   {
@@ -386,6 +390,10 @@ const PROVIDERS = [
       { id: "qwen3:8b", label: "Qwen3 8B", tools: true, free: true },
       { id: "llama3.3", label: "Llama 3.3", tools: true, free: true },
       { id: "qwen2.5-coder:7b", label: "Qwen2.5 Coder 7B", tools: true, free: true },
+      // Models that see images (screenshots for Pilot); runtime.js sends them as Ollama's `images`.
+      { id: "qwen2.5vl:7b", label: "Qwen2.5-VL 7B (sees images)", tools: true, vision: true, free: true },
+      { id: "gemma3:12b", label: "Gemma 3 12B (sees images)", tools: false, vision: true, free: true },
+      { id: "llama3.2-vision", label: "Llama 3.2 Vision 11B (sees images)", tools: false, vision: true, free: true },
     ],
   },
   {
@@ -449,6 +457,34 @@ const PROVIDERS = [
 const DEFAULT_PROVIDER_ID = "groq";
 const byId = new Map(PROVIDERS.map((provider) => [provider.id, provider]));
 
+/**
+ * The hosted server (Vercel) can't reach a model server on anyone's own
+ * computer or network: a loopback or private address there would only ever
+ * mean the hosting machine itself. Such providers count as not configured
+ * on the hosted server; a self-hosted HANNAH keeps them.
+ */
+function hostedServer() {
+  return Boolean(process.env.VERCEL);
+}
+
+/** Loopback, private-network and .local addresses: reachable only from the computer or network they're on. */
+function isLocalAddress(rawUrl) {
+  let hostname;
+  try {
+    hostname = new URL(String(rawUrl)).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  if (isLocalHostname(hostname) || hostname.endsWith(".localhost") || hostname.endsWith(".local") || hostname.endsWith(".internal") || hostname.endsWith(".lan")) return true;
+  const bare = hostname.replace(/^\[|\]$/g, "");
+  return net.isIP(bare) !== 0 && isBlockedAddress(bare);
+}
+
+/** True when this server must not use the provider's address (hosted server, local address). */
+function refusesLocalProvider(provider) {
+  return hostedServer() && isLocalAddress(providerBaseUrl(provider));
+}
+
 function listProviders() {
   return PROVIDERS.map((provider) => {
     const key = providerKey(provider);
@@ -463,7 +499,8 @@ function listProviders() {
       docs: provider.docs || "",
       requiresKey: !provider.local && provider.id !== "custom",
       configured: provider.id === "groq"
-        || (provider.id === "custom" ? hasCustomBaseUrl
+        || (refusesLocalProvider(provider) ? false
+          : provider.id === "custom" ? hasCustomBaseUrl
           : provider.local ? Boolean(provider.id === "ollama" || hasCustomBaseUrl)
             : Boolean(key && providerBaseUrl(provider))),
       defaultModel: defaultModelFor(provider),
@@ -585,12 +622,15 @@ module.exports = {
   defaultModelFor,
   defaultProviderId,
   getProvider,
+  hostedServer,
+  isLocalAddress,
   isLocalHostname,
   listProviders,
   modelChain,
   providerBaseUrl,
   providerKey,
   providerModelOverrides,
+  refusesLocalProvider,
   resolveProvider,
   validateBaseUrl,
 };
