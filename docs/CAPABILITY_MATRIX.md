@@ -23,6 +23,8 @@ Issue numbers (KI-…) are in [architecture/KNOWN_ISSUES.md](architecture/KNOWN_
 | Gmail and Outlook: search, read, needs-reply, reply drafts, archive and labels, attachments, send | Partly verified: tested against recorded Google and Microsoft APIs; not run with a real account (KI-30) | same | same | same | same | same |
 | Google Chat as you: spaces, messages, post | Partly verified (KI-30) | same | same | same | same | same |
 | WhatsApp | Business number only, through Meta's Cloud API bot (Chat apps); personal WhatsApp is **Restricted** (no official API) | same | same | same | same | same |
+| HANNAH Pilot: screen agent (instant commands, streaming plan, Dry-run, Background, Drive, Guide; spec in [PILOT.md](PILOT.md)) | n/a (not in the website, nor HANNAH Lite) | Not implemented: in development on `main`, not yet verified | same | same | n/a | n/a |
+| HANNAH Pilot: Live mode (preview), voice, MCP for other agents | n/a | Not implemented: in development, not yet verified | same | same | n/a | n/a |
 | Computer control | n/a | Partly verified (KI-24) | Not implemented (KI-25) | Not implemented (KI-25) | n/a | n/a |
 | Voice turns (speech in and out, barge-in) | Verified | Verified | Partly verified | Partly verified | Partly verified | Blocked (KI-23) |
 | "Hey HANNAH" wake word | While the tab is open | Keeps listening while the window is hidden; menu bar shows it | Same as macOS, partly verified | Same as macOS, partly verified | Native foreground service with a Stop notification: not yet compiled on a dev machine or run on a phone (KI-28) | **Restricted**: no third-party wake word. "Hey Siri, talk to HANNAH" instead (KI-29) |
@@ -39,6 +41,7 @@ Issue numbers (KI-…) are in [architecture/KNOWN_ISSUES.md](architecture/KNOWN_
 | --- | --- | --- | --- |
 | Phone Bridge | Only matching contact names and numbers leave the phone; requests last one minute | None | Pairing on both devices; each call or SMS approved, then tapped on the phone |
 | Mail and Google Chat | Read through your own OAuth grant; other people's content is never treated as instructions | Provider API quotas | Connecting the account; every draft, label, archive, post or send approved |
+| HANNAH Pilot | While it runs: screen frames, push-to-talk audio and the target app's accessibility text go to the provider you picked (voice stays local with local Whisper); Private mode shares one app and blacks out the rest; password fields never read; timings stay local | Provider tokens per frame and plan; Live mode bills a realtime session | Pilot says once what it sends and to whom before the first frame; status line shows it while connected; Drive mode needs its own setting; sending, deleting, paying and credentials ask each time |
 | Wake word | Detection on the device; no audio is sent until you speak to HANNAH after it | Battery on Android while the service runs | Turned on by you; Android shows a notification the whole time |
 | Multimodal perception | Processes user images/audio | On-device first; cloud optional | Per-modality consent |
 | Memory evolution | Stores derived insights | Background, low cost | Memory consent; temporary chat turns it off per conversation |
