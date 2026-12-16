@@ -36,6 +36,7 @@ const { knownPriceFor, tokenUsageMiddleware, verifiedPriceFor } = require("./cos
 const { createV1Router } = require("./v1");
 const { createOrchestrateHandler } = require("./orchestrate");
 const { createVoiceRouter } = require("./voice");
+const { createPilotLiveRouter } = require("./pilot-live");
 const { createMediaRouter } = require("./media");
 const { createVisionRouter } = require("./vision");
 const { createMcpClientRouter } = require("./mcp-client");
@@ -660,6 +661,8 @@ app.use("/api", createWorkforceRouter({ operator: () => operator }));
 app.use("/api", createConnectionsRouter({ allowedOrigins }));
 app.use("/api", createOrchestrateHandler({ getRequestProvider, preferredProviderId, timeoutMs: cloudRequestTimeout }));
 app.use("/api", createVoiceRouter({ getRequestProvider, allowedProviderIds, timeoutMs: cloudRequestTimeout }));
+// Pilot Live: short-lived OpenAI Realtime / Gemini Live sessions, so provider keys stay here (server/pilot-live.js).
+app.use("/api", createPilotLiveRouter({ getRequestProvider, allowedProviderIds, limiter: createRateLimiter(rateLimits.desktop), timeoutMs: cloudRequestTimeout }));
 // Image and video generation in chat, with the caller's own provider key (server/media.js).
 app.use("/api", createMediaRouter({ getRequestProvider, allowedProviderIds, timeoutMs: cloudRequestTimeout }));
 // "What's on my screen?": one screenshot to one vision model (server/vision.js).
