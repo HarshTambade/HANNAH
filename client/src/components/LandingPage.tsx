@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNo
 import ConnectPanel from "./ConnectPanel";
 import {
   ArrowRight, AudioLines, Bot, Boxes, Brain, Bug, Cable, CalendarDays, Check, ChevronDown, Code2, Cpu, Download, Ear, FileText, FolderKanban, HardDrive, History, ImagePlus, LifeBuoy, LockKeyhole, Menu,
-  MonitorSmartphone, PackageOpen, Radar, ShieldCheck, Sparkles, TerminalSquare, Waypoints, Workflow, X,
+  MonitorSmartphone, MousePointerClick, PackageOpen, Radar, ShieldCheck, Sparkles, TerminalSquare, Waypoints, Workflow, X,
   Activity, CircuitBoard, FlaskConical, Gamepad2, Gauge, KeyRound, Network, Package, RefreshCw, Router, ScrollText, Server, Share2, Stethoscope,
 } from "lucide-react";
 import AvatarScene from "./AvatarScene";
@@ -15,6 +15,7 @@ import AppTour from "./AppTour";
 import { APP_VERSION, PLATFORM_DOWNLOADS, RELEASE_NOTES_URL, RELEASES_URL, REPOSITORY_URL } from "../config/project";
 import { SITE_URL } from "../config/site";
 import { ConnectorWall, FactsStrip, HeroPrompt, StartSteps, UseCases, useServerFacts, type TryIt } from "./LandingExtras";
+import { PILOT_FAQS, PILOT_PLATFORM_ROW, PILOT_WHERE, PilotSection, PilotTeaser } from "./landing/PilotSection";
 
 type LandingPageProps = {
   onStart: (credentials: { apiToken: string; groqApiKey: string }) => void;
@@ -36,7 +37,7 @@ const base = import.meta.env?.BASE_URL ?? "/";
 
 /** The website's pages, in the order the navigation shows them. */
 const PAGES: Array<{ tab: LandingTab; label: string; text: string; icon: typeof Cpu }> = [
-  { tab: "features", label: "Features", text: "Models picked for you, pictures and video clips, code that runs in your browser, workflows that run on their own, and the developer API.", icon: Sparkles },
+  { tab: "features", label: "Features", text: "HANNAH Pilot, which acts on your screen when you ask, models picked for you, pictures and video clips, code that runs in your browser, workflows that run on their own, and the developer API.", icon: Sparkles },
   { tab: "agents", label: "Agents", text: "A team of specialists for hard questions, and AI teammates that work on a cloud computer.", icon: Bot },
   { tab: "hardware", label: "Robots & devices", text: "Ask a robot or a device in plain words; every request is checked before anything moves.", icon: Cpu },
   { tab: "os", label: "HANNAH OS", text: "HANNAH as a Linux operating system, from your desktop to a robot's computer: ask your computer in plain words, and every step is checked and verified.", icon: CircuitBoard },
@@ -47,7 +48,7 @@ const PAGES: Array<{ tab: LandingTab; label: string; text: string; icon: typeof 
 
 /** Each section's page, so an old "/#section" link still lands on it. */
 const SECTION_PAGE: Record<string, LandingTab> = {
-  home: "home", try: "home", features: "features", models: "features", automation: "features", integrations: "features", connect: "features", developers: "features",
+  home: "home", try: "home", "pilot-intro": "home", features: "features", pilot: "features", "pilot-voice": "features", "pilot-privacy": "features", models: "features", automation: "features", integrations: "features", connect: "features", developers: "features",
   agents: "agents", workforce: "agents", robots: "hardware", devices: "hardware", os: "os", "hannah-os": "os", "robot-os": "os", privacy: "privacy", download: "download", start: "download", faq: "faq", roadmap: "faq", support: "faq",
 };
 
@@ -491,9 +492,9 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
             <div className="landing-hero-grid pointer-events-none absolute inset-0" aria-hidden="true" />
             <section id="home" tabIndex={-1} className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 pb-16 pt-12 outline-none sm:px-8 sm:pt-16 lg:grid-cols-[1.08fr_0.92fr] lg:gap-10 lg:px-12 lg:pb-24 lg:pt-20">
               <div className="min-w-0 max-w-[40rem]">
-                <a {...pageLink("os")} className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-slate-200 transition hover:border-sky-300/50 hover:text-white">
+                <a {...pageLink("features", "pilot")} className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-slate-200 transition hover:border-sky-300/50 hover:text-white">
                   <span className="rounded-full bg-sky-400/20 px-1.5 py-px font-semibold text-sky-200">New</span>
-                  <span className="truncate">HANNAH OS: an AI-native operating system, built on Linux</span> <ArrowRight size={12} className="shrink-0" />
+                  <span className="truncate">HANNAH Pilot: say it, and HANNAH does it on your screen</span> <ArrowRight size={12} className="shrink-0" />
                 </a>
                 <h1 className="mt-7 font-display text-[clamp(2.6rem,5.8vw,5.1rem)] font-medium leading-[1.02] tracking-[-0.045em] text-white">
                   Your Personal AI.
@@ -501,7 +502,7 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
                   <span className="block">Your World.</span>
                 </h1>
                 <p className="mt-6 max-w-[34rem] text-[17px] leading-[1.7] text-slate-300">
-                  An AI companion that talks with you, remembers what you ask her to, and gets real work done in the web, your tools and your workflows. You choose the model. You approve every action.
+                  An AI companion that talks with you, remembers what you ask her to, and gets real work done in the web, your tools, your workflows and, on the desktop, the apps on your screen. You choose the model. You approve every action.
                 </p>
                 <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
                   <button type="button" onClick={openKeyDialog} className="group inline-flex min-h-[3.25rem] items-center justify-center gap-3 rounded-2xl bg-white px-6 text-sm font-semibold text-ink shadow-[0_18px_50px_-20px_rgba(125,211,252,0.7)] transition hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300">
@@ -554,6 +555,9 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
             </div>
           </section>
 
+          {/* HANNAH Pilot */}
+          <PilotTeaser link={pageLink("features", "pilot")} />
+
           {/* Explore */}
           <ExploreGrid pageLink={pageLink} />
 
@@ -570,8 +574,15 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
         {tab === "features" && (
           <>
           <section id="features" tabIndex={-1} className="mx-auto max-w-7xl px-5 py-14 outline-none sm:px-8 sm:py-20 lg:py-24 lg:px-12">
-            <SectionHeading level={1} kicker="Features" title="One companion. Every kind of intelligence.">Four things HANNAH is built around, and everything else it does. Each feature is labelled when it's in beta or still coming.</SectionHeading>
-            <div className="mt-10 grid gap-3 md:grid-cols-2">
+            <SectionHeading level={1} kicker="Features" title="One companion. Every kind of intelligence.">HANNAH Pilot, the four things HANNAH is built around, and everything else it does. Each feature is labelled when it's in beta or still coming.</SectionHeading>
+            <a {...pageLink("features", "pilot")} className="group mt-10 flex gap-4 rounded-2xl border border-sky-200 bg-sky-50/70 p-6 transition hover:border-sky-300 hover:shadow-soft">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-sky-700"><MousePointerClick size={19} strokeWidth={1.8} aria-hidden="true" /></span>
+              <span>
+                <span className="flex flex-wrap items-center gap-1.5 text-[16px] font-semibold text-ink">HANNAH Pilot: say it, and HANNAH does it on your screen <StatusChip status="beta" /> <ArrowRight size={14} className="text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-brand-600" aria-hidden="true" /></span>
+                <span className="mt-1.5 block text-[14px] leading-6 text-slate-600">Instant commands, a plan that streams step by step, a safety gate on every step, four modes and Esc twice to stop. Talk with push to talk, or connect Claude Code, Codex or Cursor over MCP. {PILOT_WHERE}</span>
+              </span>
+            </a>
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
               {([
                 { tab: "features", id: "models", icon: Cpu, title: "Any model, picked for you", text: "23 providers, cloud or on your own hardware. Auto mode chooses a model for each message, explains why, and falls back if a provider fails.", accent: "text-sky-700 bg-sky-50" },
                 { tab: "agents", id: "agents", icon: Bot, title: "Agents that get work done", text: "A team of Research, Coding, Memory and Tasks agents plans, works in parallel and checks the result. On desktop, they can work in folders you share.", accent: "text-violet-700 bg-violet-50" },
@@ -603,6 +614,9 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
               })}
             </ul>
           </section>
+
+          {/* HANNAH Pilot */}
+          <PilotSection providers={[...providers.cloud, "Ollama", "LM Studio", "llama.cpp", "vLLM / LiteLLM"]} />
 
           {/* Models */}
           <section id="models" tabIndex={-1} className="border-y border-slate-200/70 bg-white/60 outline-none">
@@ -919,7 +933,7 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
                     <tr><th scope="col" className="px-4 py-3 font-semibold">Feature</th>{matrix.columns.map((column) => <th key={column} scope="col" className="px-4 py-3 font-semibold">{column}</th>)}</tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {matrix.rows.map(([feature, ...cells]) => (
+                    {[...matrix.rows, PILOT_PLATFORM_ROW].map(([feature, ...cells]) => (
                       <tr key={feature}>
                         <th scope="row" className="px-4 py-3 font-medium text-ink">{feature}</th>
                         {cells.map((cell, index) => (
@@ -952,7 +966,7 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
             <div className="mx-auto max-w-4xl px-5 py-14 sm:px-8 sm:py-20 lg:py-24">
               <SectionHeading level={1} kicker="Questions" title="Frequently asked." />
               <div className="mt-8 divide-y divide-slate-200 rounded-2xl border border-slate-200/80 bg-white">
-                {faqs.map(({ q, a }) => (
+                {[...PILOT_FAQS, ...faqs].map(({ q, a }) => (
                   <details key={q} className="group px-5 py-1">
                     <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 text-[15px] font-semibold text-ink">
                       {q}
@@ -1041,6 +1055,7 @@ export default function LandingPage({ onStart, onIntegrations, onMarketplace, on
               <p className="font-semibold text-ink">Product</p>
               <ul className="mt-3 space-y-2 text-slate-600">
                 <li><button type="button" onClick={openKeyDialog} className="hover:text-ink">Open the web app</button></li>
+                <li><a {...pageLink("features", "pilot")} className="hover:text-ink">HANNAH Pilot</a></li>
                 <li><a {...pageLink("features", "models")} className="hover:text-ink">AI models</a></li>
                 <li><a {...pageLink("agents")} className="hover:text-ink">AI agents</a></li>
                 <li><a {...pageLink("features", "automation")} className="hover:text-ink">Automation</a></li>
