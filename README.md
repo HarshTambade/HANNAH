@@ -11,7 +11,7 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-source--available-orange" alt="Source-available license"></a>
 </p>
 
-HANNAH (formerly **Shanaya**) is a source-available AI companion for the web, Android, iOS, macOS, Windows and Linux. You talk to her in a chat beside a real-time 3D avatar that reacts to the emotion of each reply. She can remember what you ask her to remember, use a small set of device tools, and run on a cloud model, a local server, or entirely on your device.
+HANNAH (formerly **Shanaya**) is a source-available AI companion for the web, Android, iOS, macOS, Windows and Linux. You talk to her in a chat beside a real-time 3D avatar that reacts to the emotion of each reply. She can remember what you ask her to remember, use a small set of device tools, act on your screen in the desktop app with [HANNAH Pilot](#hannah-pilot), and run on a cloud model, a local server, or entirely on your device.
 
 Three rules shape the product:
 
@@ -19,7 +19,11 @@ Three rules shape the product:
 2. **Bring your own key (BYOK).** Paste your own free Groq key and start talking: no account, no sign-up. An operator access token is optional. Keys are kept for the browser tab session only.
 3. **Nothing runs unchecked.** Every tool call is reviewed by the **GuardianAgent** first, and anything that changes your device or data also waits for **your approval**.
 
-> **Status:** active development. The latest release is [v1.9.0](https://github.com/HarshTambade/HANNAH/releases/tag/v1.9.0). `main` is version **1.9.0**. What's new in 1.9.0 (see [1.9.0 in the changelog](./docs/CHANGELOG.md)):
+> **Status:** active development. The latest release is [v1.9.0](https://github.com/HarshTambade/HANNAH/releases/tag/v1.9.0). `main` is version **1.9.0**.
+>
+> **Next, on `main`: [HANNAH Pilot](#hannah-pilot) (beta).** Say it, and HANNAH does it on your screen in the desktop app for Windows, macOS and Linux: instant commands, a streaming plan behind one safety gate, Dry-run, Background, Drive and Guide modes, push to talk with an optional local Whisper, Live mode (preview), and MCP for Claude Code, Codex and Cursor. Not in HANNAH Lite, the website or the phone apps.
+>
+> What's new in 1.9.0 (see [1.9.0 in the changelog](./docs/CHANGELOG.md)):
 > - **Updates everywhere:** the Android and iOS apps tell you when a newer HANNAH is published and take you to it; the desktop app checks every few hours, downloads updates itself and can restart into them; the website offers a reload after a deploy. See [Updates](#updates).
 > - **HANNAH OS (experimental):** 83 allowlisted actions (Bluetooth pairing, networks, displays, sessions, security events, containers), desktop notifications, scheduled requests, skills that can't approve their own changes, encrypted memory sync, offline voice. CI builds every edition and boots the Robot OS image in QEMU; **no image is released yet.** See [HANNAH OS](#hannah-os-the-operating-system).
 > - **Devices (beta):** the hub speaks MQTT, Modbus (TCP and serial), HTTP, OPC UA and Bluetooth LE, and reaches Matter, Z-Wave and Zigbee devices through their controllers. **Tested with simulators only.** See [Devices](#devices).
@@ -63,6 +67,7 @@ Three rules shape the product:
 - [Devices](#devices)
 - [MCP integration](#mcp-integration)
 - [Desktop files and terminal](#desktop-files-and-terminal)
+- [HANNAH Pilot](#hannah-pilot)
 - [HANNAH uses your apps (macOS and Windows)](#hannah-uses-your-apps-macos-and-windows)
 - [Desktop computer use](#desktop-computer-use)
 - [Command-line tool](#command-line-tool)
@@ -1448,6 +1453,70 @@ Design and verification: [`docs/DEVICE_INTELLIGENCE.md`](./docs/DEVICE_INTELLIGE
 
 ---
 
+## HANNAH Pilot
+
+**Say it, and HANNAH does it on your screen.** Pilot is HANNAH's screen agent in the desktop app for **Windows, macOS and Linux** (beta, in development on `main`). Talk or type, and HANNAH works in the app you're using: it clicks, types, scrolls and opens things while you watch each step. Pilot isn't in [HANNAH Lite](#hannah-lite-for-windows), the website or the phone apps. The full specification is [`docs/PILOT.md`](./docs/PILOT.md); the design credits are in [`NOTICE.md`](./NOTICE.md).
+
+**How it works**
+
+1. **Instant commands first.** "scroll down", "next tab", "zoom in", "press ctrl+t", "click", "type hello", "open Notepad", "again", "a little more" run in about a millisecond, with no model call, through the same safety gate and mode as everything else.
+2. **Otherwise the plan streams.** The planner model sees the newest screen frame, the target app's numbered accessibility elements and your request, and writes one command per line. Each line is checked and run as soon as it's complete, while the model is still writing the next.
+3. **Quick judgments go to a decision lane** (is this speech for me, is the step done, is this risky, is the plan stale): a small structured-output call, or an offline heuristic.
+4. **Every line passes the safety gate**, HANNAH's existing permission policy. Sending, deleting, paying and anything with credentials ask first with a countdown (**Cancel** / **Now**); everything else runs. Captcha and 2FA screens are never acted on.
+5. **It looks again** after acting, and the planner continues until it writes `done`.
+
+**Esc twice** within one second stops everything, in every mode.
+
+**Modes**
+
+| Mode | What it does | Your pointer | When you touch the mouse or keyboard |
+| --- | --- | --- | --- |
+| Dry-run | Plans and shows the target. Does nothing. | untouched | the current command stops |
+| Background (default) | Acts through accessibility (press, focus, set text) in the target app; another app can stay in front. Falls back to input for that app only. | never moves | nothing |
+| Drive | Real mouse and keyboard. Needs **Allow Drive mode** in Settings. | moves | you take over: it stops and releases held keys and buttons |
+| Guide | Answers "how do I…?": flies the companion to the spot and can circle, highlight or draw an arrow. Refuses every acting command. | never moves | nothing |
+
+**Voice.** Push to talk: hold **Ctrl+Space** (**Ctrl+Shift+Space** where Ctrl+Space switches input source); you can change it. Speech-to-text uses your configured provider, or a **local Whisper** server on a loopback address only (`127.0.0.1` or `::1`; no redirects, no proxy, no key). `stt_language` (ISO 639-1) helps with short clips. Spoken replies are **off by default**; turned on, they use the device's own voice, and the talk shortcut or Esc stops them at once.
+
+**Live mode (preview).** One realtime model, OpenAI Realtime or Gemini Live, connected with short-lived tokens that the HANNAH server mints, hears you continuously, sees about one frame a second while you talk and acts through tools: `act` (command lines), `find` (accessibility first), `check` (the decision lane), `say` and `task` (hands longer work to the planner). Same gate, same modes, same Esc twice. It's a preview: expect rough edges.
+
+**Any model.** The planner runs on the model you choose in HANNAH, from the providers in [Model routing](#model-routing) (cloud providers with your key, or Ollama, LM Studio, llama.cpp and vLLM/LiteLLM on your own hardware). It looks at the screen, so pick a model that sees images.
+
+**Use HANNAH from Claude Code, Codex or Cursor (MCP).** The desktop app serves MCP on `127.0.0.1` with a bearer token (**Settings → Pilot → MCP**), and over stdio through `hannah-pilot-mcp`:
+
+```bash
+# Claude Code
+claude mcp add hannah-pilot -- hannah-pilot-mcp
+
+# Codex
+codex mcp add hannah-pilot -- hannah-pilot-mcp
+```
+
+```json
+// Cursor: ~/.cursor/mcp.json
+{ "mcpServers": { "hannah-pilot": { "command": "hannah-pilot-mcp" } } }
+```
+
+Tools: `hannah_observe`, `hannah_run_task`, `hannah_task_status`, `hannah_tasks`, `hannah_act`, `hannah_decide`, `hannah_stop`, `hannah_set_mode`. Everything another agent asks for goes through the same gate and mode as your own requests.
+
+**What leaves your computer.** Before the first frame is sent, Pilot says once: "HANNAH sends your screen, your voice and the text of the app you are using to *provider* while Pilot is running." While connected, the status line shows "Screen → *provider*".
+
+| What | Where it goes |
+| --- | --- |
+| Screen frames, while Pilot runs | The provider you picked |
+| Your voice (push-to-talk clips) | Your speech-to-text provider; with local Whisper, nowhere |
+| The text of the app you're using (its accessibility elements) | The provider you picked, with your request |
+| Password fields | Never read, never sent |
+| Timings (six clocks per action: observation, transport, inference, dispatch, app response, feedback) | Stay on this device; **Settings → Pilot → Recent runs** shows them |
+
+**Private mode** shares one app: frames outside its windows are blacked out and accessibility reads that app only.
+
+**Per-app notes.** Instructions for one app only ("In Mail, sign emails 'Best, Sam'"), sent only while that app is the target or in front. They can't turn confirmations off. Up to 10 apps, 5 notes each.
+
+**Safety, in short:** one gate for every step (instant, planned, Live or from another agent); sending, deleting, paying and credentials always ask first; captcha and 2FA screens are never acted on; password fields are never read; Drive mode is off until you allow it and yields the moment you touch the mouse or keyboard; Esc twice stops everything.
+
+---
+
 ## HANNAH uses your apps (macOS and Windows)
 
 In the macOS and Windows desktop apps (beta), ask HANNAH to use the app in front of you. For example: "press Save", "fill in this form", "switch to my browser and scroll down", "minimize this window", or "close this app".
@@ -1610,7 +1679,7 @@ HANNAH Lite is a small Windows app for people who only want to chat: the website
 
 **What works.** Everything the website does, against the hosted HANNAH server: chat, the agents and tools that run on the server, accounts, sync across devices, connectors and the update screen. It keeps its window size and place, allows one copy at a time (opening it again brings the window forward), has a tray icon with **Show HANNAH** and **Quit HANNAH**, and can keep running in the tray when its window is closed (off by default; a checkbox in the tray menu). Links to other sites open in your default browser.
 
-**What it leaves out**, compared with the [full desktop app](#downloads): computer control (HANNAH using your apps, screenshots, mouse and keyboard), MCP servers on your computer, local files and terminal, the always-on-top companion window, global shortcuts including the emergency stop, local models (Ollama, LM Studio) and the self-installing updater. The page identifies itself as the website, so these features are absent exactly as they are in a browser.
+**What it leaves out**, compared with the [full desktop app](#downloads): computer control (HANNAH using your apps, screenshots, mouse and keyboard), MCP servers on your computer, local files and terminal, the always-on-top companion window, global shortcuts including the emergency stop, [HANNAH Pilot](#hannah-pilot), local models (Ollama, LM Studio) and the self-installing updater. The page identifies itself as the website, so these features are absent exactly as they are in a browser.
 
 **How it works.** The exe carries the web client (zipped) and serves it to WebView2 from its own origin. Calls to `/api`, `/v1`, `/download`, `/s` and `/mcp` go through a small proxy in the app to the HANNAH server, so the session cookie stays first-party, as on the website. The 3D avatar, the Draco decoder and the in-browser model worker aren't in the exe: they come from the HANNAH website the first time the page needs them, and WebView2 caches them. The server is `https://hannah.eliteforums.in` unless `HANNAH_SERVER_URL` (environment) or `serverUrl` in `%APPDATA%\HANNAH Lite\settings.json` names another one. Its data (window place, settings, and WebView2's cookies and storage) is in `%APPDATA%\HANNAH Lite`. Two limits come from Wails on Windows: it hands a response to WebView2 only once it's complete, so streamed answers (Studio, the operator) appear all at once at the end; and a response that sets more than one cookie at once can lose them (HANNAH's server sets one at a time).
 
@@ -1988,6 +2057,7 @@ To report a security issue, follow [`SECURITY.md`](./SECURITY.md): use GitHub's 
 | Devices and HANNAH OS: architecture, compatibility, security, deployment, tests, blockers, tracker | [`hannah-os/`](./hannah-os/HANNAH_OS_MASTER_ARCHITECTURE.md), [device JavaScript SDK](./hannah-os/sdk/devices/js/README.md) |
 | API, MCP, the command-line tool and plugins | [`docs/API-INTEGRATION.md`](./docs/API-INTEGRATION.md) |
 | Research and Document Studio: pipeline, guarantees, API, limits | [`docs/RESEARCH_AND_DOCUMENTS.md`](./docs/RESEARCH_AND_DOCUMENTS.md) |
+| HANNAH Pilot: command grammar, modes, voice, Live, MCP, what leaves your computer | [`docs/PILOT.md`](./docs/PILOT.md), credits in [`NOTICE.md`](./NOTICE.md) |
 | Desktop and phone features: screen, apps, computer control, browser, Phone Bridge | [`docs/DEVICE_INTELLIGENCE.md`](./docs/DEVICE_INTELLIGENCE.md) |
 | Workflows | [`docs/WORKFLOWS.md`](./docs/WORKFLOWS.md) |
 | Known issues and what's verified | [`docs/architecture/KNOWN_ISSUES.md`](./docs/architecture/KNOWN_ISSUES.md), [`docs/architecture/PLATFORM_COMPATIBILITY.md`](./docs/architecture/PLATFORM_COMPATIBILITY.md) |
