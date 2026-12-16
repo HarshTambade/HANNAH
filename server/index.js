@@ -664,6 +664,8 @@ app.use("/api", createVoiceRouter({ getRequestProvider, allowedProviderIds, time
 app.use("/api", createMediaRouter({ getRequestProvider, allowedProviderIds, timeoutMs: cloudRequestTimeout }));
 // "What's on my screen?": one screenshot to one vision model (server/vision.js).
 app.use("/api", createVisionRouter({ usableProviders, normalizeRouting: router.normalizeRouting, privacyBlocks: router.privacyBlocks, timeoutMs: cloudRequestTimeout }));
+// HANNAH Pilot doctor: which providers this caller can use and whether the planner model answers (server/pilot-doctor.js).
+app.use("/api", require("./pilot-doctor").createPilotDoctorRouter({ getRequestProvider, preferredProviderId, usableProviders, timeoutMs: cloudRequestTimeout }));
 // Outside MCP servers (operator-configured, operator-only routes).
 app.use("/api", createMcpClientRouter({ timeoutMs: cloudRequestTimeout }));
 // Connectors people sign in to themselves; the browser keeps their tokens.
