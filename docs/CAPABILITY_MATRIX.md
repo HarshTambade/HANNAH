@@ -23,8 +23,8 @@ Issue numbers (KI-…) are in [architecture/KNOWN_ISSUES.md](architecture/KNOWN_
 | Gmail and Outlook: search, read, needs-reply, reply drafts, archive and labels, attachments, send | Partly verified: tested against recorded Google and Microsoft APIs; not run with a real account (KI-30) | same | same | same | same | same |
 | Google Chat as you: spaces, messages, post | Partly verified (KI-30) | same | same | same | same | same |
 | WhatsApp | Business number only, through Meta's Cloud API bot (Chat apps); personal WhatsApp is **Restricted** (no official API) | same | same | same | same | same |
-| HANNAH Pilot: screen agent (instant commands, streaming plan, Dry-run, Background, Drive, Guide; spec in [PILOT.md](PILOT.md)) | n/a (not in the website, nor HANNAH Lite) | Not implemented: in development on `main`, not yet verified | same | same | n/a | n/a |
-| HANNAH Pilot: Live mode (preview), voice, MCP for other agents | n/a | Not implemented: in development, not yet verified | same | same | n/a | n/a |
+| HANNAH Pilot: screen agent (instant commands, streaming plan, Dry-run, Background, Drive, Guide; spec in [PILOT.md](PILOT.md)) | n/a (not in the website, nor HANNAH Lite) | Beta: implemented and unit-tested; not yet verified in a real desktop session | same | same | n/a | n/a |
+| HANNAH Pilot: Live mode (preview), voice, MCP for other agents | n/a | Beta (Live mode preview): implemented and unit-tested; not yet verified against the live providers | same | same | n/a | n/a |
 | Computer control | n/a | Partly verified (KI-24) | Not implemented (KI-25) | Not implemented (KI-25) | n/a | n/a |
 | Voice turns (speech in and out, barge-in) | Verified | Verified | Partly verified | Partly verified | Partly verified | Blocked (KI-23) |
 | "Hey HANNAH" wake word | While the tab is open | Keeps listening while the window is hidden; menu bar shows it | Same as macOS, partly verified | Same as macOS, partly verified | Native foreground service with a Stop notification: not yet compiled on a dev machine or run on a phone (KI-28) | **Restricted**: no third-party wake word. "Hey Siri, talk to HANNAH" instead (KI-29) |

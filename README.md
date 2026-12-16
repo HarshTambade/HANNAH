@@ -1455,7 +1455,7 @@ Design and verification: [`docs/DEVICE_INTELLIGENCE.md`](./docs/DEVICE_INTELLIGE
 
 ## HANNAH Pilot
 
-**Say it, and HANNAH does it on your screen.** Pilot is HANNAH's screen agent in the desktop app for **Windows, macOS and Linux** (beta, in development on `main`). Talk or type, and HANNAH works in the app you're using: it clicks, types, scrolls and opens things while you watch each step. Pilot isn't in [HANNAH Lite](#hannah-lite-for-windows), the website or the phone apps. The full specification is [`docs/PILOT.md`](./docs/PILOT.md); the design credits are in [`NOTICE.md`](./NOTICE.md).
+**Say it, and HANNAH does it on your screen.** Pilot is HANNAH's screen agent in the desktop app for **Windows, macOS and Linux** (beta). Talk or type, and HANNAH works in the app you're using: it clicks, types, scrolls and opens things while you watch each step. Pilot isn't in [HANNAH Lite](#hannah-lite-for-windows), the website or the phone apps. The full specification is [`docs/PILOT.md`](./docs/PILOT.md); the design credits are in [`NOTICE.md`](./NOTICE.md).
 
 **How it works**
 
@@ -1478,23 +1478,30 @@ Design and verification: [`docs/DEVICE_INTELLIGENCE.md`](./docs/DEVICE_INTELLIGE
 
 **Voice.** Push to talk: hold **Ctrl+Space** (**Ctrl+Shift+Space** where Ctrl+Space switches input source); you can change it. Speech-to-text uses your configured provider, or a **local Whisper** server on a loopback address only (`127.0.0.1` or `::1`; no redirects, no proxy, no key). `stt_language` (ISO 639-1) helps with short clips. Spoken replies are **off by default**; turned on, they use the device's own voice, and the talk shortcut or Esc stops them at once.
 
-**Live mode (preview).** One realtime model, OpenAI Realtime or Gemini Live, connected with short-lived tokens that the HANNAH server mints, hears you continuously, sees about one frame a second while you talk and acts through tools: `act` (command lines), `find` (accessibility first), `check` (the decision lane), `say` and `task` (hands longer work to the planner). Same gate, same modes, same Esc twice. It's a preview: expect rough edges.
+**Live mode (preview).** One realtime model, OpenAI Realtime or Gemini Live, connected with short-lived tokens that the HANNAH server mints, hears you continuously, sees the screen while you talk (one frame every 5 seconds for now, the desktop screenshot limit) and acts through tools: `act` (command lines), `find` (accessibility first), `check` (the decision lane), `say` and `task` (hands longer work to the planner). Same gate, same modes, same Esc twice. It's a preview: expect rough edges.
 
 **Any model.** The planner runs on the model you choose in HANNAH, from the providers in [Model routing](#model-routing) (cloud providers with your key, or Ollama, LM Studio, llama.cpp and vLLM/LiteLLM on your own hardware). It looks at the screen, so pick a model that sees images.
 
-**Use HANNAH from Claude Code, Codex or Cursor (MCP).** The desktop app serves MCP on `127.0.0.1` with a bearer token (**Settings → Pilot → MCP**), and over stdio through `hannah-pilot-mcp`:
+**Use HANNAH from Claude Code, Codex or Cursor (MCP).** The desktop app serves MCP at `http://127.0.0.1:8766/mcp` with a bearer token (**Settings → Pilot → MCP** shows the token and these lines filled in), and over stdio through `client/scripts/hannah-pilot-mcp.mjs`:
 
 ```bash
-# Claude Code
-claude mcp add hannah-pilot -- hannah-pilot-mcp
+# Claude Code (HTTP)
+claude mcp add --transport http hannah http://127.0.0.1:8766/mcp --header "Authorization: Bearer <token>"
 
-# Codex
-codex mcp add hannah-pilot -- hannah-pilot-mcp
+# Claude Code (stdio)
+claude mcp add hannah -- node /path/to/HANNAH/client/scripts/hannah-pilot-mcp.mjs
+```
+
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.hannah]
+command = "node"
+args = ["/path/to/HANNAH/client/scripts/hannah-pilot-mcp.mjs"]
 ```
 
 ```json
 // Cursor: ~/.cursor/mcp.json
-{ "mcpServers": { "hannah-pilot": { "command": "hannah-pilot-mcp" } } }
+{ "mcpServers": { "hannah": { "url": "http://127.0.0.1:8766/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
 ```
 
 Tools: `hannah_observe`, `hannah_run_task`, `hannah_task_status`, `hannah_tasks`, `hannah_act`, `hannah_decide`, `hannah_stop`, `hannah_set_mode`. Everything another agent asks for goes through the same gate and mode as your own requests.

@@ -33,11 +33,11 @@ const LEAVES: Array<[string, string, string]> = [
   ["Timings", "Six clocks per action", "Stay on this device"],
 ];
 
-/** The stdio command from docs/PILOT.md (Settings → Pilot → MCP also offers a local HTTP address with a token). */
+/** The connect lines from docs/PILOT.md; Settings → Pilot → MCP shows them with your own token filled in. */
 const MCP_SNIPPETS: Array<[string, string]> = [
-  ["Claude Code", "claude mcp add hannah-pilot -- hannah-pilot-mcp"],
-  ["Codex", "codex mcp add hannah-pilot -- hannah-pilot-mcp"],
-  ["Cursor (mcp.json)", `{ "mcpServers": { "hannah-pilot": { "command": "hannah-pilot-mcp" } } }`],
+  ["Claude Code", `claude mcp add --transport http hannah http://127.0.0.1:8766/mcp --header "Authorization: Bearer <token>"`],
+  ["Codex (config.toml)", `[mcp_servers.hannah]\ncommand = "node"\nargs = ["<HANNAH>/client/scripts/hannah-pilot-mcp.mjs"]`],
+  ["Cursor (mcp.json)", `{ "mcpServers": { "hannah": { "url": "http://127.0.0.1:8766/mcp", "headers": { "Authorization": "Bearer <token>" } } } }`],
 ];
 
 const MCP_TOOLS = ["hannah_observe", "hannah_run_task", "hannah_task_status", "hannah_tasks", "hannah_act", "hannah_decide", "hannah_stop", "hannah_set_mode"];
@@ -57,7 +57,7 @@ export const PILOT_FAQS = [
   },
   {
     q: "Can Claude Code, Codex or Cursor use HANNAH Pilot?",
-    a: "Yes. The desktop app is an MCP server, over stdio through hannah-pilot-mcp or on 127.0.0.1 with a token from Settings → Pilot → MCP. Other agents can look at the screen, run tasks, act, change the mode and stop, always through the same safety gate and mode as you.",
+    a: "Yes. The desktop app is an MCP server, on 127.0.0.1:8766 with a token from Settings → Pilot → MCP, or over stdio through client/scripts/hannah-pilot-mcp.mjs. Other agents can look at the screen, run tasks, act, change the mode and stop, always through the same safety gate and mode as you.",
   },
 ] as const;
 
@@ -153,16 +153,16 @@ export function PilotSection({ providers }: { providers: readonly string[] }) {
         <h2 id="pilot-voice-title" className="sr-only">Pilot: voice, Live mode, other agents and models</h2>
         <div className="grid gap-3 lg:grid-cols-2">
           <article className="rounded-2xl border border-slate-200/80 bg-white p-6">
-            <h3 className="flex items-center gap-2 text-[17px] font-semibold text-ink"><Mic size={18} className="text-sky-700" aria-hidden="true" /> Hold a key and talk</h3>
+            <h3 className="flex items-center gap-2 text-[17px] font-semibold text-ink"><Mic size={18} className="text-sky-700" aria-hidden="true" /> Press a key and talk</h3>
             <ul className="mt-3 space-y-2 text-[14px] leading-6 text-slate-600">
-              <li className="flex gap-2"><Keyboard size={15} className="mt-1 shrink-0 text-slate-500" aria-hidden="true" /><span>Push to talk: hold <kbd className="rounded border border-slate-300 bg-slate-50 px-1 font-mono text-[12px] text-ink">Ctrl+Space</kbd> (or <kbd className="rounded border border-slate-300 bg-slate-50 px-1 font-mono text-[12px] text-ink">Ctrl+Shift+Space</kbd> where that switches keyboard input). You can change it.</span></li>
-              <li className="flex gap-2"><LockKeyhole size={15} className="mt-1 shrink-0 text-slate-500" aria-hidden="true" /><span>Speech-to-text through your provider, or a local Whisper on your own computer: loopback only, no key, no proxy.</span></li>
+              <li className="flex gap-2"><Keyboard size={15} className="mt-1 shrink-0 text-slate-500" aria-hidden="true" /><span>Push to talk: press <kbd className="rounded border border-slate-300 bg-slate-50 px-1 font-mono text-[12px] text-ink">Ctrl+Space</kbd> (or <kbd className="rounded border border-slate-300 bg-slate-50 px-1 font-mono text-[12px] text-ink">Ctrl+Shift+Space</kbd> where that switches keyboard input), talk, and press it again to send. You can change it.</span></li>
+              <li className="flex gap-2"><LockKeyhole size={15} className="mt-1 shrink-0 text-slate-500" aria-hidden="true" /><span>Speech-to-text through your provider, or a local Whisper on your own computer: only at 127.0.0.1 or [::1], no key, no proxy.</span></li>
               <li className="flex gap-2"><Radio size={15} className="mt-1 shrink-0 text-slate-500" aria-hidden="true" /><span>Spoken replies are off by default. Turned on, they use your device's own voice, and the talk key or Esc silences them at once.</span></li>
             </ul>
           </article>
           <article className="rounded-2xl border border-slate-200/80 bg-white p-6">
             <h3 className="flex flex-wrap items-center gap-2 text-[17px] font-semibold text-ink"><Radio size={18} className="text-violet-700" aria-hidden="true" /> Live mode <PreviewChip /></h3>
-            <p className="mt-3 text-[14px] leading-6 text-slate-600">One realtime model, OpenAI Realtime or Gemini Live, listens continuously and sees about one frame a second while you talk, then acts through the same tools: act, find, check, say, and hand longer work to the planner. It connects with short-lived tokens that HANNAH's server mints.</p>
+            <p className="mt-3 text-[14px] leading-6 text-slate-600">One realtime model, OpenAI Realtime or Gemini Live, listens continuously and sees your screen while you talk, then acts through the same tools: act, find, check, say, and hand longer work to the planner. It connects with short-lived tokens that HANNAH's server mints.</p>
             <p className="mt-3 text-[13px] leading-6 text-slate-500">Same safety gate, same four modes, same Esc twice. It's a preview: expect rough edges.</p>
           </article>
         </div>
