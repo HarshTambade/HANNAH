@@ -478,6 +478,7 @@ const STOP_CONTROL_SHORTCUT = isMac ? "Control+Option+Shift+Escape" : "Ctrl+Alt+
  */
 function stopEverything() {
   void screenControls()?.stopAutopilot({ reason: "emergency-stop" });
+  pilotHost()?.stopAll("emergency-stop");
 }
 
 /** While HANNAH may look at the screen or control apps, the tray says so and offers Pause and Stop. */
@@ -666,6 +667,17 @@ function desktopInfo() {
   setAutopilotIndicator,
   setWakeIndicator,
 };
+
+// ---------- HANNAH Pilot (plugins/desktop-tools/electron/dist/pilot-host.mjs) ----------
+// The Pilot host lives in the HannahDesktop plugin: overlay, confirmation pill, talk shortcut, Esc twice
+// and takeover. It sends its events ("hannah:pilot-stop", "hannah:pilot-user-input",
+// "hannah:pilot-push-to-talk") to the page through tellPage, and the emergency stop stops Pilot too.
+type PilotHostMain = { stopAll: (reason: string) => unknown };
+function pilotHost() {
+  return (globalThis as Record<string, unknown>).__hannahPilot as PilotHostMain | undefined;
+}
+((globalThis as Record<string, unknown>).__hannahMain as Record<string, unknown>).tellPage = tellPage;
+// ---------- end HANNAH Pilot ----------
 
 // ---------- older and low-end PCs ----------
 

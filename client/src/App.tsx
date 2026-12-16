@@ -35,6 +35,7 @@ import { threeDAvailableHere } from "./services/avatar/gpuSupport";
 import { ApprovalCenter } from "./services/ApprovalCenter";
 import { reportCompanionSignals } from "./services/avatar/companionState";
 import { applyPerformanceTier } from "./services/performanceMode";
+import { pilotAvailableHere } from "./components/pilot/availability";
 
 // The performance tier (services/performanceMode) goes on <html data-perf> before the first render,
 // so a low-end device never paints the expensive glass effects.
@@ -67,6 +68,9 @@ const SystemPage = lazy(() => import("./components/SystemPage"));
 const CompanionWindow = lazy(() => import("./components/CompanionWindow"));
 const NotFoundPage = lazy(() => import("./components/NotFoundPage"));
 const CompanionSettingsSection = lazy(() => import("./components/CompanionSettings").then((module) => ({ default: module.CompanionSettingsSection })));
+// HANNAH Pilot (desktop app only): its screen and its Settings section.
+const PilotPanel = lazy(() => import("./components/pilot/PilotPanel"));
+const PilotSettingsSection = lazy(() => import("./components/pilot/PilotSettings").then((module) => ({ default: module.PilotSettingsSection })));
 
 /** Shown for the moment a screen's code takes to arrive (usually instant once cached). */
 function ScreenLoading() {
@@ -77,7 +81,7 @@ function Lazy({ children }: { children: ReactNode }) {
   return <Suspense fallback={<ScreenLoading />}>{children}</Suspense>;
 }
 
-const appSections = new Set<Screen>(["conversation", "companion", "agents", "models", "accountability", "automations", "actions", "robotics", "robot-os", "devices", "settings", "workforce", "computers", "routines", "skills", "vault", "teams", "artifacts", "activity", "email-security"]);
+const appSections = new Set<Screen>(["conversation", "companion", "agents", "models", "accountability", "automations", "actions", "robotics", "robot-os", "devices", "settings", "workforce", "computers", "routines", "skills", "vault", "teams", "artifacts", "activity", "email-security", "pilot"]);
 const base = import.meta.env.BASE_URL;
 
 function currentScreen(): Screen {
@@ -227,6 +231,10 @@ function MainApp() {
   // iMessage and Signal replies (desktop app, only while a channel is on).
   useEffect(() => startLocalChannelLoop(), []);
   useEffect(() => startSiriVoiceLaunch(), []);
+  // HANNAH Pilot: the engine on this computer's host, once (desktop app only; loaded on demand).
+  useEffect(() => {
+    if (pilotAvailableHere()) void import("./services/pilot/host").then((module) => module.initPilotOnDesktop()).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const onPop = () => {
@@ -530,12 +538,25 @@ function MainApp() {
     );
   }
 
+  if (screen === "pilot") {
+    return (
+      <AppShell {...shellProps}>
+        <Lazy>
+          {pilotAvailableHere() ? <PilotPanel /> : (
+            <p className="mx-auto max-w-xl px-4 pt-10 text-center text-sm text-slate-600" role="status">Pilot runs in the HANNAH desktop app for Windows, macOS and Linux.</p>
+          )}
+        </Lazy>
+      </AppShell>
+    );
+  }
+
   if (screen === "settings") {
     return (
       <AppShell {...shellProps}>
         <Lazy>
           <SettingsPage onDisconnect={disconnect} onGroqKeyChange={setGroqApiKey} />
           <CompanionSettingsSection />
+          <PilotSettingsSection />
         </Lazy>
       </AppShell>
     );

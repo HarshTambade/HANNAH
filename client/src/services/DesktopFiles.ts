@@ -10,6 +10,7 @@
  */
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { HANNAHTool } from "./DeviceTools";
+import type { OverlayMessage } from "./pilot/protocol";
 
 export type FolderAccess = "read" | "read-write";
 export type SharedFolder = { id: string; name: string; path: string; access: FolderAccess; addedAt: number; sandbox?: { image: string; network: boolean } | null };
@@ -141,7 +142,40 @@ export interface HannahDesktopPlugin {
   downloadUpdate(): Promise<DesktopUpdateState>;
   /** Restart into a downloaded update now (otherwise it installs at the next quit). */
   installUpdate(): Promise<{ installing: boolean; outcome: string }>;
+  /**
+   * HANNAH Pilot's main-process host (plugins/desktop-tools/electron/dist/pilot-host.mjs): the overlay, the
+   * confirmation pill, the talk shortcut, Esc twice and takeover. Its events reach the page as window events
+   * (src/services/pilot/host.ts). The renderer half of the host is src/services/pilot/host.ts.
+   */
+  pilotHostInfo(): Promise<PilotHostInfo>;
+  /** enabled: register the talk shortcut (once Pilot is set up); pushToTalk: the chosen shortcut, or null for the default. */
+  pilotConfigure(options: { enabled: boolean; pushToTalk?: string | null }): Promise<PilotHostInfo>;
+  /** While a run is active, Esc twice stops it, and in Drive and Dry-run moving the pointer takes over. */
+  pilotRunState(options: { active: boolean; mode?: string }): Promise<{ active: boolean; mode: string; escape: boolean }>;
+  /** Coordinates in the message are pixels of `frame` (the frame the model saw) on display `frame.displayId`. */
+  pilotOverlay(options: { message: OverlayMessage; frame?: PilotFrameRef | null; still?: boolean }): Promise<{ shown: boolean; displayId?: string }>;
+  /** Cancel / Now with a countdown; the countdown running out is Cancel. */
+  pilotConfirm(options: { summary: string; countdownMs: number; displayId?: string }): Promise<{ go: boolean; via: string }>;
+  /** A screenshot through the consented path (captureScreen), with the display it shows. */
+  pilotCapture(options: { reason: string }): Promise<PilotCapture>;
+  /** Pilot is about to move the pointer to this frame pixel: not a takeover. */
+  pilotExpectPointer(options: { x: number; y: number; frame: PilotFrameRef; durationMs?: number }): Promise<{ expected: boolean }>;
 }
+
+type ScreenRect = { x: number; y: number; width: number; height: number };
+/** A display Pilot captured. bounds: screen DIP; actRect: the same area in computer control's coordinates (physical pixels on Windows). */
+export type PilotDisplay = { id: string; bounds: ScreenRect; scaleFactor: number; actRect: ScreenRect };
+export type PilotFrameRef = { width: number; height: number; displayId: string };
+export type PilotCapture = ScreenCapture & { display: PilotDisplay | null };
+export type PilotHostInfo = {
+  platform: string;
+  pushToTalk: { accelerator: string | null; enabled: boolean; registered: boolean; error: string | null; behavior: string };
+  run: { active: boolean; mode: string; escape: boolean };
+  overlay: { open: boolean; displayId: string | null };
+  hiddenFromCapture: boolean;
+  takeover: "pointer";
+  confirmTimeout: "cancel";
+};
 
 export type WebPageRead = { title: string; url: string; description: string; text: string; textTruncated: boolean; links: Array<{ text: string; href: string }>; status: number | null; loadedInMs: number; screenshot?: string | null };
 

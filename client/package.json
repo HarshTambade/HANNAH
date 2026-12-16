@@ -23,7 +23,7 @@
     "cap:run:ios": "npm run build && cap sync ios && npm run cap:patch:ios && cap run ios",
     "cap:run:android": "npm run build && cap sync android && npm run cap:patch:android && cap run android --flavor play",
     "cap:run:android:sideload": "npm run build && cap sync android && npm run cap:patch:android && cap run android --flavor sideload",
-    "test": "vitest run && node --test plugins/desktop-tools/core.test.mjs plugins/desktop-tools/actions.test.mjs plugins/desktop-tools/browser.test.mjs plugins/desktop-tools/control.test.mjs plugins/desktop-tools/windows-native.test.mjs plugins/desktop-tools/messages.test.mjs plugins/desktop-tools/teammate.test.mjs plugins/desktop-tools/policy.test.mjs plugins/desktop-tools/mcp.test.mjs electron-performance.test.mjs",
+    "test": "vitest run && node --test plugins/desktop-tools/core.test.mjs plugins/desktop-tools/actions.test.mjs plugins/desktop-tools/browser.test.mjs plugins/desktop-tools/control.test.mjs plugins/desktop-tools/windows-native.test.mjs plugins/desktop-tools/messages.test.mjs plugins/desktop-tools/teammate.test.mjs plugins/desktop-tools/policy.test.mjs plugins/desktop-tools/mcp.test.mjs plugins/desktop-tools/pilot-host.test.mjs electron-performance.test.mjs",
     "test:chaos": "vitest run src/__tests__/Phase25Chaos.test.ts",
     "test:watch": "vitest",
     "test:e2e": "playwright test --config playwright.config.ts",
