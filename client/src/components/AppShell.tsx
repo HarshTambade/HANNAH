@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
-import { BellRing, BookOpen, Bot, Brain, Cpu, LayoutDashboard, Laptop, Lock, MailWarning, MessageSquare, Monitor, Plug, Settings2, ShieldCheck, Users, Workflow } from "lucide-react";
+import { BellRing, BookOpen, Bot, Brain, Cpu, LayoutDashboard, Laptop, Lock, MailWarning, MessageSquare, Monitor, MousePointerClick, Plug, Settings2, ShieldCheck, Users, Workflow } from "lucide-react";
 import { ReminderToasts } from "./Reminders";
 import { AutomationToasts } from "./AutomationToasts";
 import { RemoteApprovalToasts } from "./DeviceTasksPanel";
@@ -10,11 +10,14 @@ import { ScreenWatchIndicator } from "./DesktopControlSections";
 import { AutopilotBanner } from "./DesktopPermissionsSection";
 import { desktopFilesAvailable } from "../services/DesktopFiles";
 import { pathForScreen } from "../routes";
+import { pilotAvailableHere } from "./pilot/availability";
 
-export type AppSection = "conversation" | "companion" | "agents" | "models" | "accountability" | "automations" | "actions" | "robotics" | "robot-os" | "devices" | "system" | "settings" | "workforce" | "computers" | "routines" | "skills" | "vault" | "email-security";
+export type AppSection = "conversation" | "companion" | "agents" | "models" | "accountability" | "automations" | "actions" | "robotics" | "robot-os" | "devices" | "system" | "settings" | "workforce" | "computers" | "routines" | "skills" | "vault" | "email-security" | "pilot";
 
-const navItems: Array<{ id: AppSection; label: string; shortLabel: string; Icon: typeof MessageSquare }> = [
+const allNavItems: Array<{ id: AppSection; label: string; shortLabel: string; Icon: typeof MessageSquare; shown?: () => boolean }> = [
   { id: "conversation", label: "Chat", shortLabel: "Chat", Icon: MessageSquare },
+  // HANNAH Pilot: the desktop app only (not the web, phones or HANNAH Lite).
+  { id: "pilot", label: "Pilot", shortLabel: "Pilot", Icon: MousePointerClick, shown: pilotAvailableHere },
   { id: "companion", label: "Dashboard", shortLabel: "Home", Icon: LayoutDashboard },
   { id: "agents", label: "Agents", shortLabel: "Agents", Icon: Users },
   { id: "workforce", label: "Workforce", shortLabel: "Teammates", Icon: Bot },
@@ -53,6 +56,7 @@ function handleLink(event: MouseEvent<HTMLAnchorElement>, go: () => void) {
 const base = import.meta.env.BASE_URL;
 
 export default function AppShell({ active, onNavigate, onHome, children, fill = false }: AppShellProps) {
+  const navItems = allNavItems.filter((item) => !item.shown || item.shown());
   const current = navItems.find((item) => item.id === active);
   return (
     <div className={`deck-shell-bg relative flex flex-col ${fill ? "h-[100dvh]" : "h-[100dvh] overflow-y-auto"}`}>

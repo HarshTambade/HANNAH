@@ -38,6 +38,7 @@ export type AppScreen =
   | "artifacts"
   | "activity"
   | "email-security"
+  | "pilot"
   | "companion-window";
 
 export type Screen = AppScreen | "not-found";
@@ -69,6 +70,8 @@ export const ROUTE_PATHS: Record<AppScreen, string> = {
   activity: "/activity",
   // Gmail and Outlook protection, through the email security service (email-security/).
   "email-security": "/email-security",
+  // HANNAH Pilot: talk, and HANNAH acts on the screen (desktop app only; docs/PILOT.md).
+  pilot: "/pilot",
   // HANNAH's character on her own: the desktop app's floating companion window, or a browser tab.
   "companion-window": "/companion",
 };
@@ -98,6 +101,7 @@ export const ROUTE_TITLES: Record<Screen, string> = {
   artifacts: "Artifact Library · HANNAH",
   activity: "Agent Activity · HANNAH",
   "email-security": "Email security · HANNAH",
+  pilot: "Pilot · HANNAH",
   "companion-window": "Companion · HANNAH",
   "not-found": "Page not found · HANNAH",
 };
