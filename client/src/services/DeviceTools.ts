@@ -11,6 +11,7 @@ import { CATEGORY_LABELS, SOURCE_LABELS } from "./MemoryModel";
 import { notifyMemoryChanged } from "./MemoryStore";
 import { getDesktopFileTools } from "./DesktopFiles";
 import { getDesktopActionTools } from "./DesktopActions";
+import { getPilotChatTools } from "./pilot/chatTool";
 import { getDesktopPermissionTools } from "./DesktopPermissions";
 import { getBrowserTools } from "./BrowserTools";
 import { getWebTools } from "./WebTools";
@@ -368,7 +369,7 @@ export function setExternalTools(tools: HANNAHTool[], source = "mcp") {
 }
 
 export function getDeviceTools() {
-  const desktop = [...getDesktopFileTools(), ...getDesktopActionTools(), ...getDesktopPermissionTools(), ...getBrowserTools()];
+  const desktop = [...getDesktopFileTools(), ...getDesktopActionTools(), ...getDesktopPermissionTools(), ...getBrowserTools(), ...getPilotChatTools()];
   const connections = getConnectionTools();
   // Research and Document Studio are platform services: every agent gets the same four tools (services/Studio.ts).
   // The Action Engine's tools (calendar scheduling, messaging, code) for a signed-in account: one execution path for every agent.
