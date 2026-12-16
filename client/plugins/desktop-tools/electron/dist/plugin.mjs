@@ -1,7 +1,8 @@
 // Electron side of the HannahDesktop Capacitor plugin. One instance lives in
 // the main process; the web page reaches only the methods in BRIDGED_METHODS.
 // Native dialogs come from here, so web content can't fake an approval.
-import { app, BrowserWindow, desktopCapturer, dialog, Notification, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, Notification, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from "electron";
+import { execFile } from "node:child_process";
 import { promises as fsp } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +11,8 @@ import { createPageLoader } from "./browse.mjs";
 import { createBrowser, createPdfRenderer } from "./browser.mjs";
 import { BRIDGED_METHODS, createDesktopTools } from "./core.mjs";
 import { createPlatformAdapter, WINDOWS_NATIVE_HELPER } from "./control.mjs";
+// HANNAH Pilot: overlay, confirmation pill, talk shortcut, Esc twice and takeover (pilot-host.mjs).
+import { createPilotHost, PILOT_HOST_METHODS } from "./pilot-host.mjs";
 
 // The macOS control helper ships unpacked next to the app archive (it can't run from inside app.asar).
 const controlHelper = () => path.join(app.getAppPath().replace(/app\.asar$/, "app.asar.unpacked"), "assets", "hannah-control");
@@ -31,6 +34,9 @@ const STOP_SHORTCUT = process.platform === "darwin" ? "Control+Option+Shift+Esca
 const parentWindow = () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
 const LOGIN_FLAG = "--hannah-login";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Pilot: the host, and the display the latest screenshot showed (Pilot maps its pixels to the screen).
+let pilotHost = null;
+let lastCaptureDisplay = null;
 
 function screenPermission() {
   if (process.platform !== "darwin") return "granted";
@@ -48,10 +54,11 @@ async function captureScreen() {
   const before = screenPermission();
   if (before === "denied" || before === "restricted") return { permission: before };
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  lastCaptureDisplay = display;
   const { width, height } = display.size;
   const scale = Math.min(1, 1568 / Math.max(width, height));
   const thumbnailSize = { width: Math.round(width * scale), height: Math.round(height * scale) };
-  const ours = BrowserWindow.getAllWindows().filter((window) => window.isVisible() && !window.isMinimized());
+  const ours = BrowserWindow.getAllWindows().filter((window) => window.isVisible() && !window.isMinimized() && !pilotHost?.keepsVisibleDuringCapture(window));
   const focused = BrowserWindow.getFocusedWindow();
   const ownSources = new Set(BrowserWindow.getAllWindows().map((window) => { try { return window.getMediaSourceId(); } catch { return ""; } }));
   ours.forEach((window) => window.hide());
@@ -191,6 +198,17 @@ class HannahDesktopImpl {
     });
     // The Windows control helper keeps running between requests: it stops with the app.
     app.on("will-quit", () => { void this.tools.closeMcpServers(); controlAdapter.close?.(); });
+    // HANNAH Pilot (pilot-host.mjs): screenshots go through the same consented captureScreen as everything else.
+    this.pilot = createPilotHost({
+      BrowserWindow, globalShortcut, screen, platform: process.platform,
+      tell: (event, detail) => globalThis.__hannahMain?.tellPage?.(event, detail),
+      captureScreen: (options) => this.tools.captureScreen(options),
+      lastCaptureDisplay: () => lastCaptureDisplay,
+      readInputSources: () => new Promise((resolve) => execFile("/usr/bin/defaults", ["read", "com.apple.HIToolbox", "AppleEnabledInputSources"], { timeout: 3000 }, (error, stdout) => resolve(error ? "" : String(stdout)))),
+    });
+    pilotHost = this.pilot;
+    globalThis.__hannahPilot = this.pilot;
+    app.on("will-quit", () => this.pilot.close());
     // The tray menu (main.ts) can stop or pause screen viewing.
     globalThis.__hannahDesktopTools = this.tools;
     // Autopilot never outlives the person's attention: it ends when the screen
@@ -241,6 +259,13 @@ HannahDesktopImpl.prototype.downloadUpdate = async function downloadUpdate() {
 };
 const DESKTOP_METHODS = ["desktopInfo", "setUpdateChannel", "checkForUpdates", "downloadUpdate", "installUpdate"];
 
-HannahDesktopImpl.__capacitorElectronPlugin = { name: "HannahDesktop", methods: [...BRIDGED_METHODS, ...DESKTOP_METHODS] };
+// HANNAH Pilot's host methods (pilot-host.mjs).
+for (const method of PILOT_HOST_METHODS) {
+  HannahDesktopImpl.prototype[method] = function pilot(options) {
+    return this.pilot[method](options ?? {});
+  };
+}
+
+HannahDesktopImpl.__capacitorElectronPlugin = { name: "HannahDesktop", methods: [...BRIDGED_METHODS, ...DESKTOP_METHODS, ...PILOT_HOST_METHODS] };
 
 export { HannahDesktopImpl as HannahDesktop };
