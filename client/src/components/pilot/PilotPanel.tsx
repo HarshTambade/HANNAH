@@ -7,6 +7,7 @@ import AppNotesEditor from "./AppNotesEditor";
 import DisclosureModal from "./DisclosureModal";
 import { modeChoices, needsDisclosure, readTimings, RUN_STATE_LABEL, sharingLine, shortcutLabel, STEP_OUTCOME_LABEL } from "./pilotUi";
 import RecentRuns from "./RecentRuns";
+import { PilotLiveToggle } from "./live";
 
 /**
  * The Pilot screen (desktop app only): ask, pick a mode, watch the run, stop it. Private mode and per-app
@@ -95,10 +96,11 @@ export default function PilotPanel() {
       <header>
         <h1 className="text-xl font-semibold text-ink">Pilot</h1>
         <p className="mt-1 text-sm text-slate-600">Say or type what to do, and HANNAH does it on this computer. <strong>Esc twice stops everything.</strong></p>
+        {engine ? <div className="mt-2"><PilotLiveToggle /></div> : null}
       </header>
 
       {!engine ? (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" role="status">Pilot isn't built into this version of HANNAH yet. Notes and settings below are kept for when it is.</p>
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" role="status">Pilot couldn't start on this computer. Settings → Pilot → Check setup says what's missing; your notes and settings below are kept.</p>
       ) : null}
 
       <section className="deck-frame" aria-label="Ask Pilot">

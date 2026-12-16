@@ -66,6 +66,8 @@ function accountMayUse(path) {
     || path === "/actions" || path.startsWith("/actions/") || path.startsWith("/coding/")
     // Pilot Live sessions minted with the account's own OpenAI or Gemini key (server/pilot-live.js).
     || path === "/pilot/live/session"
+    // Pilot's planner and decision lane with the account's own vision model (server/pilot.js).
+    || path === "/pilot/plan" || path === "/pilot/decide"
     // Image and video generation with the account's own provider key (server/media.js).
     || path.startsWith("/media/")
     // An account's own robots, their missions and telemetry.

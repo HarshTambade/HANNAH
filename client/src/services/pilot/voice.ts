@@ -111,7 +111,7 @@ export function readPilotVoiceSettings(): PilotVoiceSettings {
     stt: get(PILOT_VOICE_KEYS.stt) === "local-whisper" ? "local-whisper" : "hannah",
     whisperUrl: whisper.ok ? whisper.url : DEFAULT_WHISPER_URL,
     language: validateSttLanguage(get(PILOT_VOICE_KEYS.language)) ?? "",
-    speakReplies: get(PILOT_VOICE_KEYS.speakReplies) === "true",
+    speakReplies: ["true", "1"].includes(get(PILOT_VOICE_KEYS.speakReplies) ?? ""),
     liveProvider: get(PILOT_VOICE_KEYS.liveProvider) === "gemini" ? "gemini" : "openai",
   };
 }

@@ -68,7 +68,7 @@ export function readPilotPrefs(store: Store | null = browserStore()): PilotPrefs
     allowDrive,
     // Drive as the default only while Drive is allowed.
     defaultMode: mode && PILOT_MODES.includes(mode) && (mode !== "drive" || allowDrive) ? mode : "background",
-    speakReplies: get(PILOT_KEYS.speakReplies) === "1",
+    speakReplies: ["true", "1"].includes(get(PILOT_KEYS.speakReplies) ?? ""),
     privateMode: get(PILOT_KEYS.privateMode) === "1",
     privateApp: (get(PILOT_KEYS.privateApp) || "").trim().slice(0, 120) || null,
     pushToTalk: (get(PILOT_KEYS.pushToTalk) || "").trim().slice(0, 60),
@@ -547,12 +547,42 @@ export function initPilotOnDesktop() {
   }
   const host = desktopPilotHost();
   try {
-    const engine = createPilotEngine(host, {});
+    const engine = createPilotEngine(host, {
+      allowDrive: () => readPilotPrefs().allowDrive,
+      privateApp: () => { const prefs = readPilotPrefs(); return prefs.privateMode ? prefs.privateApp : null; },
+    });
     registerPilotEngine(engine);
     engine.subscribe((current) => host.syncRun(current));
     void configurePilotShortcut();
+    void wirePilotCompanions(host);
   } catch (error) {
     registerPilotEngine(null);
     console.info(`HANNAH Pilot isn't available: ${errorText(error)}`);
   }
+}
+
+/**
+ * Everything that drives the engine from outside the Pilot screen: MCP calls from
+ * other agents, Live mode, and the push-to-talk shortcut. Each piece loads on demand
+ * and failing to load one leaves the others (and Pilot itself) working.
+ */
+async function wirePilotCompanions(host: ReturnType<typeof desktopPilotHost>) {
+  // One observation path for everyone: the host's own capture (change-gated, Private mode masked).
+  const frame = async () => { try { return (await host.observe({ frame: true })).frame ?? null; } catch { return null; } };
+  try {
+    const mcp = await import("./mcpBridge");
+    mcp.setPilotMcpObserver(async () => {
+      const observation = await host.observe({ frame: true });
+      return { frame: observation.frame ?? null, app: observation.app?.name ?? null };
+    });
+    mcp.installPilotMcpBridge();
+  } catch (error) { console.info(`Pilot over MCP isn't available: ${errorText(error)}`); }
+  try {
+    const live = await import("./live");
+    live.configureLiveSession({ frameSource: frame, observe: () => host.observe({}), onStopSignal: (listener) => host.onStop(listener) });
+  } catch (error) { console.info(`Pilot Live isn't available: ${errorText(error)}`); }
+  try {
+    const voice = await import("./voice");
+    voice.bindPushToTalk((listener) => host.onPushToTalk(listener));
+  } catch (error) { console.info(`Pilot push to talk isn't available: ${errorText(error)}`); }
 }

@@ -4,6 +4,9 @@ import { configurePilotShortcut, PILOT_KEYS, pilotAvailableHere, readPilotPrefs,
 import type { PilotMode } from "../../services/pilot/protocol";
 import { MODE_INFO, readTimings, shortcutLabel } from "./pilotUi";
 import RecentRuns from "./RecentRuns";
+import PilotMcpSettings from "./PilotMcpSettings";
+import PilotDoctor from "./PilotDoctor";
+import { PilotVoiceSettings } from "./live";
 
 /**
  * Settings → Pilot (desktop app only): the talk shortcut, Allow Drive mode, the default mode, spoken
@@ -75,16 +78,15 @@ export function PilotSettings({ mcp }: { mcp?: ReactNode }) {
       </label>
 
       <label className="flex items-start gap-2 text-sm">
-        <input type="checkbox" checked={prefs.speakReplies} onChange={(event) => { writePilotPref(PILOT_KEYS.speakReplies, event.target.checked); refresh(); }} className="mt-0.5" />
-        <span><span className="font-medium text-ink">Spoken replies</span><span className="block text-xs text-slate-500">Off by default. Uses this device's own voice; the talk shortcut or Esc stops it.</span></span>
-      </label>
-
-      <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" checked={prefs.privateMode} onChange={(event) => { writePilotPref(PILOT_KEYS.privateMode, event.target.checked); refresh(); }} className="mt-0.5" />
         <span><span className="font-medium text-ink">Private mode</span><span className="block text-xs text-slate-500">Share one app only (pick it on the Pilot screen): the rest of the screen is blacked out, and Pilot refuses rather than share more.</span></span>
       </label>
 
-      <PilotMcpSettingsSlot>{mcp}</PilotMcpSettingsSlot>
+      <PilotVoiceSettings />
+
+      <PilotMcpSettingsSlot>{mcp ?? <PilotMcpSettings />}</PilotMcpSettingsSlot>
+
+      <PilotDoctor />
 
       <RecentRuns timings={readTimings()} />
     </section>

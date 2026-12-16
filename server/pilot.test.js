@@ -59,7 +59,12 @@ after(async () => {
   await once(realServer, "close");
 });
 
-test("the Pilot routes need the operator's token: no credentials, a visitor key or a wrong token are refused", async () => {
+test("the Pilot routes need a signed-in account or the operator: no credentials, a visitor key or a wrong token are refused", async () => {
+  const { accountMayUse, BYOK_PATHS } = require("./api-security");
+  for (const path of ["/pilot/plan", "/pilot/decide"]) {
+    assert.equal(accountMayUse(path), true, `${path}: accounts use their own vision model`);
+    assert.equal(BYOK_PATHS.has(path), false, `${path}: not for visitor keys`);
+  }
   for (const path of ["/api/pilot/plan", "/api/pilot/decide"]) {
     const none = await fetch(realUrl + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     assert.equal(none.status, 401, path);

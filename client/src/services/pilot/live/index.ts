@@ -8,11 +8,17 @@ export type { LiveCodec, LiveEvent, LiveGrant } from "./transports";
 export { browserMicrophone, toPcm16, pcm16ToBase64 } from "./audio";
 export type { Microphone, MicrophoneChunk } from "./audio";
 
-import { LiveSession } from "./LiveSession";
+import { LiveSession, type LiveSessionDeps } from "./LiveSession";
 
 let shared: LiveSession | null = null;
 /** The app's one Live session (the toggle and the desktop shell share it). */
 export function liveSession(): LiveSession {
   shared ??= new LiveSession();
+  return shared;
+}
+
+/** The desktop shell sets the session up with its own host (frames, observation, Esc twice) before first use. */
+export function configureLiveSession(deps: LiveSessionDeps): LiveSession {
+  if (!shared) shared = new LiveSession(deps);
   return shared;
 }
