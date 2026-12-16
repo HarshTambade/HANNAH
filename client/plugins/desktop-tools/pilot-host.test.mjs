@@ -155,7 +155,7 @@ test("the overlay pages carry their own strict CSP and no outside resources", ()
 
 test("plugin.mjs bridges every Pilot method and electron-main forwards Pilot events", () => {
   const plugin = readFileSync(path.join(here, "electron", "dist", "plugin.mjs"), "utf8");
-  assert.match(plugin, /\.\.\.PILOT_HOST_METHODS\]/);
+  assert.match(plugin, /\.\.\.PILOT_HOST_METHODS[,\]]/);
   assert.match(plugin, /tellPage\?\.\(event, detail\)/);
   const main = readFileSync(path.join(here, "..", "..", "electron-main.ts"), "utf8");
   assert.match(main, /\.tellPage = tellPage;/);
