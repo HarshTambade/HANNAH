@@ -10,6 +10,8 @@ import { createPageLoader } from "./browse.mjs";
 import { createBrowser, createPdfRenderer } from "./browser.mjs";
 import { BRIDGED_METHODS, createDesktopTools } from "./core.mjs";
 import { createPlatformAdapter, WINDOWS_NATIVE_HELPER } from "./control.mjs";
+// HANNAH Pilot over MCP (pilot-mcp.mjs): off until turned on in Settings → Pilot → MCP.
+import { createPageBridge, createPilotMcp } from "./pilot-mcp.mjs";
 
 // The macOS control helper ships unpacked next to the app archive (it can't run from inside app.asar).
 const controlHelper = () => path.join(app.getAppPath().replace(/app\.asar$/, "app.asar.unpacked"), "assets", "hannah-control");
@@ -193,6 +195,11 @@ class HannahDesktopImpl {
     app.on("will-quit", () => { void this.tools.closeMcpServers(); controlAdapter.close?.(); });
     // The tray menu (main.ts) can stop or pause screen viewing.
     globalThis.__hannahDesktopTools = this.tools;
+    // HANNAH Pilot over MCP: requests go to the app page (src/services/pilot/mcpBridge.ts); acting calls are remote requests in the policy.
+    this.pilotMcpBridge = createPageBridge({ send: sendToAppPage });
+    this.pilotMcp = createPilotMcp({ storePath: path.join(app.getPath("userData"), "pilot-mcp.json"), bridge: this.pilotMcpBridge, policy: this.tools, log: (line) => console.error(line) });
+    void this.pilotMcp.load().catch((error) => console.error("HANNAH Pilot MCP didn't start:", error?.message ?? error));
+    app.on("will-quit", () => { void this.pilotMcp.close(); });
     // Autopilot never outlives the person's attention: it ends when the screen
     // locks, the computer sleeps or HANNAH quits (and it's never saved).
     const endAutopilot = (reason) => () => { void this.tools.stopAutopilot({ reason }).catch(() => undefined); };
@@ -211,6 +218,21 @@ for (const method of BRIDGED_METHODS) {
     return this.tools[method](options ?? {});
   };
 }
+
+// HANNAH Pilot over MCP: one request at a time to the app page, as a window event its bridge listens for.
+function sendToAppPage(payload) {
+  const page = BrowserWindow.getAllWindows().find((window) => !window.isDestroyed() && window.webContents.getURL().startsWith("capacitor-electron://"));
+  if (!page) return false;
+  void page.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent("hannah:pilot-mcp-request", { detail: ${JSON.stringify(payload)} }))`).catch(() => undefined);
+  return true;
+}
+HannahDesktopImpl.prototype.pilotMcpStatus = async function pilotMcpStatus() { return this.pilotMcp.status(); };
+HannahDesktopImpl.prototype.pilotMcpConfigure = async function pilotMcpConfigure(options) { return this.pilotMcp.configure({ enabled: options?.enabled, port: options?.port }); };
+HannahDesktopImpl.prototype.pilotMcpToken = async function pilotMcpToken() { return this.pilotMcp.token(); };
+HannahDesktopImpl.prototype.pilotMcpRotateToken = async function pilotMcpRotateToken() { return this.pilotMcp.rotateToken(); };
+HannahDesktopImpl.prototype.pilotMcpReady = async function pilotMcpReady(options) { return this.pilotMcpBridge.setReady(options?.ready !== false); };
+HannahDesktopImpl.prototype.pilotMcpRespond = async function pilotMcpRespond(options) { return this.pilotMcpBridge.respond(options ?? {}); };
+const PILOT_MCP_METHODS = ["pilotMcpStatus", "pilotMcpConfigure", "pilotMcpToken", "pilotMcpRotateToken", "pilotMcpReady", "pilotMcpRespond"];
 
 // The desktop app itself (main.ts): update channel, update checks, tray and shortcut state.
 const main = () => globalThis.__hannahMain ?? null;
@@ -241,6 +263,6 @@ HannahDesktopImpl.prototype.downloadUpdate = async function downloadUpdate() {
 };
 const DESKTOP_METHODS = ["desktopInfo", "setUpdateChannel", "checkForUpdates", "downloadUpdate", "installUpdate"];
 
-HannahDesktopImpl.__capacitorElectronPlugin = { name: "HannahDesktop", methods: [...BRIDGED_METHODS, ...DESKTOP_METHODS] };
+HannahDesktopImpl.__capacitorElectronPlugin = { name: "HannahDesktop", methods: [...BRIDGED_METHODS, ...DESKTOP_METHODS, ...PILOT_MCP_METHODS] };
 
 export { HannahDesktopImpl as HannahDesktop };
