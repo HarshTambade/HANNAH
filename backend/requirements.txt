@@ -1,6 +1,6 @@
 fastapi>=0.115,<1
 uvicorn[standard]>=0.56.0,<1
-openai>=3.66.0,<4
+openai>=3.73.0,<4
 anthropic>=2.18.0,<3
 python-dotenv>=1,<2
 httpx>=0.29.0,<1
