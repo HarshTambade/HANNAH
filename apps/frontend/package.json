@@ -9,12 +9,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@capacitor/core": "^8.0.0",
-    "@capacitor/file-transfer": "^2.0.6",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/file-transfer": "^2.0.8",
     "@capacitor/filesystem": "^8.0.0",
     "@react-three/drei": "^10.0.0",
     "@react-three/fiber": "^9.0.0",
-    "lucide-react": "^1.90.0",
+    "lucide-react": "^1.94.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "llama-cpp-capacitor": "^0.1.5",
@@ -23,13 +23,13 @@
     "use-browser-llm": "^0.1.2"
   },
   "devDependencies": {
-    "@types/react": "^19.0.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.0.0",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.1",
     "autoprefixer": "^10.4.20",
     "tailwindcss": "^3.4.17",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.2"
+    "typescript": "~7.1.2",
+    "vite": "^8.4.4"
   }
 }
