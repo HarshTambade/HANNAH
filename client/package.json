@@ -48,7 +48,7 @@
     "@capawesome/capacitor-live-update": "^8.10.0",
     "@capawesome/capacitor-torch": "^8.0.2",
     "@capgo/capacitor-permissions": "^8.2.8",
-    "@capgo/capacitor-speech-synthesis": "^8.0.27",
+    "@capgo/capacitor-speech-synthesis": "^9.0.2",
     "@elizaos/capacitor-talkmode": "^2.0.5",
     "@hannah/desktop-tools": "file:plugins/desktop-tools",
     "@mlc-ai/web-llm": "^0.2.89",
